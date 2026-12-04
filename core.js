@@ -1,0 +1,367 @@
+// Núcleo del pre-gradeador: medición, calidad, puntuación y veredicto.
+// Sin DOM: se puede probar en Node y se usa igual en computadora y celular.
+// Estimación orientativa. No reemplaza a PSA, BGS ni CGC.
+
+const W = 600, H = 838;          // carta normalizada (63 x 88 mm)
+const CORNER_R = 32;             // radio aproximado de la esquina redondeada, px normalizados
+const CORNER_SIZE = 40;          // zona analizada en cada esquina
+const EDGE_T = 5;                // grosor de banda analizada en cada borde
+const EDGE_SKIP = 40;            // se omiten las esquinas al analizar bordes
+const CORNER_CUTS = [0.02, 0.05, 0.10, 0.20, 0.35, 0.50];
+const EDGE_CUTS = [0.02, 0.05, 0.10, 0.20, 0.35, 0.50];
+const SURFACE_CUTS = [0.01, 0.02, 0.04, 0.07, 0.12];
+
+// ---------- Geometría ----------
+
+function solve(A, b) {
+  const n = b.length;
+  const M = A.map((r, i) => [...r, b[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]];
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue;
+      const f = M[r][c] / M[c][c];
+      for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k];
+    }
+  }
+  return M.map((r, i) => r[n] / r[i]);
+}
+
+// Homografía que lleva cada punto de "from" (carta normalizada) a "to" (foto).
+function homography(from, to) {
+  const A = [], b = [];
+  for (let i = 0; i < 4; i++) {
+    const [u, v] = from[i], [x, y] = to[i];
+    A.push([u, v, 1, 0, 0, 0, -u * x, -v * x]); b.push(x);
+    A.push([0, 0, 0, u, v, 1, -u * y, -v * y]); b.push(y);
+  }
+  return solve(A, b);
+}
+
+// Endereza la carta. src: RGBA de la foto (sw x sh). pts: TL, TR, BR, BL en la foto.
+function warpImage(src, sw, sh, pts) {
+  const h = homography([[0, 0], [W, 0], [W, H], [0, H]], pts);
+  const out = new Uint8ClampedArray(W * H * 4);
+  for (let v = 0; v < H; v++) {
+    for (let u = 0; u < W; u++) {
+      const d = h[6] * u + h[7] * v + 1;
+      const x = (h[0] * u + h[1] * v + h[2]) / d;
+      const y = (h[3] * u + h[4] * v + h[5]) / d;
+      const o = (v * W + u) * 4;
+      out[o + 3] = 255;
+      if (x < 0 || y < 0 || x >= sw - 1 || y >= sh - 1) continue;
+      const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0;
+      const i00 = (y0 * sw + x0) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4;
+      for (let c = 0; c < 3; c++) {
+        out[o + c] = (src[i00 + c] * (1 - fx) + src[i10 + c] * fx) * (1 - fy)
+                   + (src[i01 + c] * (1 - fx) + src[i11 + c] * fx) * fy;
+      }
+    }
+  }
+  return out;
+}
+
+// ---------- Medición ----------
+
+const lum = (d, i) => 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+
+function isWhitish(d, i) {
+  const r = d[i], g = d[i + 1], b = d[i + 2];
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  return (r + g + b) / 3 > 185 && mx - mn < 45;
+}
+
+function inCornerMask(x, y) {
+  const R = CORNER_R;
+  const cx = x < R ? R : (x >= W - R ? W - R : null);
+  const cy = y < R ? R : (y >= H - R ? H - R : null);
+  if (cx === null || cy === null) return true;
+  return (x - cx) ** 2 + (y - cy) ** 2 <= R * R;
+}
+
+function cornerWhitening(d, corner) {
+  const xs = corner[1] === 'L' ? [0, CORNER_SIZE] : [W - CORNER_SIZE, W];
+  const ys = corner[0] === 'T' ? [0, CORNER_SIZE] : [H - CORNER_SIZE, H];
+  let tot = 0, wh = 0;
+  for (let y = ys[0]; y < ys[1]; y++) {
+    for (let x = xs[0]; x < xs[1]; x++) {
+      if (!inCornerMask(x, y)) continue;
+      tot++;
+      if (isWhitish(d, (y * W + x) * 4)) wh++;
+    }
+  }
+  return tot ? wh / tot : 0;
+}
+
+function edgeWhitening(d, side) {
+  let tot = 0, wh = 0;
+  const check = (x, y) => { tot++; if (isWhitish(d, (y * W + x) * 4)) wh++; };
+  if (side === 'top' || side === 'bottom') {
+    const y0 = side === 'top' ? 0 : H - EDGE_T;
+    for (let y = y0; y < y0 + EDGE_T; y++) for (let x = EDGE_SKIP; x < W - EDGE_SKIP; x++) check(x, y);
+  } else {
+    const x0 = side === 'left' ? 0 : W - EDGE_T;
+    for (let x = x0; x < x0 + EDGE_T; x++) for (let y = EDGE_SKIP; y < H - EDGE_SKIP; y++) check(x, y);
+  }
+  return tot ? wh / tot : 0;
+}
+
+// Contraste local dentro de la ilustración. Señal débil: mezcla arañazos con detalle del arte.
+function surfaceNoise(d, rect) {
+  let tot = 0, noisy = 0;
+  for (let y = rect.y1 + 1; y < rect.y2 - 1; y++) {
+    for (let x = rect.x1 + 1; x < rect.x2 - 1; x++) {
+      const i = (y * W + x) * 4;
+      const nb = (lum(d, i - 4) + lum(d, i + 4) + lum(d, i - W * 4) + lum(d, i + W * 4)) / 4;
+      tot++;
+      if (Math.abs(lum(d, i) - nb) > 40) noisy++;
+    }
+  }
+  return tot ? noisy / tot : 0;
+}
+
+// Calidad de la foto antes de confiar en el análisis.
+function qualityCheck(d) {
+  const L = new Float32Array(W * H);
+  let sum = 0, glare = 0, cardPx = 0;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const v = lum(d, i * 4);
+      L[i] = v;
+      if (!inCornerMask(x, y)) continue;
+      cardPx++; sum += v; if (v >= 240) glare++;
+    }
+  }
+  const mean = sum / Math.max(1, cardPx);
+  const glareFrac = glare / Math.max(1, cardPx);
+  let s = 0, s2 = 0, n = 0;
+  for (let y = Math.round(H * 0.2); y < Math.round(H * 0.8); y += 2) {
+    for (let x = Math.round(W * 0.15); x < Math.round(W * 0.85); x += 2) {
+      const i = y * W + x;
+      const lap = 4 * L[i] - L[i - 1] - L[i + 1] - L[i - W] - L[i + W];
+      s += lap; s2 += lap * lap; n++;
+    }
+  }
+  const lapVar = n ? s2 / n - (s / n) ** 2 : 0;
+  const issues = [];
+  if (mean < 50) issues.push({ code: 'oscura', msg: 'Foto muy oscura. Mejora la luz y repite.' });
+  if (mean > 215) issues.push({ code: 'sobreexpuesta', msg: 'Foto sobreexpuesta. Baja la exposición y repite.' });
+  if (glareFrac > 0.02) issues.push({ code: 'reflejo', msg: 'Reflejo de luz sobre la carta. Usa luz difusa y no el flash directo. (Si la carta tiene borde blanco, este aviso puede ser falso.)' });
+  if (lapVar < 60) issues.push({ code: 'borrosa', msg: 'Foto borrosa. Mantén el celular firme y espera a que enfoque.' });
+  return { mean, glareFrac, lapVar, issues };
+}
+
+// ---------- Puntuación ----------
+
+function centeringPct(a, b) {
+  const t = a + b;
+  return t ? (Math.max(a, b) / t) * 100 : 50;
+}
+
+function centeringScore(pct) {
+  const cuts = [55, 60, 65, 70, 75, 80, 85];
+  const grades = [10, 9, 8, 7, 6, 5, 4];
+  for (let i = 0; i < cuts.length; i++) if (pct <= cuts[i]) return grades[i];
+  return 3;
+}
+
+function bandScore(f, cuts) {
+  const grades = [10, 9, 8, 7, 6, 5];
+  for (let i = 0; i < cuts.length; i++) if (f <= cuts[i]) return grades[i];
+  return 4;
+}
+
+// Como máximo 9: una foto no basta para afirmar superficie perfecta.
+function surfaceScore(noise) {
+  const grades = [9, 8, 7, 6, 5];
+  for (let i = 0; i < SURFACE_CUTS.length; i++) if (noise <= SURFACE_CUTS[i]) return grades[i];
+  return 4;
+}
+
+function summarize(sub) {
+  const vals = Object.values(sub);
+  const min = Math.min(...vals);
+  const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+  return Math.max(1, Math.min(10, Math.floor(0.5 * min + 0.5 * mean)));
+}
+
+// frame: { l, r, t, b } bordes del marco de la ilustración, en px normalizados.
+function analyze(d, frame) {
+  const x1 = frame.l, x2 = W - frame.r, y1 = frame.t, y2 = H - frame.b;
+  const lr = centeringPct(frame.l, frame.r);
+  const tb = centeringPct(frame.t, frame.b);
+  const corners = ['TL', 'TR', 'BR', 'BL'].map(c => cornerWhitening(d, c));
+  const edges = ['top', 'bottom', 'left', 'right'].map(s => edgeWhitening(d, s));
+  const noise = surfaceNoise(d, { x1, y1, x2, y2 });
+  const sub = {
+    centrado: centeringScore(Math.max(lr, tb)),
+    esquinas: bandScore(Math.max(...corners), CORNER_CUTS),
+    bordes: bandScore(Math.max(...edges), EDGE_CUTS),
+    superficie: surfaceScore(noise),
+  };
+  return { lr, tb, corners, edges, noise, sub, overall: summarize(sub) };
+}
+
+// Defectos: qué se ve, si se puede corregir y cómo.
+function defects(r) {
+  const out = [];
+  const fp = Math.max(r.lr, r.tb);
+  if (fp > 60) out.push({ tipo: 'Centrado', nota: `Descentrado (${fp.toFixed(0)}/${(100 - fp).toFixed(0)}). No se corrige: viene de fabricación.`, corregible: false });
+  const c = Math.max(...r.corners);
+  if (c > 0.05) out.push({ tipo: 'Esquinas', nota: `Blanqueado en una esquina (${(c * 100).toFixed(1)}%). Es desgaste real: no se corrige sin alterar la carta.`, corregible: false });
+  const e = Math.max(...r.edges);
+  if (e > 0.05) out.push({ tipo: 'Bordes', nota: `Blanqueado en un borde (${(e * 100).toFixed(1)}%). Es desgaste real: no se corrige sin alterar la carta.`, corregible: false });
+  if (r.noise > 0.05) out.push({ tipo: 'Superficie', nota: 'Mucho contraste en el arte: puede ser reflejo, polvo o marca real. Repite la foto con luz difusa; si persiste, es la carta.', corregible: 'foto' });
+  return out;
+}
+
+// Veredicto combinando frente y dorso. sides: { front: {res, quality}, back: {res, quality} | null }
+function verdict(sides) {
+  const f = sides.front, b = sides.back;
+  if (!f) return null;
+  const issues = [...f.quality.issues, ...(b ? b.quality.issues : [])];
+  if (issues.length) return { estado: 'REPETIR', color: '#fbbf24', razones: issues.map(i => i.msg), psa10: false };
+  const worst = Math.min(f.res.overall, b ? b.res.overall : 10);
+  const fp = Math.max(f.res.lr, f.res.tb);
+  const bp = b ? Math.max(b.res.lr, b.res.tb) : null;
+  const razones = [];
+  if (!b) razones.push('Falta el dorso: el centrado trasero es obligatorio para estimar PSA 10.');
+  if (fp > 60) razones.push(`Centrado frontal ${fp.toFixed(0)}/${(100 - fp).toFixed(0)}: pasa de 60/40.`);
+  if (bp !== null && bp > 90) razones.push(`Centrado trasero ${bp.toFixed(0)}/${(100 - bp).toFixed(0)}: pasa de 90/10.`);
+  let estado, color;
+  if (worst >= 9 && fp <= 60 && (bp === null || bp <= 90) && b) { estado = 'ENVIAR'; color = '#22c55e'; }
+  else if (worst >= 8) { estado = 'DUDOSA'; color = '#fbbf24'; razones.unshift('Solo vale la pena si el valor de la carta lo justifica.'); }
+  else { estado = 'NO ENVIAR'; color = '#ef4444'; }
+  // PSA 10 posible solo si el centrado cumple y esquinas y bordes son 10. La superficie nunca pasa de 9 aquí.
+  const psa10 = !!(b && fp <= 55 && bp <= 75 && f.res.sub.esquinas === 10 && f.res.sub.bordes === 10);
+  return { estado, color, razones, psa10, worst };
+}
+
+// ---------- Identificación de la carta (base pública pokemontcg.io) ----------
+// Endpoint verificado: https://api.pokemontcg.io/v2/cards, con comodín en el nombre (p. ej. name:"char*").
+const CARD_API = 'https://api.pokemontcg.io/v2/cards';
+
+// Convierte lo que escribes ("cha") en una consulta con comodín. Mínimo 2 letras.
+function buildCardQuery(term) {
+  const t = String(term || '').replace(/["*:]/g, '').replace(/\s+/g, ' ').trim();
+  return t.length >= 2 ? `name:"${t}*"` : null;
+}
+
+// Reduce una carta de la API a lo necesario para identificarla.
+function mapCard(c) {
+  return {
+    id: c.id,
+    name: c.name,
+    number: c.number,
+    printedTotal: c.set && c.set.printedTotal != null ? c.set.printedTotal : null,
+    setName: c.set && c.set.name ? c.set.name : '',
+    rarity: c.rarity || '',
+    image: c.images && c.images.small ? c.images.small : '',
+  };
+}
+
+// ---------- Requisitos por calificadora (PROVISIONALES) ----------
+// Cifras de fuentes de terceros: PSA y Beckett bloquean el acceso y no se pudieron verificar.
+// Cada calificadora tiene sus propios requisitos y NO se mezclan.
+// Porcentaje = lado mayor del centrado (50 = perfecto). Ej.: 55/45 => 55.
+
+const PSA_REQ = {
+  10: { frente: 55, trasero: 75, esquinas: 10, bordes: 10, superficie: 10 },
+  9:  { frente: 60, trasero: 90, esquinas: 9,  bordes: 9,  superficie: 9 },
+  8:  { frente: 65, trasero: 90, esquinas: 8,  bordes: 8,  superficie: 8 },
+};
+
+// BGS: Black Label 10 (4 subgrados en 10), Pristine/Gold 10 (3 en 10 y 1 en 9.5), BGS 9.
+const BGS_REQ = {
+  black:    { frente: 51, trasero: 55, sub: 10 },   // 50/50 frontal con 1% de tolerancia
+  pristine: { frente: 55, trasero: 55, sub: 9.5 },  // 3 subgrados en 10 y 1 en 9.5
+  nueve:    { frente: 60, trasero: 65, sub: 9 },
+};
+
+// Peor valor entre frente y dorso para un subgrado (dorso puede faltar).
+function worstSub(sides, key) {
+  const vals = [sides.front.res.sub[key]];
+  if (sides.back) vals.push(sides.back.res.sub[key]);
+  return Math.min(...vals);
+}
+
+function gradePSA(sides) {
+  const f = sides.front, b = sides.back || null;
+  if (!f) return null;
+  const fc = Math.max(f.res.lr, f.res.tb);
+  const bc = b ? Math.max(b.res.lr, b.res.tb) : null;
+  const esq = worstSub(sides, 'esquinas');
+  const bor = worstSub(sides, 'bordes');
+  const sup = worstSub(sides, 'superficie');
+  const cumple = (g) => {
+    const r = PSA_REQ[g];
+    return {
+      frente: fc <= r.frente,
+      trasero: bc !== null && bc <= r.trasero,
+      esquinas: esq >= r.esquinas,
+      bordes: bor >= r.bordes,
+      superficie: sup >= r.superficie,
+    };
+  };
+  const rows = (g) => {
+    const c = cumple(g);
+    return [
+      { criterio: 'Centrado frontal', valor: fc.toFixed(1) + '%', requisito: `≤ ${PSA_REQ[g].frente}% (lado mayor)`, ok: c.frente },
+      { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : bc.toFixed(1) + '%', requisito: `≤ ${PSA_REQ[g].trasero}%`, ok: c.trasero },
+      { criterio: 'Esquinas', valor: esq + '/10', requisito: `≥ ${PSA_REQ[g].esquinas}`, ok: c.esquinas },
+      { criterio: 'Bordes', valor: bor + '/10', requisito: `≥ ${PSA_REQ[g].bordes}`, ok: c.bordes },
+      { criterio: 'Superficie', valor: sup + '/10', requisito: g === 10 ? '10 (solo lo confirmas tú a simple vista)' : `≥ ${PSA_REQ[g].superficie}`, ok: c.superficie },
+    ];
+  };
+  // Confirmado: la nota más alta que la foto sí respalda (superficie nunca llega a 10 por foto).
+  let confirmado = null;
+  for (const g of [9, 8]) { if (Object.values(cumple(g)).every(Boolean)) { confirmado = g; break; } }
+  // Techo: 10 si todo cumple salvo la superficie, que tendrías que confirmar a simple vista.
+  const sinSup = (g) => { const c = cumple(g); return c.frente && c.trasero && c.esquinas && c.bordes; };
+  const techo = sinSup(10) ? 10 : confirmado;
+  return {
+    nombre: 'PSA',
+    confirmado,
+    techo,
+    filas: rows(techo === 10 ? 10 : (confirmado || 8)),
+    nota: 'Los requisitos de PSA son provisionales (fuentes de terceros). PSA no está verificado en su web oficial.',
+  };
+}
+
+function gradeBGS(sides) {
+  const f = sides.front, b = sides.back || null;
+  if (!f) return null;
+  const fc = Math.max(f.res.lr, f.res.tb);
+  const bc = b ? Math.max(b.res.lr, b.res.tb) : null;
+  const subs = ['esquinas', 'bordes', 'superficie'].map(k => worstSub(sides, k));
+  const cent = (g) => fc <= BGS_REQ[g].frente && bc !== null && bc <= BGS_REQ[g].trasero;
+  // Black Label: los cuatro subgrados en 10 (centrado incluido).
+  const black = cent('black') && subs.every(s => s === 10);
+  // Pristine/Gold: tres subgrados en 10 y uno en 9 (que sería 9.5 en Beckett; la app no mide medios puntos).
+  const tens = subs.filter(s => s === 10).length;
+  const pristine = cent('pristine') && tens >= 2 && subs.every(s => s >= 9);
+  const nueve = cent('nueve') && subs.every(s => s >= 9);
+  const confirmado = nueve ? 9 : null;
+  const techo = black ? 10 : pristine ? 9.5 : confirmado;
+  const filas = [
+    { criterio: 'Centrado frontal', valor: fc.toFixed(1) + '%', requisito: `Black ≤ ${BGS_REQ.black.frente - 1}% · Pristine ≤ ${BGS_REQ.pristine.frente}% · 9 ≤ ${BGS_REQ.nueve.frente}%`, ok: fc <= BGS_REQ.nueve.frente },
+    { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : bc.toFixed(1) + '%', requisito: `Black ≤ ${BGS_REQ.black.trasero}% · Pristine ≤ ${BGS_REQ.pristine.trasero}% · 9 ≤ ${BGS_REQ.nueve.trasero}%`, ok: bc !== null && bc <= BGS_REQ.nueve.trasero },
+    { criterio: 'Esquinas (subgrado)', valor: subs[0] + '/10', requisito: 'Black: 10 · Pristine: 10 o 9.5 · 9: ≥ 9', ok: subs[0] >= 9 },
+    { criterio: 'Bordes (subgrado)', valor: subs[1] + '/10', requisito: 'Black: 10 · Pristine: 10 o 9.5 · 9: ≥ 9', ok: subs[1] >= 9 },
+    { criterio: 'Superficie (subgrado)', valor: subs[2] + '/10', requisito: 'Black: 10 (solo lo confirmas tú a simple vista) · 9: ≥ 9', ok: subs[2] >= 9 },
+  ];
+  return {
+    nombre: 'Beckett (BGS)',
+    confirmado,
+    techo,
+    filas,
+    nota: 'Los requisitos de Beckett son provisionales (fuentes de terceros). La regla de 9.5 no se puede medir con medios puntos: se marca como “posible 9.5” y lo revisas tú.',
+  };
+}
+
+if (typeof module !== 'undefined') {
+  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, buildCardQuery, mapCard, W, H };
+}

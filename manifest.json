@@ -1,0 +1,9 @@
+{
+  "name": "Pre-gradeador Pokémon",
+  "short_name": "Pre-gradeador",
+  "start_url": "movil.html",
+  "display": "standalone",
+  "background_color": "#111111",
+  "theme_color": "#111111",
+  "orientation": "portrait"
+}
