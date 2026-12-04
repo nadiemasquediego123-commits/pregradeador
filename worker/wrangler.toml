@@ -1,0 +1,9 @@
+name = "pregradeador-ia"
+main = "index.js"
+compatibility_date = "2026-01-01"
+
+# Origen exacto de tu página de GitHub Pages (sin barra final).
+[vars]
+ALLOWED_ORIGIN = "https://nadiemasquediego123-commits.github.io"
+
+# La clave NO va aquí. Se guarda con:  npx wrangler secret put ANTHROPIC_API_KEY
