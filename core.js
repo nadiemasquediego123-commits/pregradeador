@@ -263,6 +263,119 @@ function mapCard(c) {
   };
 }
 
+// ---------- Nota aproximada con decimales (estilo CardGrader). NO es PSA ni BGS. ----------
+// Interpola cada medida en vez de usar cortes: un 57/43 no vale lo mismo que un 64/36.
+// Pesos y puntos de corte son míos, no de ninguna calificadora. Sin calibrar con cartas reales.
+
+function interp(x, pts) {
+  if (x <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) {
+    if (x <= pts[i][0]) {
+      const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+      return y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+    }
+  }
+  return pts[pts.length - 1][1];
+}
+
+const APPROX_CENTER = [[50, 10], [55, 9.6], [60, 9.0], [65, 8.0], [70, 7.0], [75, 6.0], [80, 5.0], [85, 4.0], [100, 1]];
+const APPROX_BAND = [[0, 10], [0.02, 9.6], [0.05, 9.0], [0.10, 8.0], [0.20, 7.0], [0.35, 6.0], [0.50, 5.0], [1, 3]];
+const APPROX_SURF = [[0, 9.5], [0.01, 9.0], [0.02, 8.5], [0.04, 8.0], [0.07, 7.0], [0.12, 6.0], [1, 4]];
+
+// Nota de una cara (frente o dorso) con decimales.
+function approxSide(s) {
+  const c = interp(Math.max(s.res.lr, s.res.tb), APPROX_CENTER);
+  const k = interp(Math.max(...s.res.corners), APPROX_BAND);
+  const e = interp(Math.max(...s.res.edges), APPROX_BAND);
+  const u = interp(s.res.noise, APPROX_SURF);
+  return { centrado: c, esquinas: k, bordes: e, superficie: u };
+}
+
+// Nota global: media ponderada, pero no puede subir más de 1.5 por encima de la peor medida.
+// Sin dorso el rango es más amplio, porque el centrado trasero no se mide.
+function approxScore(sides) {
+  if (!sides.front) return null;
+  const f = approxSide(sides.front);
+  const b = sides.back ? approxSide(sides.back) : null;
+  // Del lado con dorso, se toma el peor valor de cada medida entre frente y dorso.
+  const pick = k => b ? Math.min(f[k], b[k]) : f[k];
+  const parts = { centrado: pick('centrado'), esquinas: pick('esquinas'), bordes: pick('bordes'), superficie: pick('superficie') };
+  const w = { centrado: 0.3, esquinas: 0.25, bordes: 0.25, superficie: 0.2 };
+  const media = Object.keys(w).reduce((a, k) => a + parts[k] * w[k], 0);
+  const peor = Math.min(...Object.values(parts));
+  const nota = Math.min(media, peor + 1.5);
+  const margen = b ? 0.2 : 0.4;
+  const r1 = x => Math.round(x * 10) / 10;
+  return {
+    nota: r1(nota),
+    rango: [r1(Math.max(1, nota - margen)), r1(Math.min(10, nota + margen))],
+    partes: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, r1(v)])),
+    sinDorso: !b,
+  };
+}
+
+// ---------- Encuadre: detección del contorno de la carta en la foto completa ----------
+
+// Busca la caja que ocupa la carta: el fondo es el color medio del borde de la foto.
+// Devuelve 4 esquinas [TL, TR, BR, BL] en px de la foto, o null si no se distingue.
+function detectCardBox(d, sw, sh) {
+  const at = (x, y) => (y * sw + x) * 4;
+  let br = 0, bg = 0, bb = 0, n = 0;
+  const edge = (x, y) => { const i = at(x, y); br += d[i]; bg += d[i + 1]; bb += d[i + 2]; n++; };
+  for (let x = 0; x < sw; x += 4) { edge(x, 0); edge(x, sh - 1); }
+  for (let y = 0; y < sh; y += 4) { edge(0, y); edge(sw - 1, y); }
+  br /= n; bg /= n; bb /= n;
+  const rows = new Uint32Array(sh), cols = new Uint32Array(sw);
+  for (let y = 0; y < sh; y += 2) {
+    for (let x = 0; x < sw; x += 2) {
+      const i = at(x, y);
+      if (Math.abs(d[i] - br) + Math.abs(d[i + 1] - bg) + Math.abs(d[i + 2] - bb) > 90) { rows[y]++; cols[x]++; }
+    }
+  }
+  // Un índice cuenta si tiene al menos el 35 % del máximo: ignora ruido suelto.
+  const span = (arr, len) => {
+    let mx = 0; for (let k = 0; k < len; k++) if (arr[k] > mx) mx = arr[k];
+    const th = mx * 0.35; let a = -1, b = -1;
+    for (let k = 0; k < len; k++) if (arr[k] >= th && arr[k] > 0) { if (a < 0) a = k; b = k; }
+    return [a, b];
+  };
+  const [y0, y1] = span(rows, sh), [x0, x1] = span(cols, sw);
+  if (x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0) return null;
+  const area = ((x1 - x0) * (y1 - y0)) / (sw * sh);
+  if (area < 0.05 || area > 0.97) return null;
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+}
+
+// Esquinas por defecto: carta centrada con proporción 63x88, ocupando el 84 % de la altura.
+function defaultCorners(sw, sh) {
+  let ch = sh * 0.84, cw = ch * 63 / 88;
+  if (cw > sw * 0.9) { cw = sw * 0.9; ch = cw * 88 / 63; }
+  const x0 = (sw - cw) / 2, y0 = (sh - ch) / 2;
+  return [[x0, y0], [x0 + cw, y0], [x0 + cw, y0 + ch], [x0, y0 + ch]];
+}
+
+// ---------- Buscador tipo PriceCharting: nombres -> impresiones ----------
+
+// Agrupa las cartas por nombre y cuenta cuántas impresiones tiene cada una.
+function uniqueNames(cards) {
+  const m = new Map();
+  for (const c of cards) m.set(c.name, (m.get(c.name) || 0) + 1);
+  return [...m].map(([name, count]) => ({ name, count }));
+}
+
+// Nombres que empiezan por lo escrito primero, luego alfabético.
+function sortNames(names, term) {
+  const t = String(term || '').trim().toLowerCase();
+  const starts = n => n.name.toLowerCase().startsWith(t) ? 1 : 0;
+  return [...names].sort((a, b) => (starts(b) - starts(a)) || a.name.localeCompare(b.name));
+}
+
+// Impresiones de un nombre: por set y luego por número.
+function sortPrintings(cards) {
+  const num = s => { const v = parseInt(s, 10); return Number.isNaN(v) ? 1e9 : v; };
+  return [...cards].sort((a, b) => a.setName.localeCompare(b.setName) || (num(a.number) - num(b.number)));
+}
+
 // ---------- Requisitos por calificadora (PROVISIONALES) ----------
 // Cifras de fuentes de terceros: PSA y Beckett bloquean el acceso y no se pudieron verificar.
 // Cada calificadora tiene sus propios requisitos y NO se mezclan.
@@ -363,5 +476,5 @@ function gradeBGS(sides) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, buildCardQuery, mapCard, W, H };
+  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, W, H };
 }

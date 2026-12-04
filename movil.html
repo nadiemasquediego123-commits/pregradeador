@@ -11,22 +11,22 @@
 <style>
   [hidden] { display: none !important; }
   * { box-sizing: border-box; }
-  body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 10px; padding-bottom: 30px; font-size: 16px; }
+  body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 10px 10px 40px; font-size: 16px; }
   h1 { font-size: 18px; margin: 4px 0; }
+  h4 { margin: 4px 0 6px; }
   .warn { color: #fbbf24; font-size: 12px; margin: 0 0 8px; }
+  .muted { color: #999; font-size: 13px; }
   #step { font-weight: 600; font-size: 15px; margin: 6px 0; min-height: 2.4em; }
   .card { background: #1b1b1b; border-radius: 12px; padding: 10px; margin-bottom: 10px; }
-  .camwrap { position: relative; background: #000; border-radius: 10px; overflow: hidden; }
+  .camwrap { background: #000; border-radius: 10px; overflow: hidden; }
   #vid, #cv { display: block; width: 100%; height: auto; }
-  #ov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  #cv { cursor: crosshair; }
-  #wc { width: 100%; max-width: 240px; background: #000; border-radius: 8px; display: block; margin: 0 auto; }
+  #cv { touch-action: none; border-radius: 10px; }
+  #wc { width: 100%; max-width: 260px; background: #000; border-radius: 8px; display: block; margin: 0 auto; touch-action: none; }
   .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
-  .btns.one { grid-template-columns: 1fr; }
   button { background: #3b82f6; color: #fff; border: 0; border-radius: 10px; padding: 14px 10px; font-size: 16px; font-weight: 600; cursor: pointer; }
   button.sec { background: #444; }
   button.on { background: #22c55e; }
-  button.big-cap { background: #22c55e; font-size: 20px; padding: 18px; }
+  button.big-cap { background: #22c55e; font-size: 20px; padding: 18px; grid-column: 1 / -1; }
   button:disabled { background: #2a2a2a; color: #777; }
   input[type=text] { background: #222; color: #eee; border: 1px solid #444; border-radius: 10px; padding: 12px; width: 100%; font-size: 16px; }
   input[type=range] { width: 100%; }
@@ -39,14 +39,12 @@
   ul { padding-left: 20px; margin: 6px 0; }
   li { margin: 5px 0; font-size: 15px; }
   details summary { font-size: 16px; font-weight: 600; padding: 6px 0; }
+  .sugs { max-height: 340px; overflow-y: auto; margin: 6px 0; }
+  .sug { display: flex; gap: 10px; align-items: center; padding: 12px 4px; border-bottom: 1px solid #333; cursor: pointer; }
+  .sug img { width: 50px; height: auto; border-radius: 4px; }
+  .checks { list-style: none; padding-left: 0; }
   .file-btn { display: block; text-align: center; background: #444; color: #fff; border-radius: 10px; padding: 12px; margin-top: 8px; }
   #file { display: none; }
-  .muted { color: #999; font-size: 13px; }
-  h4 { margin: 4px 0 6px; }
-  .sugs { max-height: 300px; overflow-y: auto; margin: 6px 0; }
-  .sug { display: flex; gap: 10px; align-items: center; padding: 10px 4px; border-bottom: 1px solid #333; cursor: pointer; }
-  .sug img { width: 46px; height: auto; border-radius: 4px; }
-  .checks { list-style: none; padding-left: 0; }
 </style>
 </head>
 <body>
@@ -55,12 +53,13 @@
 <p id="step"></p>
 
 <div class="card">
-  <label>Buscar carta (escribe 2 o más letras)</label>
+  <label>Buscar carta: escribe 2 o más letras</label>
   <input type="text" id="buscar" placeholder="p. ej. cha" autocomplete="off">
   <div id="sugerencias" class="sugs"></div>
-  <input type="text" id="nombre" placeholder="Nombre de la nueva carta" style="margin-top:8px">
-  <div class="btns one" style="margin-top:8px">
+  <input type="text" id="nombre" placeholder="Nombre si no usas el buscador" style="margin-top:8px">
+  <div class="btns" style="margin-top:8px">
     <button id="newCard">+ Nueva carta</button>
+    <button id="del" class="sec">Borrar carta</button>
   </div>
   <input type="text" id="cardName" style="margin-top:8px" aria-label="Nombre de la carta actual">
   <div class="btns">
@@ -72,24 +71,25 @@
 <div class="card">
   <div class="btns">
     <button id="start">Abrir cámara</button>
+    <button id="detect" class="sec">Detectar carta</button>
     <button id="capture" class="big-cap" disabled>Capturar</button>
     <button id="retake" class="sec">Repetir</button>
-    <button id="tap" class="sec">Ajustar esquinas</button>
   </div>
   <label class="file-btn" for="file">Elegir foto de la galería</label>
   <input type="file" id="file" accept="image/*">
   <div class="camwrap" style="margin-top:10px">
     <video id="vid" autoplay playsinline muted></video>
-    <canvas id="ov"></canvas>
     <canvas id="cv" hidden></canvas>
   </div>
+  <p class="muted">Foto completa. Arrastra las 4 esquinas rojas hasta los bordes de la carta si hace falta.</p>
 </div>
 
 <div class="card">
   <strong>Carta enderezada</strong>
+  <p class="muted">Arrastra las líneas verdes para ajustar el marco.</p>
   <div style="margin-top:6px"><canvas id="wc"></canvas></div>
   <details>
-    <summary>Ajustar marco de la ilustración</summary>
+    <summary>Ajustar marco con deslizadores</summary>
     <label>Izquierda <span id="iLv"></span>%</label>
     <input type="range" id="iL" min="0" max="20" step="0.1" value="6">
     <label>Derecha <span id="iRv"></span>%</label>
@@ -101,29 +101,14 @@
   </details>
 </div>
 
-<div class="card">
-  <div id="gate"></div>
-  <div class="btns" style="margin-top:8px">
-    <button id="del" class="sec">Borrar carta</button>
-    <span></span>
-  </div>
-</div>
+<div class="card"><div id="gate"></div></div>
+<div class="card"><div id="aprox"></div></div>
+<div class="card"><div id="psa"></div></div>
+<div class="card"><div id="bgs"></div></div>
+<div class="card"><strong>Errores detectados (frente y dorso)</strong><div id="defs"></div></div>
 
 <div class="card">
-  <div id="psa"></div>
-</div>
-
-<div class="card">
-  <div id="bgs"></div>
-</div>
-
-<div class="card">
-  <strong>Errores detectados (frente y dorso)</strong>
-  <div id="defs"></div>
-</div>
-
-<div class="card">
-  <strong>Lote</strong> <span style="color:#999;font-size:13px" id="cardCount"></span>
+  <strong>Lote</strong> <span class="muted" id="cardCount"></span>
   <div id="list"></div>
   <div class="btns">
     <button id="exportJson" class="sec">Exportar JSON</button>

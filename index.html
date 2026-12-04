@@ -10,19 +10,19 @@
   h1 { font-size: 20px; margin: 0 0 4px; }
   h4 { margin: 10px 0 4px; }
   .warn { color: #fbbf24; font-size: 13px; margin: 0 0 10px; }
-  .grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 14px; }
+  .muted { color: #999; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 14px; }
   .panel { background: #1b1b1b; border-radius: 10px; padding: 12px; }
-  .camwrap { position: relative; background: #000; border-radius: 8px; overflow: hidden; }
+  .camwrap { background: #000; border-radius: 8px; overflow: hidden; }
   #vid, #cv { display: block; width: 100%; height: auto; }
-  #ov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  #cv { cursor: crosshair; }
-  #wc { width: 100%; max-width: 260px; background: #000; border-radius: 8px; }
+  #cv { touch-action: none; cursor: move; border-radius: 8px; }
+  #wc { width: 100%; max-width: 300px; background: #000; border-radius: 8px; touch-action: none; cursor: pointer; }
   .btns { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; align-items: center; }
   button { background: #3b82f6; color: #fff; border: 0; border-radius: 6px; padding: 8px 12px; cursor: pointer; font-size: 14px; }
   button.sec { background: #444; }
   button.on { background: #22c55e; }
   button:disabled { background: #2a2a2a; color: #777; cursor: default; }
-  input[type=text] { background: #222; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 6px 8px; width: 100%; box-sizing: border-box; }
+  input[type=text] { background: #222; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 8px; box-sizing: border-box; }
   input[type=range] { width: 100%; }
   label { display: block; font-size: 13px; margin: 6px 0 2px; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -33,11 +33,10 @@
   #step { font-weight: 600; min-height: 1.2em; margin: 0 0 8px; }
   ul { padding-left: 20px; margin: 6px 0; }
   li { margin: 4px 0; font-size: 14px; }
-  .muted { color: #999; font-size: 13px; }
-  .sugs { max-height: 280px; overflow-y: auto; margin: 6px 0; }
-  .sug { display: flex; gap: 10px; align-items: center; padding: 6px; border-bottom: 1px solid #333; cursor: pointer; }
+  .sugs { max-height: 380px; overflow-y: auto; margin: 6px 0; }
+  .sug { display: flex; gap: 10px; align-items: center; padding: 7px 6px; border-bottom: 1px solid #333; cursor: pointer; }
   .sug:hover { background: #26324a; }
-  .sug img { width: 40px; height: auto; border-radius: 3px; }
+  .sug img { width: 44px; height: auto; border-radius: 3px; }
   .checks { list-style: none; padding-left: 0; }
 </style>
 </head>
@@ -49,37 +48,39 @@
 <div class="grid">
   <div>
     <div class="panel">
-      <label>Buscar carta (escribe 2 o más letras del Pokémon)</label>
-      <input type="text" id="buscar" placeholder="p. ej. cha" autocomplete="off">
+      <label>Buscar carta: escribe 2 o más letras del Pokémon</label>
+      <input type="text" id="buscar" placeholder="p. ej. cha" autocomplete="off" style="width:100%">
       <div id="sugerencias" class="sugs"></div>
+
       <div class="btns">
         <button id="newCard">+ Nueva carta</button>
-        <input type="text" id="nombre" placeholder="Nombre de la nueva carta" style="width: 240px;">
+        <input type="text" id="nombre" placeholder="Nombre (si no usas el buscador)">
       </div>
       <div class="btns">
         <button id="sideFront" class="on">Frente</button>
         <button id="sideBack" class="sec">Dorso</button>
-        <input type="text" id="cardName" style="width: 240px;" aria-label="Nombre de la carta actual">
+        <input type="text" id="cardName" style="flex:1; min-width: 200px;" aria-label="Nombre de la carta actual">
         <button id="del" class="sec">Borrar carta</button>
       </div>
       <div class="btns">
         <button id="start">Abrir cámara</button>
         <button id="capture" disabled>Capturar</button>
+        <button id="detect" class="sec">Detectar carta</button>
         <button id="retake" class="sec">Repetir</button>
-        <button id="tap" class="sec">Ajustar esquinas</button>
         <input type="file" id="file" accept="image/*" style="font-size: 12px;">
       </div>
       <div class="camwrap">
         <video id="vid" autoplay playsinline muted></video>
-        <canvas id="ov"></canvas>
         <canvas id="cv" hidden></canvas>
       </div>
+      <p class="muted">Foto completa, sin recorte. Arrastra las 4 esquinas rojas hasta los bordes de la carta si hace falta.</p>
     </div>
   </div>
 
   <div>
     <div class="panel">
       <strong>Carta enderezada</strong>
+      <p class="muted" style="margin: 2px 0 6px;">Arrastra las líneas verdes para ajustar el marco de la ilustración.</p>
       <div><canvas id="wc"></canvas></div>
       <label>Marco: borde izquierdo <span id="iLv"></span>%</label>
       <input type="range" id="iL" min="0" max="20" step="0.1" value="6">
@@ -93,17 +94,18 @@
     <div class="panel" style="margin-top: 14px;">
       <div id="gate"></div>
     </div>
-    <div class="panel" style="margin-top: 14px;">
-      <div id="psa"></div>
-    </div>
-    <div class="panel" style="margin-top: 14px;">
-      <div id="bgs"></div>
-    </div>
-    <div class="panel" style="margin-top: 14px;">
-      <strong>Errores detectados (frente y dorso)</strong>
-      <div id="defs"></div>
-    </div>
   </div>
+</div>
+
+<div class="panel" style="margin-top: 14px;"><div id="aprox"></div></div>
+<div class="grid" style="margin-top: 14px;">
+  <div class="panel"><div id="psa"></div></div>
+  <div class="panel"><div id="bgs"></div></div>
+</div>
+
+<div class="panel" style="margin-top: 14px;">
+  <strong>Errores detectados (frente y dorso)</strong>
+  <div id="defs"></div>
 </div>
 
 <div class="grid" style="margin-top: 14px;">
@@ -113,7 +115,7 @@
   </div>
   <div class="panel">
     <strong>Exportar</strong>
-    <p class="muted">Guarda todo el lote en tu computadora: resultados y veredictos, sin fotos.</p>
+    <p class="muted">Guarda el lote en tu computadora: resultados y veredictos, sin fotos.</p>
     <div class="btns">
       <button id="exportJson">Exportar JSON</button>
       <button id="exportCsv" class="sec">Exportar CSV</button>
