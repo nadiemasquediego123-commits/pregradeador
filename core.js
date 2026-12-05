@@ -1203,7 +1203,7 @@ function interiorBusy(d, sw, sh, pts) {
 }
 
 // Elige la carta entre el detector de contornos y el de rectas.
-function bestCardQuad(d, sw, sh, q) {
+function bestCardQuad(d, sw, sh, q, refSig) {
   const bg = q ? q.bg : [30, 30, 30];
   const alts = detectByLines(d, sw, sh).filter(a => interiorBusy(d, sw, sh, a.pts) >= 16);
   const qe = q && q.valid ? edgeContrast(d, sw, sh, q.pts) : { score: 0, mean: 0 };
@@ -1228,6 +1228,24 @@ function bestCardQuad(d, sw, sh, q) {
     // ¿funda rígida? por dentro de lo elegido hay otra carta con un anillo del color de la mesa
     const dentro = enFunda(d, sw, sh, pick.pts, alts, bg);
     if (dentro) pick = { ...dentro, how: 'funda' };
+    // Si se sabe cómo se ve la carta (el dorso siempre es igual; el frente, si ya se reconoció), de los
+    // marcos posibles gana el que más se parece al dibujo: el canto de la mesa o de la funda no se le parece.
+    if (refSig) {
+      const simOf = p => { const s = quadSignature(d, sw, sh, p); return Math.max(sigSim(s, refSig, false), sigSim(s, refSig, true)); };
+      const simPick = simOf(pick.pts);
+      let mejor = null;
+      for (const a of alts.filter(a => a.score >= top * 0.7 && cardShape(a.pts).ok).sort((a, b) => b.score - a.score).slice(0, 40)) {
+        const s = simOf(a.pts);
+        if (!mejor || s > mejor.sim) mejor = { pts: a.pts, sim: s, score: a.score, mean: a.mean };
+      }
+      if (mejor && mejor.sim >= 0.6 && mejor.sim > simPick + 0.04) {
+        let pts = mejor.pts;
+        const fino = snapSides(d, sw, sh, pts, 0.012);
+        if (fino && cardShape(fino).ok && simOf(fino) >= mejor.sim - 0.02) pts = fino;
+        const e = edgeContrast(d, sw, sh, pts);
+        pick = { pts, score: e.score, mean: e.mean, how: 'dibujo' };
+      }
+    }
   }
   return pick || { pts: null, how: 'nada', score: 0 };
 }

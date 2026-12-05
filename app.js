@@ -233,12 +233,12 @@ if (typeof document !== 'undefined') {
     smctx.drawImage(vid, 0, 0, sm.width, sm.height);
     const sdata = smctx.getImageData(0, 0, sm.width, sm.height).data;
     let q = detectCardQuad(sdata, sm.width, sm.height, true);   // afinado también en vivo (~25 ms)
+    const lref = side === 'back' ? BACK_SIG : (refOf(cur()) || {}).sig;
     if (!q || !q.valid) {   // contorno abierto (un dedo, cosas alrededor): por los 4 bordes rectos
-      const b = bestCardQuad(sdata, sm.width, sm.height, q);
+      const b = bestCardQuad(sdata, sm.width, sm.height, q, lref);
       if (b.pts) q = { ...(q || {}), pts: b.pts, valid: true, bg: q ? q.bg : [30, 30, 30], area: quadArea(b.pts) / (sm.width * sm.height), touch: 0 };
     }
     // con un dibujo conocido (el dorso, o el frente ya reconocido) el contorno se ajusta a la carta entera (~4 ms)
-    const lref = side === 'back' ? BACK_SIG : (refOf(cur()) || {}).sig;
     if (q && q.valid && lref) { const m = matchReference(sdata, sm.width, sm.height, q.pts, lref, q.bg); if (m && m.sim > 0.5) q = { ...q, pts: m.pts }; }
     // Si de un cuadro a otro "se encoge" hacia adentro de la carta que ya tenía (agarró el borde interior),
     // se mantiene la carta entera unos instantes en vez de saltar.
@@ -299,13 +299,13 @@ if (typeof document !== 'undefined') {
     let q = detectCardQuad(data, fz.width, fz.height, true);
     mesaColor = q ? q.bg : null;
     // contorno + los 4 bordes rectos: sirve aunque un dedo tape una esquina o esté en funda rígida
-    const elegido = bestCardQuad(data, fz.width, fz.height, q);
+    const ref = side === 'front' ? refOf(cur()) : { sig: BACK_SIG };
+    const elegido = bestCardQuad(data, fz.width, fz.height, q, ref && ref.sig);
     let found = !!elegido.pts;
     let p = elegido.pts;
     if (!p && hint && plausibleCardBox(hint)) { const hq = orderQuad(hint); p = refineQuad(data, fz.width, fz.height, hq, q ? q.bg : [30, 30, 30]) || hq; found = true; }
     // Con la imagen oficial: confirma que es la carta entera (no solo el interior) y la pone derecha.
     // el dorso es siempre el mismo diseño: su huella sirve de referencia aunque no sepamos la carta
-    const ref = side === 'front' ? refOf(cur()) : { sig: BACK_SIG };
     if (p && ref) {
       const m = matchReference(data, fz.width, fz.height, p, ref.sig, q ? q.bg : [30, 30, 30]);
       if (m && m.sim > 0.3) p = m.pts;
@@ -1456,7 +1456,7 @@ if (typeof document !== 'undefined') {
     openSide(side);
   };
   // solo en desarrollo (servido en local): acceso para el banco de pruebas
-  if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) window.__dbgApp = { identEstado, fotoFrente, leerNombre: (...a) => leerNombre(...a), leerNumero: (...a) => leerNumero(...a) };
+  if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) window.__dbgApp = { identEstado, fotoFrente, leerNombre: (...a) => leerNombre(...a), leerNumero: (...a) => leerNumero(...a), goStep: n => goStep(n), startScan: () => startScan(), get pts() { return pts; }, get fz() { return fz; }, get cur() { return cur(); } };
   $('verFoto').onclick = () => { if (fz.width && pts.length === 4) { marcoVisto = null; showFrozen(); } };
   $('siguiente').onclick = () => goStep(side === 'front' ? 3 : 4);
   $('saltarDorso').onclick = () => goStep(4);

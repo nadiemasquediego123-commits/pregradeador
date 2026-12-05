@@ -386,3 +386,11 @@ Cambios en `bestCardQuad` (core.js):
 - El afinado de lados (`snapSides`) ya no se acepta si deforma la carta (por ejemplo, saltar de un lado del canto al borde del dibujo).
 
 Resultado en la foto real: esquinas en el canto (revisadas a ojo), parecido con el dorso oficial 0,94, centrado 49,8/50,2 y 46/54, medición segura. La foto anterior (Pikachu MEP 107) queda igual. Banco de 168 fotos simuladas: 152 bien (antes 150), solo empeora un caso que ya fallaba. Prueba nueva en prueba_escaneo_dificil.ts (canto de mesa justo debajo). Foto guardada solo en `.local_test/real2.jpg` (no se publica).
+
+## 20. v=26 — El dorso salía de cabeza y corrido en el iPhone
+
+Con la v=25, Diego volvió a escanear el mismo dorso y salió **de cabeza** y **corrido hacia abajo** (madera arriba). En la computadora la misma foto salía bien: la diferencia era cómo cada navegador achica la foto. Con unos píxeles apenas distintos, ganaba otro marco: borde de la funda arriba y canto de la mesa abajo, que casualmente tiene forma de carta. Después, la comparación con el dorso oficial lo aceptaba con parecido bajo (0,38) y lo giraba 180°.
+
+Arreglo: `bestCardQuad(d, sw, sh, q, refSig)` recibe la huella del dibujo conocido (el dorso siempre; el frente si ya se reconoció la carta). De los marcos posibles por bordes rectos se queda con el que **más se parece al dibujo** (si supera 0,6 y mejora en más de 0,04 al elegido), y después lo afina. Se usa al subir una foto y en la cámara en vivo.
+
+Verificado en la app real (navegador local) con la foto de Diego en 8 versiones (original, re-comprimida, 3024×4032, 50–90 % del tamaño, JPEG 50–85 %): siempre el mismo marco pegado al canto, centrado 50/50 y 46/54. Banco de dorsos simulados: 23 de 24 bien (antes 19), ninguno peor. Todas las pruebas Deno pasan.
