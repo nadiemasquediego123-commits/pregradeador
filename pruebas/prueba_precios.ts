@@ -19,6 +19,12 @@ const base = { variants_detailed: [
 const bv = m.rawVariants(base);
 ok(bv.length === 2 && bv[1].usd === 9000 && /1.ª edición/.test(bv[1].label), "varias versiones (1.ª edición)");
 ok(m.normGrade("PSA10") === "PSA 10" && m.normGrade("beckett 9.5") === "BGS 9.5" && m.normGrade("BGS 10 Black Label") === "BGS 10 Black Label", "nombres de grado");
+const bl = m.gradedTable({ graded: [
+  { grader: "BGS", grade: "10", median_usd: 900 }, { grader: "BGS", grade: "Black Label 10", median_usd: 4200, sales: 2, change_vs_previous_window: -0.12 },
+  { grader: "CGC", grade: "Pristine 10", median_usd: 700 }, { grader: "PSA", grade: "10", median_usd: 241.35 }] });
+ok(bl["BGS 10 Black Label"]?.usd === 4200 && bl["BGS 10"]?.usd === 900, "Black Label separado de BGS 10");
+ok(bl["CGC 10 Pristine"]?.usd === 700 && bl["PSA 10"]?.usd === 241.35, "Pristine y PSA 10");
+ok(Math.round(bl["BGS 10 Black Label"].change) === -12, "variación en % (-0.12 → -12 %)");
 const t = m.gradedTable({ ungraded: { median_usd: 11 }, graded: [
   { grader: "PSA", grade: "PSA 10", median_usd: 120, sales: 40, change_vs_previous_window: 5.2 },
   { grader: "PSA", grade: "9", median_usd: 35 },

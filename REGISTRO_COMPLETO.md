@@ -322,3 +322,20 @@ Resultados (dorso simulado, verdad 50,2/50,2 y 71,7/62,8):
 - Flujo completo con cámara simulada: dorso 50,2/50,2, sin errores en consola. Todas las pruebas Deno pasan.
 
 Límites: no probado con cámara real; sobre fondos azul oscuro el dorso se confunde con la mesa.
+
+## 16. v=22 — Carta por su número y precios Raw / PSA 10 / BGS 10 Black Label
+
+Pedido: que la app identifique sola la carta por su número y muestre su valor sin graduar, en PSA 10 y en Beckett Black Label.
+
+Cambios:
+- Reconocimiento: el número de abajo (p. ej. 149/128) ahora se lee siempre, no solo para desempatar. Si la mejor candidata no tiene ese número, se buscan también las cartas con ese número; el número suma +0,04 y el total de la expansión +0,02 al puntaje.
+- Precios: arriba tres tarjetas grandes: Raw (sin graduar), PSA 10 y BGS 10 Black Label (en negro). Los demás grados van en "Ver otros grados".
+- `gradedTable` separa "BGS 10 Black Label" y "CGC 10 Pristine" de los 10 normales, y pasa la variación de fracción a %.
+- PokeInvest: la clave va en la cabecera `X-API-Key` (como dice su documentación). Se busca por el id de TCGplayer; si no la encuentra, se le manda el enlace de la imagen OFICIAL de TCGdex a `/api/identify` (nunca la foto del usuario).
+- Raw: si hay clave, mediana de ventas reales (PokeInvest); si no, precio de TCGplayer (TCGdex).
+- Sin clave: PSA 10 y Black Label salen con 🔒 y un recuadro "Diego, activa PSA 10 y Black Label" con 2 pasos: escribir el correo (formulario que abre la página de PokeInvest con la clave) y pegarla.
+- Si no hay ventas de Black Label (es muy rara), dice "sin ventas recientes" con enlace a vendidas en eBay.
+
+Por qué hace falta la clave: sin clave, PokeInvest no permite leer sus datos desde otra página (sin cabecera CORS en /api/search ni /api/identify); con clave sí (/api/prices responde con `access-control-allow-origin: *`). Los puentes CORS públicos probados (corsproxy.io, allorigins, codetabs, cors.lol) no funcionan o piden clave.
+
+Probado: con respuesta simulada de PokeInvest (Raw $35, PSA 10 $241, Black Label $1.450) se ve bien; sin clave muestra el recuadro de activación. prueba_precios.ts con 3 pruebas nuevas. No probado con una clave real.

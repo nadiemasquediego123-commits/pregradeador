@@ -1615,13 +1615,16 @@ function gradedTable(j) {
   const t = {};
   if (!j) return t;
   for (const g of j.graded || []) {
-    const name = normGrade(g.grade && /\d/.test(g.grade) && !/^[\d.]+$/.test(g.grade) ? g.grade : `${g.grader || ''} ${g.grade || ''}`);
+    const todo = `${g.grader || ''} ${g.grade || ''}`;
+    // Black Label (BGS 10 con las cuatro subnotas en 10) y CGC Pristine 10 tienen precio propio
+    const name = /black/i.test(todo) ? 'BGS 10 Black Label' : /pristine/i.test(todo) ? 'CGC 10 Pristine'
+      : normGrade(g.grade && /\d/.test(g.grade) && !/^[\d.]+$/.test(g.grade) ? g.grade : todo);
     const v = g.median_usd ?? g.price_usd ?? g.avg ?? null;
     if (v == null) continue;
-    t[name] = { usd: v, low: g.low_usd ?? null, high: g.high_usd ?? null, sales: g.sales ?? null, change: g.change_vs_previous_window ?? null };
+    t[name] = { usd: v, low: g.low_usd ?? null, high: g.high_usd ?? null, sales: g.sales ?? null, change: g.change_vs_previous_window != null ? g.change_vs_previous_window * 100 : null };
   }
   const u = j.ungraded;
-  if (u && (u.median_usd ?? null) != null) t['Sin graduar'] = { usd: u.median_usd, low: u.low_usd ?? null, high: u.high_usd ?? null, sales: u.sales ?? null, change: u.change_vs_previous_window ?? null };
+  if (u && (u.median_usd ?? null) != null) t['Sin graduar'] = { usd: u.median_usd, low: u.low_usd ?? null, high: u.high_usd ?? null, sales: u.sales ?? null, change: u.change_vs_previous_window != null ? u.change_vs_previous_window * 100 : null };
   return t;
 }
 

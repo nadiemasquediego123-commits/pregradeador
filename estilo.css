@@ -297,3 +297,21 @@ button:active { transform: scale(.96); }
 @keyframes cae { to { transform: translate(var(--x), 105vh) rotate(var(--r)); opacity: .2; } }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* v=22: los tres precios principales */
+.ptop { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+.pbig { background: var(--bg); border-radius: 16px; padding: 12px 8px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; animation: pop .35s ease both; }
+.pbig:nth-child(2) { animation-delay: .06s; } .pbig:nth-child(3) { animation-delay: .12s; }
+.pbig .pe { font-size: 22px; line-height: 1; }
+.pbig .pn { font-weight: 800; font-size: 14px; }
+.pbig strong { font-size: 20px; margin: 4px 0 2px; }
+.pbig .tiny { font-size: 11px; line-height: 1.25; }
+.pbig.negra { background: #17151f; color: #f5f3ff; }
+.pbig.negra .tiny, .pbig.negra a { color: #c9c3e6; }
+.pbig.bloq strong { opacity: .6; }
+.activar { margin-top: 14px; padding: 14px; border-radius: 16px; background: linear-gradient(135deg, #f3efff, #fff6e8); }
+.activar p { margin: 0 0 8px; }
+.activar .paso { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
+.activar .paso span { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--brand); color: #fff; font-weight: 800; font-size: 12px; display: grid; place-items: center; }
+.activar form { margin-bottom: 10px; }
+@media (max-width: 360px) { .pbig strong { font-size: 17px; } }

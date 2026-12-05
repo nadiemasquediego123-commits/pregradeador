@@ -553,22 +553,26 @@ if (typeof document !== 'undefined') {
         if (t2.words.length) { t = t2; quad = g; }
       }
       let res = t.words.length ? await compararImagenes(firma, await candidatos(t), t) : [];
-      // 2) si no quedó clara (reimpresiones, nombre mal leído): el número de abajo
-      if (!claro(res)) {
-        const n = parseCardText('', await leerNumero(data, w, h, quad));
-        if (n.number) {
-          t = { ...t, number: n.number, total: n.total };
+      // 2) el número de abajo (p. ej. 149/128): se lee siempre. Confirma la carta exacta entre
+      //    reimpresiones y, si el nombre no se leyó, basta con él para encontrarla.
+      const n = parseCardText('', await leerNumero(data, w, h, quad));
+      if (n.number) {
+        t = { ...t, number: n.number, total: n.total };
+        const coincide = r => sameNumber(r.c.localId, n.number);
+        if (!claro(res) || !coincide(res[0])) {
           const ya = new Set(res.map(r => r.c.id));
           const extra = (await candidatos({ words: [], number: n.number, total: n.total })).filter(x => !ya.has(x.c.id));
           res = [...res, ...await compararImagenes(firma, extra, t)];
-          res.forEach(r => { r.punt = r.sim + (sameNumber(r.c.localId, n.number) ? 0.03 : 0); });
-          res.sort((a, b) => b.punt - a.punt);
         }
+        const totalOk = r => n.total && r.st && r.st.cardCount && sameNumber(String(r.st.cardCount.official), n.total);
+        res.forEach(r => { r.punt = r.sim + (coincide(r) ? 0.04 : 0) + (coincide(r) && totalOk(r) ? 0.02 : 0); });
+        res.sort((a, b) => b.punt - a.punt);
       }
+      identEstado[c.id] = { ...(identEstado[c.id] || {}), numLeido: n.number ? n.number + (n.total ? '/' + n.total : '') : null };
       if (c.identManual) return;                                 // el usuario ya eligió otra
       const top = res.slice(0, 6).map(r => ({ ident: identDe(r.c, r.st), sim: r.sim, deCabeza: r.deCabeza }));
       if (claro(res)) {
-        identEstado[c.id] = { st: 'ok', top };
+        identEstado[c.id] = { st: 'ok', top, numLeido: n.number ? n.number + (n.total ? '/' + n.total : '') : null };
         if (top[0].deCabeza) girarFrente(c);
         fijarCarta(c, top[0].ident, false);
       } else identEstado[c.id] = top.length && top[0].sim >= 0.55 ? { st: 'dudas', top } : { st: 'nada', leido: t };
@@ -842,12 +846,27 @@ if (typeof document !== 'undefined') {
     const key = piKey();
     if (!key) return null;
     return cached(`pi:${path}:${id}`, 24, async () => {
-      const r = await fetch(`https://www.pokeinvest.io/api/${path}/${encodeURIComponent(id)}?api_key=${encodeURIComponent(key)}`);
+      const r = await fetch(`https://www.pokeinvest.io/api/${path}/${encodeURIComponent(id)}`, { headers: { 'X-API-Key': key } });
       if (r.status === 401 || r.status === 403) throw new Error('clave');
       if (r.status === 429) throw new Error('limite');
       if (r.status === 404) return { noEncontrada: true };
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
+    });
+  }
+
+  // Busca el id de PokeInvest mandando el enlace de la imagen OFICIAL (no tu foto).
+  async function piIdentify(url, ident) {
+    const key = piKey();
+    if (!key) return null;
+    return cached('pi:identify:' + ident.id, 24 * 30, async () => {
+      try {
+        const r = await fetch('https://www.pokeinvest.io/api/identify', { method: 'POST', headers: { 'X-API-Key': key, 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+        if (!r.ok) return null;
+        const j = await r.json();
+        const ok = (j.candidates || []).find(x => x.similarity >= 0.9 && String(x.name || '').includes('#' + String(ident.number).replace(/^0+/, '')));
+        return ok ? ok.id : null;
+      } catch (e) { return null; }
     });
   }
 
@@ -924,7 +943,12 @@ if (typeof document !== 'undefined') {
     const piId = (v && v.tcgplayerId) || c.ident.id;
     if (piKey()) {
       try {
-        const [pr, hi] = await Promise.all([pokeinvest('prices', piId), pokeinvest('price-history', piId)]);
+        let id = piId, pr = await pokeinvest('prices', id);
+        if (pr && pr.noEncontrada && c.ident.image) {
+          const otro = await piIdentify(c.ident.image.replace(/\/low\.webp$/, '/high.png'), c.ident);
+          if (otro) { id = otro; pr = await pokeinvest('prices', id); }
+        }
+        const hi = pr && !pr.noEncontrada ? await pokeinvest('price-history', id) : null;
         if (pr && !pr.noEncontrada) graded = gradedTable(pr);
         if (hi && !hi.noEncontrada) hist = historySeries(hi);
         if (pr && pr.noEncontrada) gErr = 'PokeInvest no tiene precios graduados de esta carta.';
@@ -936,7 +960,8 @@ if (typeof document !== 'undefined') {
       }
     }
     const table = Object.assign({}, graded || {});
-    if (v && v.usd != null) table['Sin graduar'] = { usd: v.usd, low: v.usdLow, fuente: 'TCGplayer' };
+    if (table['Sin graduar']) table['Sin graduar'].fuente = 'ventas';
+    else if (v && v.usd != null) table['Sin graduar'] = { usd: v.usd, low: v.usdLow, fuente: 'TCGplayer' };
 
     // Serie a mostrar: historial de PokeInvest si hay; si no, tu propio historial sin graduar.
     const series = Object.assign({}, hist || {});
@@ -957,18 +982,35 @@ if (typeof document !== 'undefined') {
       const chg = x && x.change != null ? `<span class="chg ${x.change >= 0 ? 'up' : 'down'}">${x.change >= 0 ? '▲' : '▼'} ${Math.abs(x.change).toFixed(0)}%</span>` : '';
       return `<div class="pt${ests.some(x => x.k === g) ? ' mine' : ''}"><span class="soft">${g}</span><strong>${x ? money(x.usd) : '—'}</strong>${chg}</div>`;
     };
-    const keyForm = `<details class="fine"${piKey() ? '' : ' open'}><summary>${piKey() ? 'Cambiar clave de PokeInvest' : 'Ver precios PSA y BGS (gratis)'}</summary>
-      ${piKey() ? '' : `<p class="soft">Para ver PSA 8/9/10, BGS 8/9/10 y cómo sube o baja el precio desde 2022, necesitas una clave gratis de PokeInvest (1.000 consultas al mes):</p>
-      <ol class="soft" style="padding-left:20px;margin:6px 0"><li>Abre <a href="https://www.pokeinvest.io/data" target="_blank" rel="noopener">pokeinvest.io/data</a> y pide la clave gratis con tu correo.</li><li>Copia la clave y pégala aquí.</li></ol>`}
-      <div class="row"><input class="plain" id="piKey" placeholder="Pega tu clave aquí" value="${esc(piKey())}" autocomplete="off"><button id="piSave" style="flex:none;width:auto">Guardar</button></div>
-      <p class="tiny">La clave se guarda solo en este dispositivo.</p></details>`;
+    const q = encodeURIComponent(`${c.ident.name} ${c.ident.number} ${c.ident.setName}`);
+    const ebay = extra => `https://www.ebay.com/sch/i.html?_nkw=${q}+${encodeURIComponent(extra)}&LH_Sold=1&LH_Complete=1`;
+    // Los tres que importan: sin graduar, PSA 10 y BGS 10 Black Label
+    const grande = (g, titulo, emoji, sub) => {
+      const x = table[g], bloq = g !== 'Sin graduar' && !piKey();
+      const pie = x ? (x.fuente === 'TCGplayer' ? 'precio de TCGplayer' : x.sales ? `${x.sales} venta${x.sales === 1 ? '' : 's'} reciente${x.sales === 1 ? '' : 's'}` : 'ventas recientes')
+        : bloq ? 'actívalo abajo 👇' : `sin ventas recientes · <a href="${ebay(g === 'Sin graduar' ? '' : g)}" target="_blank" rel="noopener">ver en eBay</a>`;
+      const chg = x && x.change != null ? ` <span class="chg ${x.change >= 0 ? 'up' : 'down'}">${x.change >= 0 ? '▲' : '▼'} ${Math.abs(x.change).toFixed(0)}%</span>` : '';
+      return `<div class="pbig${bloq ? ' bloq' : ''}${g === 'BGS 10 Black Label' ? ' negra' : ''}"><span class="pe">${emoji}</span><span class="pn">${titulo}</span>${sub ? `<span class="tiny">${sub}</span>` : ''}<strong>${x ? money(x.usd) : bloq ? '🔒' : '—'}</strong>${chg}<span class="tiny">${pie}</span></div>`;
+    };
+    const otros = Object.keys(table).filter(g => !['Sin graduar', 'PSA 10', 'BGS 10 Black Label'].includes(g))
+      .sort((x, y) => GRADES.indexOf(x) - GRADES.indexOf(y));
+    const keyForm = piKey()
+      ? `<details class="fine"><summary>Cambiar clave de PokeInvest</summary>
+          <div class="row"><input class="plain" id="piKey" placeholder="Pega tu clave aquí" value="${esc(piKey())}" autocomplete="off"><button id="piSave" style="flex:none;width:auto">Guardar</button></div></details>`
+      : `<div class="activar">
+          <p><strong>${NOMBRE}, activa PSA 10 y Black Label ✨</strong><br><span class="soft">Es gratis y se hace una sola vez (1 minuto). Los precios salen de ventas reales gracias a PokeInvest.</span></p>
+          <p class="paso"><span>1</span> Escribe tu correo y toca “Pedir clave”. Se abre una página con tu clave (empieza con <code>pk_live_</code>).</p>
+          <form class="row" action="https://www.pokeinvest.io/data-api/free" method="POST" target="_blank" rel="noopener"><input class="plain" type="email" name="email" required placeholder="tu@correo.com" autocomplete="email"><button type="submit" style="flex:none;width:auto">Pedir clave</button></form>
+          <p class="paso"><span>2</span> Cópiala y pégala aquí:</p>
+          <div class="row"><input class="plain" id="piKey" placeholder="pk_live_…" autocomplete="off"><button id="piSave" style="flex:none;width:auto">Guardar</button></div>
+          <p class="tiny">La clave queda guardada solo en este teléfono.</p></div>`;
 
     box.innerHTML = `
       <div class="row" style="align-items:center"><h3>💰 Cuánto vale</h3>${vars.length > 1 ? `<select id="pVar" class="plain" style="flex:none;width:auto;padding:6px 8px">${vars.map((x, i) => `<option value="${i}"${i === st.variant ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>` : ''}</div>
-      ${!v && !graded ? '<p class="soft">No encontré precios para esta carta.</p>' : ''}
       ${ests.length ? `<div class="note ok" style="margin:10px 0"><span>💡</span><div>Según tu nota estimada: ${ests.map(x => `si sale <strong>PSA ${x.g}</strong> valdría cerca de <strong>${money(table[x.k].usd)}</strong>`).join('; ')}${table['Sin graduar'] ? `. Sin graduar vale ${money(table['Sin graduar'].usd)}` : ''}.</div></div>` : ''}
-      <div class="ptiles">${tile('Sin graduar')}${tile('PSA 8')}${tile('PSA 9')}${tile('PSA 10')}${tile('BGS 8')}${tile('BGS 9')}${table['BGS 9.5'] ? tile('BGS 9.5') : ''}${tile('BGS 10')}${table['CGC 10'] ? tile('CGC 10') : ''}</div>
-      ${v && v.eur != null ? `<p class="tiny" style="margin-top:8px">Europa (Cardmarket): ${eurMoney(v.eur)} · promedio 7 días ${eurMoney(v.eur7)} · 30 días ${eurMoney(v.eur30)}</p>` : ''}
+      <div class="ptop">${grande('Sin graduar', 'Raw', '🃏', 'sin graduar')}${grande('PSA 10', 'PSA 10', '💎', 'Gem Mint')}${grande('BGS 10 Black Label', 'BGS 10', '🖤', 'Black Label')}</div>
+      ${otros.length ? `<details class="fine" style="margin-top:10px"><summary>Ver otros grados (${otros.length})</summary><div class="ptiles">${otros.map(tile).join('')}</div></details>` : ''}
+      ${v && (v.eur || v.eur7) ? `<p class="tiny" style="margin-top:8px">Europa (Cardmarket): ${v.eur ? eurMoney(v.eur) + " · " : ""}promedio 7 días ${eurMoney(v.eur7)} · 30 días ${eurMoney(v.eur30)}</p>` : ''}
       ${gErr ? `<div class="note mid" style="margin-top:10px"><span>⚠️</span><div>${esc(gErr)}</div></div>` : ''}
       ${opciones.length ? `<h3 style="margin:16px 0 8px">Cómo ha cambiado</h3>
         <div class="chips">${opciones.map(g => `<button class="chipb${g === st.grade ? ' on' : ''}" data-g="${esc(g)}">${esc(g)}</button>`).join('')}</div>
@@ -982,7 +1024,7 @@ if (typeof document !== 'undefined') {
     if ($('pVar')) $('pVar').onchange = e => { st.variant = +e.target.value; st.grade = null; loadPrices(c); };
     box.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { st.grade = b.dataset.g; loadPrices(c); });
     box.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { st.range = b.dataset.r === 'null' ? null : +b.dataset.r; loadPrices(c); });
-    $('piSave').onclick = () => {
+    if ($('piSave')) $('piSave').onclick = () => {
       const k = $('piKey').value.trim();
       if (k) localStorage.setItem(PKEY, k); else localStorage.removeItem(PKEY);
       const all = jget(PCACHE, {}); Object.keys(all).filter(x => x.startsWith('pi:')).forEach(x => delete all[x]); localStorage.setItem(PCACHE, JSON.stringify(all));
