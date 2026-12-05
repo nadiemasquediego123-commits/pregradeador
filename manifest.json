@@ -3,7 +3,7 @@
   "short_name": "Pre-gradeador",
   "start_url": "movil.html",
   "display": "standalone",
-  "background_color": "#111111",
-  "theme_color": "#111111",
+  "background_color": "#f6f4fb",
+  "theme_color": "#6d4aff",
   "orientation": "portrait"
 }

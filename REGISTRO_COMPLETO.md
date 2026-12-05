@@ -181,3 +181,19 @@ Canales con más videos en la lista: Legend of Luke (7), Fredy Cards (4), Rattle
 - 5 pruebas nuevas (R1–R5). Todo pasa. Revisado en navegador (móvil y computadora) sin errores.
 - El "Pristine 10" con 51/49 del prototipo UI no es un error: ese prototipo deja que la subnota floja sea el centrado (lo dicen 2 fuentes). La app es más estricta a propósito.
 - Rama `criterios-youtube` unida a `main` y publicada en GitHub Pages.
+
+## 7. Rediseño amigable de la interfaz (2026-12-05)
+
+Pedido: la interfaz se sentía "fría, técnica" y uno se perdía. Se rehízo con un diseño propio (no copia de otras apps):
+
+- **Tema claro y cálido** (estilo.css nuevo, morado de marca), tarjetas redondeadas, letras grandes, pensado para celular primero.
+- **Barra inferior** con 3 botones: Inicio, botón grande de cámara (Revisar una carta) y Mis cartas.
+- **Flujo guiado en 4 pasos con barra de progreso**: Carta → Frente → Dorso → Resultado. Cada paso tiene una sola acción principal.
+- **Inicio**: "¿Tu carta puede ser un 10?", cómo funciona en 3 íconos, últimas cartas revisadas.
+- **Resultado**: nota en anillo de color, veredicto en palabras ("Buena candidata a PSA 10"), "Qué hacer ahora", tarjetas PSA/BGS/CGC, barras por centrado/esquinas/bordes/superficie, centrado frente/dorso, defectos. Lo técnico queda en un desplegable.
+- **Ajuste fino** (marco y esquinas) escondido en un desplegable opcional.
+- **Búsqueda de respaldo con TCGdex** cuando pokemontcg.io falla (502/500 frecuentes).
+- **Arreglo de centrado**: el marco por defecto (8%/19%) hacía que casi toda carta saliera ~70/30. Ahora `detectFrame()` en core.js detecta el borde de color automáticamente; si no puede, usa un marco simétrico (`FRAME_FALLBACK`) y avisa.
+- Cartas vacías abandonadas se limpian solas; se pueden borrar cartas de la lista.
+- Pruebas: nueva `pruebas/prueba_marco.ts` (5 casos). Todas las pruebas pasan.
+- Pendiente: probar con cámara real en un teléfono.

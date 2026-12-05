@@ -3,121 +3,158 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#111111">
+<meta name="theme-color" content="#6d4aff">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Pre-gradeador">
 <link rel="manifest" href="manifest.json">
-<title>Pre-gradeador (celular)</title>
-<style>
-  [hidden] { display: none !important; }
-  * { box-sizing: border-box; }
-  body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 10px 10px 40px; font-size: 16px; }
-  h1 { font-size: 18px; margin: 4px 0; }
-  h4 { margin: 4px 0 6px; }
-  .warn { color: #fbbf24; font-size: 12px; margin: 0 0 8px; }
-  .muted { color: #999; font-size: 13px; }
-  #step { font-weight: 600; font-size: 15px; margin: 6px 0; min-height: 2.4em; }
-  .card { background: #1b1b1b; border-radius: 12px; padding: 10px; margin-bottom: 10px; }
-  .camwrap { background: #000; border-radius: 10px; overflow: hidden; }
-  #vid, #cv { display: block; width: 100%; height: auto; }
-  #cv { touch-action: none; border-radius: 10px; }
-  #wc { width: 100%; max-width: 260px; background: #000; border-radius: 8px; display: block; margin: 0 auto; touch-action: none; }
-  .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
-  button { background: #3b82f6; color: #fff; border: 0; border-radius: 10px; padding: 14px 10px; font-size: 16px; font-weight: 600; cursor: pointer; }
-  button.sec { background: #444; }
-  button.on { background: #22c55e; }
-  button.big-cap { background: #22c55e; font-size: 20px; padding: 18px; grid-column: 1 / -1; }
-  button:disabled { background: #2a2a2a; color: #777; }
-  input[type=text] { background: #222; color: #eee; border: 1px solid #444; border-radius: 10px; padding: 12px; width: 100%; font-size: 16px; }
-  input[type=range] { width: 100%; }
-  label { display: block; font-size: 14px; margin: 8px 0 2px; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  td, th { border-bottom: 1px solid #333; padding: 7px 4px; text-align: left; }
-  tr.sel { background: #26324a; }
-  tr[data-id] { cursor: pointer; }
-  .big { font-size: 30px; font-weight: 800; margin: 6px 0; }
-  ul { padding-left: 20px; margin: 6px 0; }
-  li { margin: 5px 0; font-size: 15px; }
-  details summary { font-size: 16px; font-weight: 600; padding: 6px 0; }
-  .sugs { max-height: 340px; overflow-y: auto; margin: 6px 0; }
-  .sug { display: flex; gap: 10px; align-items: center; padding: 12px 4px; border-bottom: 1px solid #333; cursor: pointer; }
-  .sug img { width: 50px; height: auto; border-radius: 4px; }
-  .checks { list-style: none; padding-left: 0; }
-  .file-btn { display: block; text-align: center; background: #444; color: #fff; border-radius: 10px; padding: 12px; margin-top: 8px; }
-  #file { display: none; }
-</style>
+<link rel="stylesheet" href="estilo.css?v=8">
+<title>Pre-gradeador</title>
 </head>
 <body>
-<h1>Pre-gradeador</h1>
-<p class="warn">Estimación orientativa, no reemplaza a PSA, BGS ni CGC. Las fotos viven solo en memoria: no se guardan en la galería.</p>
-<p id="step"></p>
+<div class="wrap">
 
-<div class="card">
-  <label>Buscar carta: escribe 2 o más letras</label>
-  <input type="text" id="buscar" placeholder="p. ej. cha" autocomplete="off">
-  <div id="sugerencias" class="sugs"></div>
-  <input type="text" id="nombre" placeholder="Nombre si no usas el buscador" style="margin-top:8px">
-  <div class="btns" style="margin-top:8px">
-    <button id="newCard">+ Nueva carta</button>
-    <button id="del" class="sec">Borrar carta</button>
-  </div>
-  <input type="text" id="cardName" style="margin-top:8px" aria-label="Nombre de la carta actual">
-  <div class="btns">
-    <button id="sideFront" class="on">Frente</button>
-    <button id="sideBack" class="sec">Dorso</button>
-  </div>
+  <header class="top">
+    <div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2.5" width="14" height="19" rx="2.5"/><path d="M9 12l2 2 4-4"/></svg></div>
+    <h1 id="titulo">Pre-gradeador</h1>
+    <button class="ghost back" id="atras" hidden>← Atrás</button>
+  </header>
+
+  <!-- ============ INICIO ============ -->
+  <section id="v-inicio">
+    <div class="box hero">
+      <h2>¿Tu carta puede ser un 10?</h2>
+      <p>Toma dos fotos y en un minuto te decimos cómo está tu carta y si vale la pena mandarla a PSA, BGS o CGC.</p>
+      <button class="white" id="empezar" style="margin-top:14px">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+        Revisar una carta
+      </button>
+    </div>
+
+    <div class="box">
+      <h3 style="margin-bottom:12px">Cómo funciona</h3>
+      <div class="how">
+        <div><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg></div><span>Busca tu carta</span></div>
+        <div><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></div><span>Foto del frente y del dorso</span></div>
+        <div><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/></svg></div><span>Recibe tu nota y consejo</span></div>
+      </div>
+    </div>
+
+    <div class="box" id="recientesBox">
+      <div class="row" style="align-items:center;margin-bottom:10px"><h3>Tus últimas cartas</h3><button class="ghost" id="verTodas" style="flex:none">Ver todas</button></div>
+      <div class="list" id="recientes"></div>
+    </div>
+
+    <p class="tiny" style="text-align:center;padding:0 10px">Estimación orientativa: no reemplaza a PSA, BGS ni CGC. Las fotos no salen de tu teléfono y no se guardan.</p>
+  </section>
+
+  <!-- ============ ESCANEAR ============ -->
+  <section id="v-escanear" hidden>
+    <div class="steps" id="steps">
+      <div data-s="1">Carta</div><div data-s="2">Frente</div><div data-s="3">Dorso</div><div data-s="4">Resultado</div>
+    </div>
+
+    <!-- Paso 1: elegir carta -->
+    <div id="paso1">
+      <div class="box">
+        <h2>¿Qué carta es?</h2>
+        <p class="soft" style="margin-bottom:12px">Escribe el nombre y elige la versión exacta.</p>
+        <div class="search">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg>
+          <input type="text" id="buscar" placeholder="Ej.: Charizard, Pikachu…" autocomplete="off">
+        </div>
+        <div id="sugerencias" class="sugs"></div>
+      </div>
+      <div class="box">
+        <p class="soft" style="margin-bottom:8px">¿No la encuentras? Ponle un nombre y sigue.</p>
+        <div class="row">
+          <input type="text" class="plain" id="nombre" placeholder="Nombre de la carta">
+          <button id="sinBuscar" style="flex:none;width:auto">Seguir</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pasos 2 y 3: fotos -->
+    <div id="pasoFoto" hidden>
+      <div class="box">
+        <h2 id="fotoTitulo">Foto del frente</h2>
+        <p class="soft" id="fotoAyuda">Pon la carta sobre una mesa oscura, con buena luz y sin reflejos. Que se vea entera.</p>
+      </div>
+      <div class="cam live" id="camBox">
+        <video id="vid" autoplay playsinline muted></video>
+        <canvas id="cv" hidden></canvas>
+        <div class="guide" id="guia"></div>
+        <div class="empty" id="camVacia" hidden>No se pudo abrir la cámara.<br>Usa “Subir una foto”.</div>
+        <div class="msg" id="camMsg">Encuadra la carta dentro del recuadro</div>
+      </div>
+
+      <div id="modoCaptura">
+        <button class="shutter" id="capture" aria-label="Tomar foto" disabled></button>
+        <label class="file-btn" for="file">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>
+          Subir una foto
+        </label>
+        <input type="file" id="file" accept="image/*">
+      </div>
+
+      <div id="modoRevision" hidden>
+        <div id="calidad" style="margin-top:12px"></div>
+        <div class="row" style="margin-top:12px">
+          <button class="light" id="retake">Repetir foto</button>
+          <button id="siguiente">Usar esta foto →</button>
+        </div>
+        <details class="fine box" style="margin-top:12px">
+          <summary>Ajuste fino (opcional)</summary>
+          <p class="soft">El marco verde debe caer justo donde termina el borde de color de la carta (no en el dibujo). Si no coincide, arrastra sus puntos.</p>
+          <canvas id="wc"></canvas>
+          <div class="sliders">
+            <label>Izquierda <span id="iLv"></span>%</label><input type="range" id="iL" min="0" max="20" step="0.1" value="6">
+            <label>Derecha <span id="iRv"></span>%</label><input type="range" id="iR" min="0" max="20" step="0.1" value="6">
+            <label>Arriba <span id="iTv"></span>%</label><input type="range" id="iT" min="0" max="20" step="0.1" value="8">
+            <label>Abajo <span id="iBv"></span>%</label><input type="range" id="iB" min="0" max="25" step="0.1" value="19">
+          </div>
+          <button class="ghost" id="detect" style="margin-top:8px">Volver a detectar la carta</button>
+        </details>
+      </div>
+      <button class="ghost" id="saltarDorso" hidden style="display:block;margin:8px auto">Saltar el dorso (el resultado será menos preciso)</button>
+    </div>
+
+    <!-- Paso 4: resultado -->
+    <div id="paso4" hidden>
+      <div id="resultado"></div>
+      <div class="stack" style="margin-top:4px">
+        <button id="otra">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+          Revisar otra carta
+        </button>
+        <div class="row">
+          <button class="light" id="rehacerFrente">Repetir frente</button>
+          <button class="light" id="rehacerDorso">Repetir dorso</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ MIS CARTAS ============ -->
+  <section id="v-cartas" hidden>
+    <div class="box">
+      <h2>Mis cartas</h2>
+      <p class="soft" id="cardCount"></p>
+    </div>
+    <div class="list" id="list"></div>
+    <div class="row" style="margin-top:14px">
+      <button class="light" id="exportCsv">Descargar Excel (CSV)</button>
+      <button class="light" id="exportJson">Descargar datos (JSON)</button>
+    </div>
+  </section>
 </div>
 
-<div class="card">
-  <div class="btns">
-    <button id="start">Abrir cámara</button>
-    <button id="detect" class="sec">Detectar carta</button>
-    <button id="capture" class="big-cap" disabled>Capturar</button>
-    <button id="retake" class="sec">Repetir</button>
-  </div>
-  <label class="file-btn" for="file">Elegir foto de la galería</label>
-  <input type="file" id="file" accept="image/*">
-  <div class="camwrap" style="margin-top:10px">
-    <video id="vid" autoplay playsinline muted></video>
-    <canvas id="cv" hidden></canvas>
-  </div>
-  <p class="muted">Foto completa. Arrastra las 4 esquinas rojas hasta los bordes de la carta si hace falta.</p>
-</div>
+<nav class="tabs">
+  <button id="tabInicio" class="on"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9H5v-9"/></svg>Inicio</button>
+  <button id="tabEscanear" class="scan" aria-label="Revisar una carta"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+  <button id="tabCartas"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="12" height="16" rx="2"/><path d="M7 3h11a2 2 0 0 1 2 2v13"/></svg>Mis cartas</button>
+</nav>
 
-<div class="card">
-  <strong>Carta enderezada</strong>
-  <p class="muted">Arrastra las líneas verdes para ajustar el marco.</p>
-  <div style="margin-top:6px"><canvas id="wc"></canvas></div>
-  <details>
-    <summary>Ajustar marco con deslizadores</summary>
-    <label>Izquierda <span id="iLv"></span>%</label>
-    <input type="range" id="iL" min="0" max="20" step="0.1" value="6">
-    <label>Derecha <span id="iRv"></span>%</label>
-    <input type="range" id="iR" min="0" max="20" step="0.1" value="6">
-    <label>Superior <span id="iTv"></span>%</label>
-    <input type="range" id="iT" min="0" max="20" step="0.1" value="8">
-    <label>Inferior <span id="iBv"></span>%</label>
-    <input type="range" id="iB" min="0" max="25" step="0.1" value="19">
-  </details>
-</div>
-
-<div class="card"><div id="gate"></div></div>
-<div class="card"><div id="aprox"></div></div>
-<div class="card"><div id="psa"></div></div>
-<div class="card"><div id="bgs"></div></div>
-<div class="card"><div id="cgc"></div></div>
-<div class="card"><strong>Errores detectados (frente y dorso)</strong><div id="defs"></div></div>
-
-<div class="card">
-  <strong>Lote</strong> <span class="muted" id="cardCount"></span>
-  <div id="list"></div>
-  <div class="btns">
-    <button id="exportJson" class="sec">Exportar JSON</button>
-    <button id="exportCsv" class="sec">Exportar CSV</button>
-  </div>
-</div>
-
-<script src="core.js"></script>
-<script src="app.js"></script>
+<script src="core.js?v=8"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

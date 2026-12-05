@@ -154,6 +154,51 @@ function qualityCheck(d) {
   return { mean, glareFrac, lapVar, issues };
 }
 
+// ---------- Borde interior (para el centrado) ----------
+// Busca dónde termina el borde de color uniforme de la carta en cada lado (izq., der., arriba, abajo).
+// Recorre varias líneas desde el borde hacia dentro y toma la mediana. Devuelve porcentajes
+// { iL, iR, iT, iB } como los deslizadores, o null si no lo distingue con claridad.
+const FRAME_FALLBACK = { iL: 5, iR: 5, iT: 4.5, iB: 4.5 };
+
+function detectFrame(d) {
+  const px = (x, y) => { const i = (y * W + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+  const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+  const median = a => { const s = [...a].sort((p, q) => p - q); return s[Math.floor(s.length / 2)]; };
+  // side: dirección de recorrido. len = medida perpendicular (W o H) para pasar a %.
+  const sides = {
+    iL: { len: W, at: (k, t) => px(k, t) },
+    iR: { len: W, at: (k, t) => px(W - 1 - k, t) },
+    iT: { len: H, at: (k, t) => px(t, k) },
+    iB: { len: H, at: (k, t) => px(t, H - 1 - k) },
+  };
+  const out = {};
+  for (const [key, s] of Object.entries(sides)) {
+    const span = key === 'iL' || key === 'iR' ? H : W;     // a lo largo del lado
+    const found = [];
+    for (let j = 0; j < 15; j++) {
+      const t = Math.round(span * (0.25 + j * 0.5 / 14));
+      const k0 = Math.round(s.len * 0.012), k1 = Math.round(s.len * 0.022), kMax = Math.round(s.len * 0.2);
+      // Color del borde: media de una franja cerca del canto (se salta el 1 % por si el recorte no es exacto).
+      const ref = [0, 0, 0];
+      for (let k = k0; k <= k1; k++) { const c = s.at(k, t); ref[0] += c[0]; ref[1] += c[1]; ref[2] += c[2]; }
+      const n = k1 - k0 + 1; ref[0] /= n; ref[1] /= n; ref[2] /= n;
+      // El borde debe ser de color parejo; si la franja es irregular, esta línea no sirve.
+      let irregular = 0;
+      for (let k = k0; k <= k1; k++) if (dist(s.at(k, t), ref) > 45) irregular++;
+      if (irregular > n / 4) continue;
+      for (let k = k1 + 1; k < kMax - 3; k++) {
+        if (dist(s.at(k, t), ref) > 70 && dist(s.at(k + 1, t), ref) > 70 && dist(s.at(k + 2, t), ref) > 70) { found.push(k); break; }
+      }
+    }
+    if (found.length < 8) return null;                      // la mayoría de líneas debe coincidir
+    const m = median(found);
+    const close = found.filter(v => Math.abs(v - m) <= s.len * 0.01).length;
+    if (close < 6) return null;
+    out[key] = +(m / s.len * 100).toFixed(1);
+  }
+  return out;
+}
+
 // ---------- Puntuación ----------
 
 function centeringPct(a, b) {
@@ -553,5 +598,5 @@ function recomendacion(p, b, k) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, W, H };
+  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, W, H };
 }

@@ -1,80 +1,126 @@
-// Interfaz del pre-gradeador por lotes. Usa las funciones de core.js.
-// La misma lógica sirve para la versión de computadora (index.html) y la de celular (movil.html).
-// Las fotos viven solo en memoria. En disco solo se guardan números, veredictos y la identificación de la carta.
+// Interfaz del pre-gradeador: recorrido guiado (carta → frente → dorso → resultado).
+// Usa las funciones de core.js. Sirve para index.html (computadora) y movil.html (celular).
+// Las fotos viven solo en memoria. En el navegador solo se guardan números y la identificación de la carta.
 
 if (typeof document !== 'undefined') {
   const $ = id => document.getElementById(id);
   const vid = $('vid');
-  const cv = $('cv'), ctx = cv.getContext('2d');          // foto completa: vista y esquinas arrastrables
-  const wc = $('wc'), wctx = wc.getContext('2d');         // carta enderezada: marco arrastrable
+  const cv = $('cv'), ctx = cv.getContext('2d');          // foto completa con esquinas arrastrables
+  const wc = $('wc'), wctx = wc.getContext('2d');         // carta enderezada con marco arrastrable
   const fz = document.createElement('canvas'), fctx = fz.getContext('2d'); // foto completa, solo memoria
   wc.width = W; wc.height = H;
 
   const KEY = 'pregrade_lotes_v2';
-  const FRAME0 = { iL: 6, iR: 6, iT: 8, iB: 19 };
+  const FRAME0 = FRAME_FALLBACK;
   let cards = JSON.parse(localStorage.getItem(KEY) || '[]');
-  let curId = cards.length ? cards[cards.length - 1].id : null;
-  let side = 'front';
-  let stream = null, frozen = false, pts = [], drag = -1, fdrag = null;
+  let curId = null;
+  let side = 'front', step = 1, view = 'inicio';
+  let stream = null, frozen = false, pts = [], drag = -1, fdrag = null, fzSide = null, fzCard = null, msgTimer = null;
   let names = [], lastTerm = '', searchTimer = null, searchSeq = 0;
   const baseMem = {};   // `${id}:${side}` -> Uint8ClampedArray (solo memoria)
 
   const cur = () => cards.find(c => c.id === curId) || null;
   const save = () => localStorage.setItem(KEY, JSON.stringify(cards));
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const pct = v => v.toFixed(1) + '%';
-  const setStep = t => { $('step').textContent = t; };
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const toView = (x, y) => [x * cv.width / fz.width, y * cv.height / fz.height];
   const toFz = (x, y) => [x * fz.width / cv.width, y * fz.height / cv.height];
   const identText = id => `${id.name} · ${id.number}${id.printedTotal ? '/' + id.printedTotal : ''} · ${id.setName}`;
+  const camMsg = t => { $('camMsg').textContent = t; $('camMsg').hidden = !t; };
 
   function readSliders() { return { iL: +$('iL').value, iR: +$('iR').value, iT: +$('iT').value, iB: +$('iB').value }; }
-  function writeSliders(f) { ['iL', 'iR', 'iT', 'iB'].forEach(id => { $(id).value = f[id]; $(id + 'v').textContent = f[id]; }); }
+  function writeSliders(f) { ['iL', 'iR', 'iT', 'iB'].forEach(id => { $(id).value = f[id]; $(id + 'v').textContent = (+f[id]).toFixed(1); }); }
   function pxFrame(f) { return { l: f.iL * W / 100, r: f.iR * W / 100, t: f.iT * H / 100, b: f.iB * H / 100 }; }
 
-  // ----- Lotes -----
+  // ----- Navegación -----
+
+  function go(v) {
+    view = v;
+    ['inicio', 'escanear', 'cartas'].forEach(k => { $('v-' + k).hidden = k !== v; });
+    $('tabInicio').classList.toggle('on', v === 'inicio');
+    $('tabCartas').classList.toggle('on', v === 'cartas');
+    $('atras').hidden = v !== 'escanear';
+    $('titulo').textContent = { inicio: 'Pre-gradeador', escanear: 'Revisar carta', cartas: 'Mis cartas' }[v];
+    if (v !== 'escanear') { stopCam(); limpiarVacias(); }
+    if (v === 'inicio') renderRecientes();
+    if (v === 'cartas') renderList();
+    window.scrollTo(0, 0);
+  }
+
+  function goStep(n) {
+    step = n;
+    $('steps').querySelectorAll('div').forEach(d => {
+      const s = +d.dataset.s;
+      d.className = s < n ? 'done' : s === n ? 'now' : '';
+    });
+    $('paso1').hidden = n !== 1;
+    $('pasoFoto').hidden = !(n === 2 || n === 3);
+    $('paso4').hidden = n !== 4;
+    if (n === 2 || n === 3) openSide(n === 2 ? 'front' : 'back');
+    else stopCam();
+    if (n === 1) setTimeout(() => $('buscar').focus(), 50);
+    if (n === 4) renderResult();
+    window.scrollTo(0, 0);
+  }
 
   function makeCard(name) {
     return { id: Date.now().toString(36), nombre: name, fecha: new Date().toISOString().slice(0, 16).replace('T', ' '), sides: { front: null, back: null } };
   }
 
-  function newCard() {
-    const c = makeCard($('nombre').value.trim() || `Carta ${cards.length + 1}`);
-    cards.push(c); curId = c.id;
-    $('nombre').value = '';
-    save(); selectSide('front'); startCam();
+  // Quita cartas abandonadas antes de elegirlas o fotografiarlas.
+  function limpiarVacias() { cards = cards.filter(c => c.ident || c.sides.front || c.sides.back || c.id === curId && view === 'escanear'); save(); }
+
+  function startScan() {
+    curId = null; limpiarVacias();
+    const c = makeCard(`Carta ${cards.length + 1}`);
+    cards.push(c); curId = c.id; save();
+    $('buscar').value = ''; $('nombre').value = ''; setSug('');
+    go('escanear'); goStep(1);
   }
 
-  function selectCard(id) { curId = id; selectSide('front'); }
+  function openCard(id) {
+    curId = id;
+    const c = cur();
+    go('escanear');
+    goStep(c.sides.front ? 4 : 2);
+  }
 
   function deleteCard(id) {
     const c = cards.find(x => x.id === id);
     if (!c || !confirm(`¿Borrar "${c.nombre}"?`)) return;
     cards = cards.filter(x => x.id !== id);
     delete baseMem[id + ':front']; delete baseMem[id + ':back'];
-    if (curId === id) curId = cards.length ? cards[cards.length - 1].id : null;
-    save(); refreshAll();
+    if (curId === id) curId = null;
+    save(); renderList(); renderRecientes();
   }
 
-  function selectSide(s) {
+  // ----- Fotos -----
+
+  function openSide(s) {
     side = s;
-    $('sideFront').classList.toggle('on', s === 'front');
-    $('sideBack').classList.toggle('on', s === 'back');
     const c = cur();
-    if (!c) { wctx.clearRect(0, 0, W, H); refreshAll(); return; }
+    if (!c) return;
+    const front = s === 'front';
+    $('fotoTitulo').textContent = front ? 'Foto del frente' : 'Foto del dorso';
+    $('fotoAyuda').textContent = front
+      ? 'Pon la carta sobre una mesa oscura, con buena luz y sin reflejos. Que se vea entera, con todo el borde.'
+      : 'Dale la vuelta a la carta y tómale una foto igual. El dorso también cuenta para la nota.';
+    $('saltarDorso').hidden = front;
+    // La foto completa en memoria es de un solo lado: si cambias de lado, se descarta.
+    if (fzSide !== s || fzCard !== c.id) { fz.width = 0; pts = []; frozen = false; }
     const ent = c.sides[s];
     writeSliders(ent ? ent.frame : FRAME0);
-    drawWarp();
-    if (!ent) setStep(`Captura el ${s === 'front' ? 'frente' : 'dorso'} de "${c.nombre}".`);
-    else if (!baseMem[c.id + ':' + s]) setStep('Lado guardado. Repite la foto de este lado si quieres volver a medirlo.');
-    refreshAll();
+    if (ent && baseMem[c.id + ':' + s]) { showReview(); return; }
+    // Sin foto en memoria: empezar captura.
+    frozen = false; pts = [];
+    $('modoCaptura').hidden = false; $('modoRevision').hidden = true;
+    cv.hidden = true; $('guia').hidden = false;
+    $('camBox').classList.add('live');
+    startCam();
   }
 
-  // ----- Cámara (imagen completa, sin recorte) -----
-
   async function startCam() {
-    if (!cur()) { setStep('Crea una carta o elige una del buscador primero.'); return; }
+    $('camVacia').hidden = true;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
@@ -82,12 +128,13 @@ if (typeof document !== 'undefined') {
       });
       vid.srcObject = stream;
       await vid.play();
-      frozen = false;
-      vid.hidden = false; cv.hidden = true;
+      vid.hidden = false;
       $('capture').disabled = false;
-      setStep(`Encuadra TODA la carta en la imagen (incluido el borde) y pulsa Capturar.`);
+      camMsg('Encuadra la carta dentro del recuadro y toca el botón');
     } catch (e) {
-      setStep(`No se pudo abrir la cámara (${e.name}). Usa "Elegir foto" como alternativa.`);
+      vid.hidden = true; $('guia').hidden = true;
+      $('camVacia').hidden = false; camMsg('');
+      $('capture').disabled = true;
     }
   }
 
@@ -102,22 +149,41 @@ if (typeof document !== 'undefined') {
     fz.width = vid.videoWidth; fz.height = vid.videoHeight;
     fctx.drawImage(vid, 0, 0, fz.width, fz.height);
     stopCam();
-    frozen = true;
-    vid.hidden = true; cv.hidden = false;
-    $('capture').disabled = true;
     autoDetect();
   }
 
-  // Detecta la carta; si no la distingue, usa una carta centrada por defecto que puedes arrastrar.
   function autoDetect() {
+    fzSide = side; fzCard = curId;
     const data = fctx.getImageData(0, 0, fz.width, fz.height).data;
     const box = detectCardBox(data, fz.width, fz.height);
     pts = box || defaultCorners(fz.width, fz.height);
-    showFrozen();
+    frozen = true;
     processSide();
-    setStep(box
-      ? 'Carta detectada. Si alguna esquina no coincide con el borde real, arrástrala hasta ponerla.'
-      : 'No detecté la carta sola. Arrastra las 4 esquinas rojas hasta los bordes de la carta.');
+    showReview(box ? 'Carta encontrada. Si una esquina roja no cae en el borde, arrástrala.' : 'No encontré la carta sola: arrastra las 4 esquinas rojas a los bordes.');
+  }
+
+  function showReview(msg) {
+    vid.hidden = true; cv.hidden = false; $('guia').hidden = true; $('camVacia').hidden = true;
+    $('camBox').classList.remove('live');
+    $('modoCaptura').hidden = true; $('modoRevision').hidden = false;
+    if (fz.width && pts.length === 4) showFrozen();
+    else { cv.width = W; cv.height = H; const b = baseMem[curId + ':' + side]; if (b) ctx.putImageData(new ImageData(b, W, H), 0, 0); }
+    camMsg(msg || '');
+    clearTimeout(msgTimer); msgTimer = setTimeout(() => camMsg(''), 4500); // que no tape las esquinas
+    drawWarp();
+    renderQuality();
+  }
+
+  function renderQuality() {
+    const c = cur(), ent = c && c.sides[side];
+    if (!ent) { $('calidad').innerHTML = ''; return; }
+    const issues = ent.quality.issues;
+    const marco = ent.frameAuto === false
+      ? `<div class="note mid" style="margin-top:8px"><span>📐</span><div>No vi bien dónde termina el borde de color. Abre <strong>Ajuste fino</strong> y pon el marco verde en el borde interior para que el centrado salga exacto.</div></div>` : '';
+    $('calidad').innerHTML = (issues.length
+      ? `<div class="note bad"><span>⚠️</span><div><strong>Mejor repite la foto</strong><br>${issues.map(i => esc(i.msg)).join('<br>')}</div></div>`
+      : `<div class="note ok"><span>✅</span><div><strong>Foto lista.</strong> Se ve nítida y con buena luz.</div></div>`) + marco;
+    $('siguiente').textContent = issues.length ? 'Seguir de todos modos →' : (side === 'front' ? 'Siguiente: el dorso →' : 'Ver mi resultado →');
   }
 
   function showFrozen() {
@@ -135,8 +201,8 @@ if (typeof document !== 'undefined') {
 
   function cvPoint(e) { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; }
 
-  // Arrastrar las esquinas sobre la foto completa.
   cv.addEventListener('pointerdown', e => {
+    camMsg('');
     if (!frozen || pts.length !== 4) return;
     const [x, y] = cvPoint(e);
     let best = -1, bd = Infinity;
@@ -149,24 +215,24 @@ if (typeof document !== 'undefined') {
     pts[drag] = toFz(x, y);
     showFrozen();
   });
-  cv.addEventListener('pointerup', () => { if (drag < 0) return; drag = -1; processSide(); });
+  cv.addEventListener('pointerup', () => { if (drag < 0) return; drag = -1; processSide(); renderQuality(); });
   cv.addEventListener('pointercancel', () => { drag = -1; });
 
-  // Analiza el lado actual con las esquinas actuales.
   function processSide() {
     const c = cur();
     if (!c || pts.length !== 4 || !fz.width) return;
     const data = fctx.getImageData(0, 0, fz.width, fz.height).data;
     const base = new Uint8ClampedArray(warpImage(data, fz.width, fz.height, pts));
-    const frame = readSliders();
-    c.sides[side] = { res: analyze(base, pxFrame(frame)), quality: qualityCheck(base), frame };
+    // Borde interior detectado solo; si no se distingue, marco típico y aviso para ajustarlo.
+    const auto = detectFrame(base);
+    const frame = auto || { ...FRAME_FALLBACK };
+    writeSliders(frame);
+    c.sides[side] = { res: analyze(base, pxFrame(frame)), quality: qualityCheck(base), frame, frameAuto: !!auto };
     baseMem[c.id + ':' + side] = base;
     save();
     drawWarp();
-    refreshAll();
   }
 
-  // Carta enderezada con el marco de la ilustración. Puedes arrastrar sus 4 líneas.
   function frameHandles() {
     const f = pxFrame(readSliders());
     return { L: [f.l, H / 2], R: [W - f.r, H / 2], T: [W / 2, f.t], B: [W / 2, H - f.b] };
@@ -180,9 +246,8 @@ if (typeof document !== 'undefined') {
     const f = pxFrame(readSliders());
     wctx.strokeStyle = '#22c55e'; wctx.lineWidth = 3;
     wctx.strokeRect(f.l, f.t, W - f.l - f.r, H - f.t - f.b);
-    const hs = frameHandles();
     wctx.fillStyle = '#22c55e'; wctx.strokeStyle = '#111'; wctx.lineWidth = 3;
-    Object.values(hs).forEach(([x, y]) => { wctx.beginPath(); wctx.arc(x, y, 14, 0, Math.PI * 2); wctx.fill(); wctx.stroke(); });
+    Object.values(frameHandles()).forEach(([x, y]) => { wctx.beginPath(); wctx.arc(x, y, 14, 0, Math.PI * 2); wctx.fill(); wctx.stroke(); });
   }
 
   function wcPoint(e) { const r = wc.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; }
@@ -196,7 +261,6 @@ if (typeof document !== 'undefined') {
     if (base) ent.res = analyze(base, pxFrame(f));
     drawWarp();
     if (persist) save();
-    refreshAll();
   }
 
   wc.addEventListener('pointerdown', e => {
@@ -219,19 +283,18 @@ if (typeof document !== 'undefined') {
     setFrame(f, false);
   });
   wc.addEventListener('pointerup', () => { if (!fdrag) return; fdrag = null; save(); });
-
   ['iL', 'iR', 'iT', 'iB'].forEach(id => {
-    $(id).addEventListener('input', () => { $(id + 'v').textContent = $(id).value; setFrame(readSliders(), true); });
+    $(id).addEventListener('input', () => setFrame(readSliders(), true));
   });
 
-  // ----- Buscador tipo PriceCharting: nombres -> impresiones con número -----
+  // ----- Buscador de cartas (nombres → impresiones con número) -----
 
   const FIELDS = 'id,name,number,rarity,set,images';
+  const CHEV = '<span class="chev">›</span>';
 
-  // Reintenta: la API a veces responde 500 y luego funciona.
-  async function fetchJSON(url) {
+  async function fetchJSON(url, tries = 3) {
     let last = null;
-    for (let k = 0; k < 3; k++) {
+    for (let k = 0; k < tries; k++) {
       try {
         const r = await fetch(url);
         if (r.ok) return await r.json();
@@ -244,14 +307,39 @@ if (typeof document !== 'undefined') {
 
   function setSug(html) { $('sugerencias').innerHTML = html; }
 
+  // Respaldo: TCGdex (gratis, sin clave) si pokemontcg.io falla. Tras un fallo se usa directo el respaldo.
+  const TCGDEX = 'https://api.tcgdex.net/v2/en';
+  let dexSetsCache = null, usarRespaldo = false;
+  async function dexSets() {
+    if (!dexSetsCache) dexSetsCache = Object.fromEntries((await fetchJSON(TCGDEX + '/sets', 2)).map(s => [s.id, s]));
+    return dexSetsCache;
+  }
+  async function dexCards(filter) {
+    const [list, sets] = await Promise.all([fetchJSON(`${TCGDEX}/cards?name=${encodeURIComponent(filter)}`, 2), dexSets()]);
+    return list.map(c => {
+      const sid = c.id.slice(0, c.id.lastIndexOf('-'));
+      const st = sets[sid] || {};
+      return { id: c.id, name: c.name, number: c.localId, printedTotal: st.cardCount ? st.cardCount.official : null,
+        setName: st.name || sid, rarity: '', image: c.image ? c.image + '/low.webp' : '' };
+    });
+  }
+  // Busca cartas: primero pokemontcg.io; si falla, TCGdex.
+  async function buscarCartas(q, dexFilter, pageSize) {
+    if (!usarRespaldo) {
+      try { return ((await fetchJSON(`${CARD_API}?q=${encodeURIComponent(q)}&pageSize=${pageSize}&select=${FIELDS}`, 2)).data || []).map(mapCard); }
+      catch (e) { usarRespaldo = true; }
+    }
+    return dexCards(dexFilter);
+  }
+
   function renderNames() {
     if (!names.length) {
-      setSug(`<p class="muted">Sin resultados para “${esc(lastTerm)}”.</p>
-        <button id="usarTexto" class="sec">Usar “${esc(lastTerm)}” como nombre</button>`);
-      $('usarTexto').onclick = () => { if (!cur()) { const c = makeCard(lastTerm); cards.push(c); curId = c.id; save(); } cur().nombre = lastTerm; save(); refreshAll(); $('buscar').value = ''; setSug(''); };
+      setSug(`<p class="soft">No encontré “${esc(lastTerm)}”.</p>
+        <button class="light" id="usarTexto">Usar “${esc(lastTerm)}” como nombre</button>`);
+      $('usarTexto').onclick = () => useName(lastTerm);
       return;
     }
-    setSug(names.map((n, i) => `<div class="sug" data-i="${i}"><strong>${esc(n.name)}</strong></div>`).join(''));
+    setSug(names.map((n, i) => `<div class="sug" data-i="${i}"><strong>${esc(n.name)}</strong>${CHEV}</div>`).join(''));
     $('sugerencias').querySelectorAll('.sug').forEach(el => el.onclick = () => loadPrintings(names[+el.dataset.i].name));
   }
 
@@ -260,43 +348,48 @@ if (typeof document !== 'undefined') {
     const q = buildCardQuery(term);
     const seq = ++searchSeq;
     if (!q) { names = []; setSug(''); return; }
-    setSug('<p class="muted">Buscando…</p>');
-    fetchJSON(`${CARD_API}?q=${encodeURIComponent(q)}&pageSize=100&select=${FIELDS}`)
-      .then(j => {
+    setSug('<p class="soft">Buscando…</p>');
+    buscarCartas(q, term.trim(), 100)
+      .then(list => {
         if (seq !== searchSeq) return;
-        names = sortNames(uniqueNames((j.data || []).map(mapCard)), term);
+        names = sortNames(uniqueNames(list), term);
         renderNames();
       })
-      .catch(() => setSug('<p class="muted">La base de cartas no responde ahora. Espera unos segundos y vuelve a escribir.</p>'));
+      .catch(() => setSug('<p class="soft">La base de cartas no responde ahora. Espera unos segundos y vuelve a escribir, o ponle un nombre abajo.</p>'));
   }
 
-  // Todas las impresiones de un nombre exacto, con su número y set.
   function loadPrintings(name) {
-    setSug('<p class="muted">Cargando impresiones de ' + esc(name) + '…</p>');
+    setSug('<p class="soft">Cargando versiones de ' + esc(name) + '…</p>');
     const exact = name.replace(/["*:]/g, '');
-    fetchJSON(`${CARD_API}?q=${encodeURIComponent(`name:"${exact}"`)}&pageSize=250&select=${FIELDS}`)
-      .then(j => {
-        const list = sortPrintings((j.data || []).map(mapCard).filter(c => c.name === name));
-        setSug(`<div class="sug"><button id="volver" class="sec">← Otros nombres</button></div>` +
+    buscarCartas(`name:"${exact}"`, 'eq:' + name, 250)
+      .then(all => {
+        const list = sortPrintings(all.filter(c => c.name === name));
+        setSug(`<button class="ghost" id="volver">← Otros nombres</button>
+          <p class="soft">Elige la tuya (${list.length} versiones):</p>` +
           list.map((c, i) => `<div class="sug" data-i="${i}">
             ${c.image ? `<img src="${esc(c.image)}" alt="" loading="lazy">` : ''}
-            <div><strong>${esc(c.number)}${c.printedTotal ? '/' + c.printedTotal : ''}</strong> · ${esc(c.setName)}<br>
-            <span class="muted">${esc(c.name)}${c.rarity ? ' · ' + esc(c.rarity) : ''}</span></div></div>`).join(''));
+            <div><strong>${esc(c.setName)}</strong><br>
+            <span class="soft">#${esc(c.number)}${c.printedTotal ? '/' + c.printedTotal : ''}${c.rarity ? ' · ' + esc(c.rarity) : ''}</span></div>${CHEV}</div>`).join(''));
         $('volver').onclick = () => renderNames();
         $('sugerencias').querySelectorAll('.sug[data-i]').forEach(el => el.onclick = () => chooseCard(list[+el.dataset.i]));
       })
-      .catch(() => setSug('<p class="muted">No pude cargar las impresiones. Intenta de nuevo.</p>'));
+      .catch(() => setSug('<p class="soft">No pude cargar las versiones. Intenta de nuevo.</p>'));
   }
 
   function chooseCard(id) {
-    if (!cur()) { const c = makeCard(id.name); cards.push(c); curId = c.id; }
     const c = cur();
     c.ident = id;
     c.nombre = identText(id);
-    $('buscar').value = '';
-    setSug(''); names = [];
-    save(); refreshAll();
-    setStep(`Carta identificada: ${identText(id)}. Ahora captura el frente y el dorso.`);
+    names = []; setSug(''); $('buscar').value = '';
+    save();
+    goStep(2);
+  }
+
+  function useName(n) {
+    const c = cur();
+    if (n && n.trim()) c.nombre = n.trim();
+    save();
+    goStep(2);
   }
 
   $('buscar').addEventListener('input', e => {
@@ -305,127 +398,150 @@ if (typeof document !== 'undefined') {
     searchTimer = setTimeout(() => searchNames(term), 350);
   });
 
-  // ----- Botones -----
+  // ----- Resultado -----
 
-  $('capture').onclick = captureFrame;
-  $('start').onclick = startCam;
-  $('detect').onclick = () => { if (frozen) autoDetect(); else setStep('Primero captura la foto.'); };
-  $('retake').onclick = () => {
-    frozen = false; pts = []; drag = -1;
-    const c = cur();
-    if (c) { c.sides[side] = null; delete baseMem[c.id + ':' + side]; save(); }
-    wctx.clearRect(0, 0, W, H);
-    cv.hidden = true;
-    startCam();
-  };
-  $('file').onchange = e => {
-    const f = e.target.files[0];
-    if (!f || !cur()) return;
-    const im = new Image();
-    im.onload = () => {
-      stopCam();
-      fz.width = im.width; fz.height = im.height;
-      fctx.drawImage(im, 0, 0);
-      frozen = true; vid.hidden = true; cv.hidden = false;
-      autoDetect();
-      e.target.value = '';
-    };
-    im.src = URL.createObjectURL(f);
-  };
-  $('sideFront').onclick = () => selectSide('front');
-  $('sideBack').onclick = () => selectSide('back');
-  $('newCard').onclick = newCard;
-  $('cardName').onchange = e => { const c = cur(); if (c) { c.nombre = e.target.value.trim() || c.nombre; save(); refreshAll(); } };
-  $('del').onclick = () => { if (curId) deleteCard(curId); };
+  const tone = n => n >= 9 ? 'ok' : n >= 8 ? 'mid' : 'bad';
+  const toneColor = t => ({ ok: '#16a34a', mid: '#d97706', bad: '#dc2626' }[t]);
+  const palabra = n => n >= 9.5 ? 'Casi perfecta' : n >= 9 ? 'Excelente' : n >= 8 ? 'Muy buena' : n >= 7 ? 'Buena' : 'Con desgaste';
+  const ratio = v => `${Math.round(v)}/${100 - Math.round(v)}`;
 
-  // ----- Resultados: PSA y Beckett en secciones separadas -----
-
-  function gradeTable(g) {
-    const filas = g.filas.map(f => `<tr>
-      <td>${esc(f.criterio)}</td><td>${esc(f.valor)}</td>
-      <td>${esc(f.requisito)}</td>
-      <td style="color:${f.ok ? '#22c55e' : '#ef4444'}"><strong>${f.ok ? 'Sí' : 'No'}</strong></td></tr>`).join('');
-    const conf = g.confirmado === null ? 'Ninguna nota confirmada por la foto' : `${g.confirmado}`;
-    const techo = g.techo === null ? '—' : (g.etiqueta || `${g.techo}`);
-    return `
-      <p><strong>Confirmado por la foto:</strong> ${esc(conf)}<br>
-         <strong>Techo posible:</strong> ${esc(techo)} <span class="muted">(si la superficie y los detalles que la foto no ve están perfectos)</span></p>
-      <table><tr><th>Criterio</th><th>Medida</th><th>Requisito</th><th>Cumple</th></tr>${filas}</table>
-      <p class="muted">${esc(g.nota)}</p>`;
+  function ring(n, t) {
+    const R = 46, C = 2 * Math.PI * R, f = clamp(n / 10, 0, 1);
+    return `<svg width="116" height="116" viewBox="0 0 116 116">
+      <circle cx="58" cy="58" r="${R}" fill="none" stroke="#ebe7f5" stroke-width="12"/>
+      <circle cx="58" cy="58" r="${R}" fill="none" stroke="${toneColor(t)}" stroke-width="12" stroke-linecap="round"
+        stroke-dasharray="${C * f} ${C}" transform="rotate(-90 58 58)"/>
+      <text x="58" y="66" text-anchor="middle" font-size="30" font-weight="800" fill="#1f1a33">${n.toFixed(1)}</text></svg>`;
   }
 
-  function renderRes() {
-    const c = cur();
-    $('aprox').innerHTML = '';
-    if (!c) { $('gate').innerHTML = '<p>Crea una carta o elige una del buscador para empezar.</p>'; $('psa').innerHTML = ''; $('bgs').innerHTML = ''; if ($('cgc')) $('cgc').innerHTML = ''; $('defs').innerHTML = ''; return; }
-    const ok = b => b ? '✔' : '✘';
-    const lista = `<ul class="checks">
-      <li>${ok(c.ident)} Carta identificada${c.ident ? ': ' + esc(identText(c.ident)) : ' (usa el buscador)'}</li>
-      <li>${ok(c.sides.front)} Frente capturado</li>
-      <li>${ok(c.sides.back)} Dorso capturado (obligatorio para PSA y Beckett)</li>
-    </ul>`;
-    const issues = [...(c.sides.front ? c.sides.front.quality.issues : []), ...(c.sides.back ? c.sides.back.quality.issues : [])];
-    if (!c.sides.front) { $('gate').innerHTML = `<p><strong>${esc(c.nombre)}</strong></p>${lista}`; $('psa').innerHTML = ''; $('bgs').innerHTML = ''; if ($('cgc')) $('cgc').innerHTML = ''; $('defs').innerHTML = ''; return; }
-    if (issues.length) {
-      $('gate').innerHTML = `<p><strong>${esc(c.nombre)}</strong></p>${lista}
-        <div class="big" style="color:#fbbf24">REPETIR FOTO</div>
-        <ul>${issues.map(i => `<li>${esc(i.msg)}</li>`).join('')}</ul>`;
-      $('psa').innerHTML = ''; $('bgs').innerHTML = ''; if ($('cgc')) $('cgc').innerHTML = ''; $('defs').innerHTML = ''; return;
-    }
-    const rec = recomendacion(gradePSA(c.sides), gradeBGS(c.sides), gradeCGC(c.sides));
-    const recColor = { enviar: '#22c55e', dudosa: '#fbbf24', no: '#ef4444', falta: '#999' }[rec.estado];
-    $('gate').innerHTML = `<p><strong>${esc(c.nombre)}</strong></p>${lista}
-      <div class="big" style="color:${recColor}">${esc(rec.titulo)}</div>
-      <p><strong>Qué hacer ahora</strong></p>
-      <ol>${rec.pasos.map(x => `<li>${esc(x)}</li>`).join('')}</ol>
-      <p class="muted">Criterios no oficiales: salen de ~105 h de videos de coleccionistas, no de las webs de PSA, Beckett o CGC.</p>`;
+  function coTile(nombre, g) {
+    const val = g.techo === null ? '—' : (g.etiqueta ? g.etiqueta.split(' ')[0] : String(g.techo));
+    const lab = g.techo === null ? 'No llega a 9' : (g.etiqueta ? g.etiqueta.replace(/^[\d.]+\s*/, '') || 'posible' : 'posible');
+    const t = g.techo === null ? 'bad' : g.techo >= 10 ? 'ok' : g.techo >= 9 ? 'mid' : 'bad';
+    return `<div class="co ${t}"><div class="name">${esc(nombre)}</div><div class="g">${esc(val)}</div><div class="lab">${esc(lab)}</div></div>`;
+  }
+
+  function bar(nombre, v) {
+    const t = tone(v);
+    return `<div class="bar"><div class="top2"><span>${esc(nombre)}</span><strong style="color:${toneColor(t)}">${v.toFixed(1)}</strong></div>
+      <div class="track"><div class="fill" style="width:${clamp(v * 10, 4, 100)}%;background:${toneColor(t)}"></div></div></div>`;
+  }
+
+  function techTable(g) {
+    const filas = g.filas.map(f => `<tr><td>${esc(f.criterio)}</td><td>${esc(f.valor)}</td><td>${esc(f.requisito)}</td>
+      <td style="color:${f.ok ? '#16a34a' : '#dc2626'}"><strong>${f.ok ? 'Sí' : 'No'}</strong></td></tr>`).join('');
+    return `<h3>${esc(g.nombre)}</h3>
+      <p class="soft">Seguro por la foto: <strong>${g.confirmado ?? 'ninguna'}</strong> · Máximo posible: <strong>${esc(g.etiqueta || (g.techo ?? '—'))}</strong></p>
+      <table><tr><th>Criterio</th><th>Medida</th><th>Requisito</th><th>¿Cumple?</th></tr>${filas}</table>
+      <p class="tiny">${esc(g.nota)}</p>`;
+  }
+
+  function cardHead(c) {
+    const img = c.ident && c.ident.image ? `<img src="${esc(c.ident.image)}" alt="">` : `<div class="ph">🃏</div>`;
+    const sub = c.ident ? `${esc(c.ident.setName)} · #${esc(c.ident.number)}` : 'Carta sin identificar';
+    return `<div class="res-head">${img}<div><h3>${esc(c.ident ? c.ident.name : c.nombre)}</h3><p class="soft">${sub}</p></div></div>`;
+  }
+
+  function renderResult() {
+    const c = cur(), out = $('resultado');
+    if (!c || !c.sides.front) { out.innerHTML = '<div class="box"><p>Falta la foto del frente.</p></div>'; return; }
+    const issues = [];
+    ['front', 'back'].forEach(k => { const s = c.sides[k]; if (s) s.quality.issues.forEach(i => issues.push((k === 'front' ? 'Frente: ' : 'Dorso: ') + i.msg)); });
+    const p = gradePSA(c.sides), b = gradeBGS(c.sides), k = gradeCGC(c.sides);
+    const rec = recomendacion(p, b, k);
     const ap = approxScore(c.sides);
-    const p = ap.partes;
-    $('aprox').innerHTML = `<h4>Nota aproximada (estilo CardGrader)</h4>
-      <div class="big">${ap.nota.toFixed(1)} <span class="muted">rango ${ap.rango[0].toFixed(1)}–${ap.rango[1].toFixed(1)}</span></div>
-      <p class="muted">Estimación propia con decimales. <strong>No es una nota de PSA ni de Beckett</strong>, ni la de CardGrader. ${ap.sinDorso ? 'Sin dorso el rango es más amplio.' : ''}</p>
-      <table><tr><th>Medida</th><th>Nota</th></tr>
-        <tr><td>Centrado (peor cara)</td><td>${p.centrado.toFixed(1)}</td></tr>
-        <tr><td>Esquinas</td><td>${p.esquinas.toFixed(1)}</td></tr>
-        <tr><td>Bordes</td><td>${p.bordes.toFixed(1)}</td></tr>
-        <tr><td>Superficie</td><td>${p.superficie.toFixed(1)}</td></tr></table>`;
-    $('psa').innerHTML = `<h4>PSA</h4>${gradeTable(gradePSA(c.sides))}`;
-    $('bgs').innerHTML = `<h4>Beckett (BGS)</h4>${gradeTable(gradeBGS(c.sides))}`;
-    if ($('cgc')) $('cgc').innerHTML = `<h4>CGC</h4>${gradeTable(gradeCGC(c.sides))}`;
-    const def = [];
-    ['front', 'back'].forEach(k => {
-      const s = c.sides[k];
-      if (!s) return;
-      defects(s.res).forEach(d => def.push({ lado: k === 'front' ? 'Frente' : 'Dorso', ...d }));
-    });
-    $('defs').innerHTML = def.length
-      ? '<ul>' + def.map(d => `<li><strong>${esc(d.lado)} · ${esc(d.tipo)}:</strong> ${esc(d.nota)}</li>`).join('') + '</ul>'
-      : '<p>Ningún defecto evidente en las fotos.</p>';
+    const t = { enviar: 'ok', dudosa: 'mid', no: 'bad', falta: 'mid' }[rec.estado];
+    const f = c.sides.front.res, d = c.sides.back ? c.sides.back.res : null;
+    const defs = [];
+    ['front', 'back'].forEach(kk => { const s = c.sides[kk]; if (s) defects(s.res).forEach(x => defs.push({ lado: kk === 'front' ? 'Frente' : 'Dorso', ...x })); });
+
+    out.innerHTML = `
+      ${issues.length ? `<div class="note mid" style="margin-bottom:14px"><span>📷</span><div><strong>Alguna foto no salió bien</strong>, así que el resultado puede fallar.<br>${issues.map(esc).join('<br>')}</div></div>` : ''}
+      <div class="box">
+        ${cardHead(c)}
+        <div class="ring" style="margin-top:16px">
+          ${ring(ap.nota, tone(ap.nota))}
+          <div><span class="chip ${tone(ap.nota)}">${palabra(ap.nota)}</span>
+            <div class="verdict" style="color:${toneColor(t)}">${esc(rec.titulo)}</div>
+            <p class="tiny">Nota estimada ${ap.rango[0].toFixed(1)}–${ap.rango[1].toFixed(1)}${ap.sinDorso ? ' · sin dorso es menos precisa' : ''}</p></div>
+        </div>
+      </div>
+
+      <div class="box">
+        <h3>Qué hacer ahora</h3>
+        <ol class="todo">${rec.pasos.map((x, i) => `<li><b>${i + 1}</b><span>${esc(x)}</span></li>`).join('')}</ol>
+      </div>
+
+      <h3 style="margin:4px 4px 10px">Lo que podría sacar en cada empresa</h3>
+      <div class="cos" style="margin-bottom:14px">${coTile('PSA', p)}${coTile('BGS', b)}${coTile('CGC', k)}</div>
+
+      <div class="grid2">
+        <div class="box">
+          <h3>Cómo está tu carta</h3>
+          ${bar('Centrado', ap.partes.centrado)}${bar('Esquinas', ap.partes.esquinas)}${bar('Bordes', ap.partes.bordes)}${bar('Superficie', ap.partes.superficie)}
+          <p class="tiny">La superficie se ve mal en foto: revísala tú con luz de lado.</p>
+        </div>
+        <div class="box">
+          <h3 style="margin-bottom:10px">Centrado</h3>
+          <div class="cent">
+            <div><div class="soft">Frente</div><div class="v">${ratio(Math.max(f.lr, f.tb))}</div><div class="tiny">PSA 10 pide 55/45 o mejor</div></div>
+            <div><div class="soft">Dorso</div><div class="v">${d ? ratio(Math.max(d.lr, d.tb)) : '—'}</div><div class="tiny">PSA 10 pide 75/25 o mejor</div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="box">
+        <h3 style="margin-bottom:6px">Detalles encontrados</h3>
+        ${defs.length ? `<ul class="defs">${defs.map(x => `<li><span class="dot" style="background:${x.corregible === 'foto' ? '#d97706' : '#dc2626'}"></span><div><strong>${esc(x.lado)} · ${esc(x.tipo)}</strong><br><span class="soft">${esc(x.nota)}</span></div></li>`).join('')}</ul>`
+          : '<div class="note ok"><span>✨</span><div>No vimos defectos en las fotos.</div></div>'}
+      </div>
+
+      <div class="box">
+        <details class="tech"><summary>Ver detalle técnico ›</summary>
+          ${techTable(p)}${techTable(b)}${techTable(k)}
+        </details>
+      </div>
+      <p class="tiny" style="text-align:center;margin-bottom:14px">Criterios no oficiales: salen de unas 105 horas de videos de coleccionistas, no de las webs de PSA, Beckett o CGC.</p>`;
+  }
+
+  // ----- Listas -----
+
+  function itemHtml(c, conBorrar) {
+    const img = c.ident && c.ident.image ? `<img src="${esc(c.ident.image)}" alt="" loading="lazy">` : `<div class="ph">🃏</div>`;
+    let right = '<span class="chip info">Sin terminar</span>', sub = c.fecha;
+    if (c.sides.front) {
+      const ap = approxScore(c.sides);
+      const rec = recomendacion(gradePSA(c.sides), gradeBGS(c.sides), gradeCGC(c.sides));
+      right = `<div class="score" style="color:${toneColor(tone(ap.nota))}">${ap.nota.toFixed(1)}</div>`;
+      sub = rec.titulo;
+    }
+    const del = conBorrar ? `<button class="ghost" data-del="${c.id}" aria-label="Borrar">🗑</button>` : '';
+    return `<div class="item" data-id="${c.id}">${img}<div class="t"><strong>${esc(c.ident ? c.ident.name : c.nombre)}</strong><span class="soft">${esc(sub)}</span></div>${right}${del}</div>`;
+  }
+
+  function renderRecientes() {
+    const last = [...cards].reverse().slice(0, 3);
+    $('recientesBox').hidden = !last.length;
+    $('recientes').innerHTML = last.map(itemHtml).join('');
+    $('recientes').querySelectorAll('.item').forEach(el => el.onclick = () => openCard(el.dataset.id));
   }
 
   function renderList() {
-    if (!cards.length) { $('list').innerHTML = '<p>Sin cartas todavía.</p>'; return; }
-    const fmt = g => g ? `${g.confirmado ?? '—'} / ${g.techo ?? '—'}` : '—';
-    const rows = [...cards].reverse().map(c => {
-      const ok = c.sides.front && !c.sides.front.quality.issues.length;
-      return `<tr class="${c.id === curId ? 'sel' : ''}" data-id="${c.id}">
-        <td>${esc(c.nombre)}</td><td>${fmt(ok ? gradePSA(c.sides) : null)}</td><td>${fmt(ok ? gradeBGS(c.sides) : null)}</td></tr>`;
-    }).join('');
-    $('list').innerHTML = `<table><tr><th>Carta</th><th>PSA (conf./techo)</th><th>Beckett (conf./techo)</th></tr>${rows}</table>`;
-    $('list').querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => selectCard(tr.dataset.id));
+    $('cardCount').textContent = cards.length ? `${cards.length} carta(s) revisada(s). Toca una para ver su resultado.` : '';
+    if (!cards.length) {
+      $('list').innerHTML = '<div class="empty-state">Todavía no revisaste ninguna carta.<br><br><button id="primera">Revisar mi primera carta</button></div>';
+      $('primera').onclick = startScan;
+      return;
+    }
+    $('list').innerHTML = [...cards].reverse().map(c => itemHtml(c, true)).join('');
+    $('list').querySelectorAll('.item').forEach(el => el.onclick = e => {
+      const del = e.target.closest('[data-del]');
+      if (del) { e.stopPropagation(); deleteCard(del.dataset.del); return; }
+      openCard(el.dataset.id);
+    });
   }
 
-  function refreshAll() {
-    const c = cur();
-    $('sideFront').textContent = 'Frente' + (c && c.sides.front ? ` (${c.sides.front.res.overall})` : '');
-    $('sideBack').textContent = 'Dorso' + (c && c.sides.back ? ` (${c.sides.back.res.overall})` : '');
-    if (c && document.activeElement !== $('cardName')) $('cardName').value = c.nombre;
-    renderRes();
-    renderList();
-    $('cardCount').textContent = `${cards.length} carta(s) en el lote`;
-  }
-
-  // ----- Exportar (PSA y Beckett en columnas separadas) -----
+  // ----- Exportar -----
 
   function download(name, text, type) {
     const blob = new Blob([text], { type });
@@ -443,19 +559,55 @@ if (typeof document !== 'undefined') {
     download('pregrade_lote.json', JSON.stringify(out, null, 2), 'application/json');
   };
   $('exportCsv').onclick = () => {
-    const head = ['nombre', 'fecha', 'PSA_confirmado', 'PSA_techo', 'BGS_confirmado', 'BGS_techo', 'CGC_confirmado', 'CGC_techo', 'centrado_frente_pct', 'centrado_dorso_pct'];
+    const head = ['nombre', 'fecha', 'nota_estimada', 'PSA_confirmado', 'PSA_techo', 'BGS_confirmado', 'BGS_techo', 'CGC_confirmado', 'CGC_techo', 'centrado_frente_pct', 'centrado_dorso_pct'];
     const lines = cards.filter(c => c.sides.front).map(c => {
-      const p = gradePSA(c.sides), g = gradeBGS(c.sides), k = gradeCGC(c.sides);
+      const p = gradePSA(c.sides), g = gradeBGS(c.sides), k = gradeCGC(c.sides), ap = approxScore(c.sides);
       const f = c.sides.front, b = c.sides.back;
-      return [c.nombre, c.fecha, p.confirmado ?? '', p.techo ?? '', g.confirmado ?? '', g.techo ?? '', k.confirmado ?? '', k.techo ?? '',
+      return [c.nombre, c.fecha, ap.nota.toFixed(1), p.confirmado ?? '', p.techo ?? '', g.confirmado ?? '', g.techo ?? '', k.confirmado ?? '', k.techo ?? '',
         Math.max(f.res.lr, f.res.tb).toFixed(1), b ? Math.max(b.res.lr, b.res.tb).toFixed(1) : ''
       ].map(x => `"${String(x).replace(/"/g, '""')}"`).join(',');
     });
     download('pregrade_lote.csv', [head.join(','), ...lines].join('\n'), 'text/csv');
   };
 
+  // ----- Botones -----
+
+  $('empezar').onclick = startScan;
+  $('tabEscanear').onclick = startScan;
+  $('tabInicio').onclick = () => go('inicio');
+  $('tabCartas').onclick = () => go('cartas');
+  $('verTodas').onclick = () => go('cartas');
+  $('atras').onclick = () => { if (step > 1 && step < 4) goStep(step - 1); else go('inicio'); };
+  $('sinBuscar').onclick = () => useName($('nombre').value);
+  $('nombre').addEventListener('keydown', e => { if (e.key === 'Enter') useName($('nombre').value); });
+  $('capture').onclick = captureFrame;
+  $('detect').onclick = () => { if (fz.width) { autoDetect(); } };
+  $('retake').onclick = () => {
+    const c = cur();
+    if (c) { c.sides[side] = null; delete baseMem[c.id + ':' + side]; save(); }
+    fz.width = 0;
+    openSide(side);
+  };
+  $('siguiente').onclick = () => goStep(side === 'front' ? 3 : 4);
+  $('saltarDorso').onclick = () => goStep(4);
+  $('otra').onclick = startScan;
+  $('rehacerFrente').onclick = () => { const c = cur(); delete baseMem[c.id + ':front']; fz.width = 0; goStep(2); };
+  $('rehacerDorso').onclick = () => { const c = cur(); delete baseMem[c.id + ':back']; fz.width = 0; goStep(3); };
+  $('file').onchange = e => {
+    const fl = e.target.files[0];
+    if (!fl || !cur()) return;
+    const im = new Image();
+    im.onload = () => {
+      stopCam();
+      fz.width = im.width; fz.height = im.height;
+      fctx.drawImage(im, 0, 0);
+      autoDetect();
+      e.target.value = '';
+    };
+    im.src = URL.createObjectURL(fl);
+  };
+
   // Arranque.
   writeSliders(FRAME0);
-  if (cur()) selectSide(side); else refreshAll();
-  setStep(cur() ? 'Continúa con la carta actual o elige otra.' : 'Busca la carta por nombre o pulsa "Nueva carta".');
+  go('inicio');
 }
