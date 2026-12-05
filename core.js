@@ -389,7 +389,7 @@ const PSA_REQ = {
 
 // BGS: Black Label 10 (4 subgrados en 10), Pristine/Gold 10 (3 en 10 y 1 en 9.5), BGS 9.
 const BGS_REQ = {
-  black:    { frente: 51, trasero: 55, sub: 10 },   // 50/50 frontal con 1% de tolerancia
+  black:    { frente: 50, trasero: 55, sub: 10 },   // 50/50 frontal, 55/45 trasero (tabla proporcionada por el usuario, fuente no oficial verificada)
   pristine: { frente: 55, trasero: 55, sub: 9.5 },  // 3 subgrados en 10 y 1 en 9.5
   nueve:    { frente: 60, trasero: 65, sub: 9 },
 };
@@ -460,7 +460,7 @@ function gradeBGS(sides) {
   const confirmado = nueve ? 9 : null;
   const techo = black ? 10 : pristine ? 9.5 : confirmado;
   const filas = [
-    { criterio: 'Centrado frontal', valor: fc.toFixed(1) + '%', requisito: `Black ≤ ${BGS_REQ.black.frente - 1}% · Pristine ≤ ${BGS_REQ.pristine.frente}% · 9 ≤ ${BGS_REQ.nueve.frente}%`, ok: fc <= BGS_REQ.nueve.frente },
+    { criterio: 'Centrado frontal', valor: fc.toFixed(1) + '%', requisito: `Black ≤ ${BGS_REQ.black.frente}% · Pristine ≤ ${BGS_REQ.pristine.frente}% · 9 ≤ ${BGS_REQ.nueve.frente}%`, ok: fc <= BGS_REQ.nueve.frente },
     { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : bc.toFixed(1) + '%', requisito: `Black ≤ ${BGS_REQ.black.trasero}% · Pristine ≤ ${BGS_REQ.pristine.trasero}% · 9 ≤ ${BGS_REQ.nueve.trasero}%`, ok: bc !== null && bc <= BGS_REQ.nueve.trasero },
     { criterio: 'Esquinas (subgrado)', valor: subs[0] + '/10', requisito: 'Black: 10 · Pristine: 10 o 9.5 · 9: ≥ 9', ok: subs[0] >= 9 },
     { criterio: 'Bordes (subgrado)', valor: subs[1] + '/10', requisito: 'Black: 10 · Pristine: 10 o 9.5 · 9: ≥ 9', ok: subs[1] >= 9 },
