@@ -16,7 +16,7 @@ if (typeof document !== 'undefined') {
   let curId = null;
   let side = 'front', step = 1, view = 'inicio';
   let stream = null, frozen = false, pts = [], drag = -1, fdrag = null, fzSide = null, fzCard = null, msgTimer = null;
-  let names = [], lastTerm = '', searchTimer = null, searchSeq = 0;
+  let lastTerm = '', searchTimer = null, searchSeq = 0;
   const baseMem = {};   // `${id}:${side}` -> Uint8ClampedArray (solo memoria)
 
   const cur = () => cards.find(c => c.id === curId) || null;
@@ -43,7 +43,7 @@ if (typeof document !== 'undefined') {
     $('titulo').textContent = { inicio: 'Pre-gradeador', escanear: 'Revisar carta', cartas: 'Mis cartas' }[v];
     if (v !== 'escanear') { stopCam(); limpiarVacias(); }
     if (v === 'inicio') renderRecientes();
-    if (v === 'cartas') renderList();
+    if (v === 'cartas') { filtro = cards.some(c => c.col) ? 'col' : 'todas'; renderList(); }
     window.scrollTo(0, 0);
   }
 
@@ -74,7 +74,7 @@ if (typeof document !== 'undefined') {
     curId = null; limpiarVacias();
     const c = makeCard(`Carta ${cards.length + 1}`);
     cards.push(c); curId = c.id; save();
-    $('buscar').value = ''; $('nombre').value = ''; setSug('');
+    $('buscar').value = ''; setSug('');
     go('escanear'); goStep(1);
   }
 
@@ -116,8 +116,27 @@ if (typeof document !== 'undefined') {
     $('modoCaptura').hidden = false; $('modoRevision').hidden = true;
     cv.hidden = true; $('guia').hidden = false;
     $('camBox').classList.add('live');
+    fitCam(3, 4);
     startCam();
   }
+
+  // El recuadro de la cámara toma la forma del video y la guía la forma real de la carta (63 x 88 mm),
+  // en el mismo lugar que las esquinas por defecto (así lo que encuadras es lo que se analiza).
+  let camAR = [3, 4];
+  function fitCam(vw, vh) {
+    camAR = [vw, vh];
+    const box = $('camBox');
+    if (!box.classList.contains('live')) return;
+    const avail = box.parentElement.clientWidth;
+    const maxH = Math.max(300, window.innerHeight * 0.6);
+    const w = Math.min(avail, maxH * vw / vh);
+    box.style.width = w + 'px'; box.style.height = (w * vh / vw) + 'px';
+    const p = defaultCorners(vw, vh), g = $('guia').style;
+    g.left = p[0][0] / vw * 100 + '%'; g.top = p[0][1] / vh * 100 + '%';
+    g.width = (p[1][0] - p[0][0]) / vw * 100 + '%'; g.height = (p[2][1] - p[1][1]) / vh * 100 + '%';
+  }
+  function unfitCam() { const b = $('camBox').style; b.width = ''; b.height = ''; }
+  window.addEventListener('resize', () => fitCam(camAR[0], camAR[1]));
 
   async function startCam() {
     $('camVacia').hidden = true;
@@ -129,6 +148,7 @@ if (typeof document !== 'undefined') {
       vid.srcObject = stream;
       await vid.play();
       vid.hidden = false;
+      fitCam(vid.videoWidth || 3, vid.videoHeight || 4);
       $('capture').disabled = false;
       camMsg('Encuadra la carta dentro del recuadro y toca el botón');
     } catch (e) {
@@ -155,16 +175,20 @@ if (typeof document !== 'undefined') {
   function autoDetect() {
     fzSide = side; fzCard = curId;
     const data = fctx.getImageData(0, 0, fz.width, fz.height).data;
-    const box = detectCardBox(data, fz.width, fz.height);
-    pts = box || defaultCorners(fz.width, fz.height);
+    let box = detectCardBox(data, fz.width, fz.height);
+    if (!plausibleCardBox(box)) box = null;          // si no tiene forma de carta 63x88, no sirve
+    const entera = box ? null : fullImageCorners(fz.width, fz.height); // foto ya recortada a la carta
+    pts = box || entera || defaultCorners(fz.width, fz.height);
     frozen = true;
     processSide();
-    showReview(box ? 'Carta encontrada. Si una esquina roja no cae en el borde, arrástrala.' : 'No encontré la carta sola: arrastra las 4 esquinas rojas a los bordes.');
+    showReview(box ? 'Carta encontrada. Si una esquina roja no cae en el borde, arrástrala.'
+      : entera ? 'La foto ya es la carta entera. Si sobra algo, arrastra las esquinas rojas.'
+      : 'No encontré la carta sola: arrastra las 4 esquinas rojas a los bordes.');
   }
 
   function showReview(msg) {
     vid.hidden = true; cv.hidden = false; $('guia').hidden = true; $('camVacia').hidden = true;
-    $('camBox').classList.remove('live');
+    $('camBox').classList.remove('live'); unfitCam();
     $('modoCaptura').hidden = true; $('modoRevision').hidden = false;
     if (fz.width && pts.length === 4) showFrozen();
     else { cv.width = W; cv.height = H; const b = baseMem[curId + ':' + side]; if (b) ctx.putImageData(new ImageData(b, W, H), 0, 0); }
@@ -311,12 +335,13 @@ if (typeof document !== 'undefined') {
   const TCGDEX = 'https://api.tcgdex.net/v2/en';
   let dexSetsCache = null, usarRespaldo = false;
   async function dexSets() {
-    if (!dexSetsCache) dexSetsCache = Object.fromEntries((await fetchJSON(TCGDEX + '/sets', 2)).map(s => [s.id, s]));
+    if (!dexSetsCache) dexSetsCache = Object.fromEntries((await fetchJSON(TCGDEX + '/sets', 2)).map((s, i) => [s.id, { ...s, orden: i }]));
     return dexSetsCache;
   }
   async function dexCards(filter) {
     const [list, sets] = await Promise.all([fetchJSON(`${TCGDEX}/cards?name=${encodeURIComponent(filter)}`, 2), dexSets()]);
-    return list.map(c => {
+    const orden = c => { const st = sets[c.id.slice(0, c.id.lastIndexOf('-'))]; return st ? st.orden : -1; };
+    return [...list].sort((a, b) => orden(b) - orden(a)).map(c => {
       const sid = c.id.slice(0, c.id.lastIndexOf('-'));
       const st = sets[sid] || {};
       return { id: c.id, name: c.name, number: c.localId, printedTotal: st.cardCount ? st.cardCount.official : null,
@@ -326,61 +351,77 @@ if (typeof document !== 'undefined') {
   // Busca cartas: primero pokemontcg.io; si falla, TCGdex.
   async function buscarCartas(q, dexFilter, pageSize) {
     if (!usarRespaldo) {
-      try { return ((await fetchJSON(`${CARD_API}?q=${encodeURIComponent(q)}&pageSize=${pageSize}&select=${FIELDS}`, 2)).data || []).map(mapCard); }
+      try { return ((await fetchJSON(`${CARD_API}?q=${encodeURIComponent(q)}&pageSize=${pageSize}&orderBy=-set.releaseDate&select=${FIELDS}`, 2)).data || []).map(mapCard); }
       catch (e) { usarRespaldo = true; }
     }
     return dexCards(dexFilter);
   }
 
-  function renderNames() {
-    if (!names.length) {
-      setSug(`<p class="soft">No encontré “${esc(lastTerm)}”.</p>
-        <button class="light" id="usarTexto">Usar “${esc(lastTerm)}” como nombre</button>`);
-      $('usarTexto').onclick = () => useName(lastTerm);
-      return;
+  // Buscador simple: escribes el nombre (y si quieres el número) y ves las cartas con su foto.
+  let found = [], shown = 0;
+  const PAGE = 24;
+
+  function pickHtml(c, i) {
+    return `<button class="pick" data-i="${i}">
+      ${c.image ? `<img src="${esc(c.image)}" alt="" loading="lazy">` : '<div class="ph">🃏</div>'}
+      <strong>${esc(c.name)}</strong>
+      <span>${esc(c.setName)}</span>
+      <span class="num">#${esc(c.number)}${c.printedTotal ? '/' + c.printedTotal : ''}</span></button>`;
+  }
+
+  function renderFound() {
+    const term = lastTerm.trim();
+    const seguir = `<button class="light" id="usarTexto" style="margin-top:12px">¿No está? Seguir como “${esc(term)}”</button>`;
+    if (!found.length) {
+      setSug(`<div class="note info" style="margin-top:6px"><span>🔎</span><div>No encontré “${esc(term)}”. Revisa cómo se escribe (en inglés, como sale en la carta) o sigue sin elegir.</div></div>${seguir}`);
+    } else {
+      shown = Math.min(found.length, Math.max(shown, PAGE));
+      setSug(`<p class="soft" style="margin:4px 2px 10px">${found.length === 1 ? '1 carta' : found.length + ' cartas'} · toca la tuya</p>
+        <div class="picks">${found.slice(0, shown).map(pickHtml).join('')}</div>
+        ${shown < found.length ? `<button class="ghost" id="masCartas" style="display:block;margin:10px auto">Ver más (${found.length - shown})</button>` : ''}
+        ${found.length > 8 ? '<p class="tiny" style="text-align:center">Truco: escribe también el número de abajo de la carta, por ejemplo “Pikachu 44”.</p>' : ''}
+        ${seguir}`);
+      $('sugerencias').querySelectorAll('.pick').forEach(el => el.onclick = () => chooseCard(found[+el.dataset.i]));
+      if ($('masCartas')) $('masCartas').onclick = () => { shown += PAGE; renderFound(); };
     }
-    setSug(names.map((n, i) => `<div class="sug" data-i="${i}"><strong>${esc(n.name)}</strong>${CHEV}</div>`).join(''));
-    $('sugerencias').querySelectorAll('.sug').forEach(el => el.onclick = () => loadPrintings(names[+el.dataset.i].name));
+    $('usarTexto').onclick = () => useName(term);
   }
 
-  function searchNames(term) {
+  async function searchNames(term) {
     lastTerm = term;
-    const q = buildCardQuery(term);
+    const { name, number } = parseSearch(term);
     const seq = ++searchSeq;
-    if (!q) { names = []; setSug(''); return; }
+    if (name.length < 2) { found = []; setSug(number ? '<p class="soft">Escribe también el nombre, por ejemplo “Pikachu 44”.</p>' : ''); return; }
     setSug('<p class="soft">Buscando…</p>');
-    buscarCartas(q, term.trim(), 100)
-      .then(list => {
-        if (seq !== searchSeq) return;
-        names = sortNames(uniqueNames(list), term);
-        renderNames();
-      })
-      .catch(() => setSug('<p class="soft">La base de cartas no responde ahora. Espera unos segundos y vuelve a escribir, o ponle un nombre abajo.</p>'));
-  }
-
-  function loadPrintings(name) {
-    setSug('<p class="soft">Cargando versiones de ' + esc(name) + '…</p>');
-    const exact = name.replace(/["*:]/g, '');
-    buscarCartas(`name:"${exact}"`, 'eq:' + name, 250)
-      .then(all => {
-        const list = sortPrintings(all.filter(c => c.name === name));
-        setSug(`<button class="ghost" id="volver">← Otros nombres</button>
-          <p class="soft">Elige la tuya (${list.length} versiones):</p>` +
-          list.map((c, i) => `<div class="sug" data-i="${i}">
-            ${c.image ? `<img src="${esc(c.image)}" alt="" loading="lazy">` : ''}
-            <div><strong>${esc(c.setName)}</strong><br>
-            <span class="soft">#${esc(c.number)}${c.printedTotal ? '/' + c.printedTotal : ''}${c.rarity ? ' · ' + esc(c.rarity) : ''}</span></div>${CHEV}</div>`).join(''));
-        $('volver').onclick = () => renderNames();
-        $('sugerencias').querySelectorAll('.sug[data-i]').forEach(el => el.onclick = () => chooseCard(list[+el.dataset.i]));
-      })
-      .catch(() => setSug('<p class="soft">No pude cargar las versiones. Intenta de nuevo.</p>'));
+    const words = name.split(' ');
+    // Con número se lo pedimos también a la base (así no se pierde entre cientos de versiones).
+    const query = async n => {
+      if (number && !usarRespaldo) {
+        const r = await buscarCartas(`name:"${n}*" number:${number}`, n, 250);
+        if (r.length || usarRespaldo) return r;
+      }
+      return buscarCartas(`name:"${n}*"`, n, 250);
+    };
+    try {
+      let list = await query(name), extra = [];
+      // "pikachu vivid voltage": si el nombre completo no existe, busca la primera palabra y filtra por el resto.
+      if (!list.length && words.length > 1) { list = await query(words[0]); extra = words.slice(1).map(w => w.toLowerCase()); }
+      if (seq !== searchSeq) return;
+      if (extra.length) list = list.filter(c => extra.every(w => (c.name + ' ' + c.setName).toLowerCase().includes(w)));
+      if (number) list = list.filter(c => sameNumber(c.number, number));
+      found = list; shown = 0;
+      renderFound();
+    } catch (e) {
+      if (seq === searchSeq) setSug(`<div class="note mid"><span>📡</span><div>La base de cartas no responde ahora. Espera unos segundos y vuelve a escribir.</div></div><button class="light" id="usarTexto" style="margin-top:12px">Seguir como “${esc(term.trim())}”</button>`);
+      if ($('usarTexto')) $('usarTexto').onclick = () => useName(term.trim());
+    }
   }
 
   function chooseCard(id) {
     const c = cur();
     c.ident = id;
     c.nombre = identText(id);
-    names = []; setSug(''); $('buscar').value = '';
+    found = []; setSug(''); $('buscar').value = '';
     save();
     goStep(2);
   }
@@ -397,6 +438,7 @@ if (typeof document !== 'undefined') {
     const term = e.target.value;
     searchTimer = setTimeout(() => searchNames(term), 350);
   });
+  $('buscar').addEventListener('keydown', e => { if (e.key === 'Enter') { clearTimeout(searchTimer); e.target.blur(); searchNames(e.target.value); } });
 
   // ----- Resultado -----
 
@@ -442,6 +484,17 @@ if (typeof document !== 'undefined') {
     return `<div class="res-head">${img}<div><h3>${esc(c.ident ? c.ident.name : c.nombre)}</h3><p class="soft">${sub}</p></div></div>`;
   }
 
+  function colBox(c) {
+    return c.col
+      ? `<div class="box colbox on"><span class="big">⭐</span><div><strong>Está en tu colección</strong><br><span class="soft">La ves en “Mis cartas”.</span></div><button class="ghost" id="colBtn">Quitar</button></div>`
+      : `<div class="box colbox"><span class="big">☆</span><div><strong>¿Es tuya?</strong><br><span class="soft">Guárdala para tenerla a mano.</span></div><button id="colBtn" style="width:auto">Añadir a mi colección</button></div>`;
+  }
+  function toggleCol(id) {
+    const c = cards.find(x => x.id === id);
+    if (!c) return;
+    c.col = !c.col; save();
+  }
+
   function renderResult() {
     const c = cur(), out = $('resultado');
     if (!c || !c.sides.front) { out.innerHTML = '<div class="box"><p>Falta la foto del frente.</p></div>'; return; }
@@ -466,6 +519,8 @@ if (typeof document !== 'undefined') {
             <p class="tiny">Nota estimada ${ap.rango[0].toFixed(1)}–${ap.rango[1].toFixed(1)}${ap.sinDorso ? ' · sin dorso es menos precisa' : ''}</p></div>
         </div>
       </div>
+
+      ${colBox(c)}
 
       <div class="box">
         <h3>Qué hacer ahora</h3>
@@ -502,6 +557,7 @@ if (typeof document !== 'undefined') {
         </details>
       </div>
       <p class="tiny" style="text-align:center;margin-bottom:14px">Criterios no oficiales: salen de unas 105 horas de videos de coleccionistas, no de las webs de PSA, Beckett o CGC.</p>`;
+    $('colBtn').onclick = () => { toggleCol(c.id); renderResult(); };
   }
 
   // ----- Listas -----
@@ -515,31 +571,49 @@ if (typeof document !== 'undefined') {
       right = `<div class="score" style="color:${toneColor(tone(ap.nota))}">${ap.nota.toFixed(1)}</div>`;
       sub = rec.titulo;
     }
-    const del = conBorrar ? `<button class="ghost" data-del="${c.id}" aria-label="Borrar">🗑</button>` : '';
-    return `<div class="item" data-id="${c.id}">${img}<div class="t"><strong>${esc(c.ident ? c.ident.name : c.nombre)}</strong><span class="soft">${esc(sub)}</span></div>${right}${del}</div>`;
+    const del = conBorrar ? `<button class="ghost star" data-col="${c.id}" aria-label="${c.col ? 'Quitar de mi colección' : 'Añadir a mi colección'}">${c.col ? '⭐' : '☆'}</button><button class="ghost" data-del="${c.id}" aria-label="Borrar">🗑</button>` : '';
+    const setTxt = c.ident ? `<span class="tiny">${esc(c.ident.setName)} · #${esc(c.ident.number)}</span>` : '';
+    return `<div class="item" data-id="${c.id}">${img}<div class="t"><strong>${!conBorrar && c.col ? '⭐ ' : ''}${esc(c.ident ? c.ident.name : c.nombre)}</strong>${setTxt}<span class="soft">${esc(sub)}</span></div>${right}${del}</div>`;
   }
 
   function renderRecientes() {
     const last = [...cards].reverse().slice(0, 3);
     $('recientesBox').hidden = !last.length;
-    $('recientes').innerHTML = last.map(itemHtml).join('');
+    $('recientes').innerHTML = last.map(c => itemHtml(c)).join('');
     $('recientes').querySelectorAll('.item').forEach(el => el.onclick = () => openCard(el.dataset.id));
   }
 
+  let filtro = 'col';
   function renderList() {
-    $('cardCount').textContent = cards.length ? `${cards.length} carta(s) revisada(s). Toca una para ver su resultado.` : '';
+    const enCol = cards.filter(c => c.col);
+    $('fCol').textContent = `Mi colección (${enCol.length})`;
+    $('fTodas').textContent = `Revisadas (${cards.length})`;
+    $('fCol').classList.toggle('on', filtro === 'col');
+    $('fTodas').classList.toggle('on', filtro === 'todas');
+    const lista = filtro === 'col' ? enCol : cards;
+    $('cardCount').textContent = filtro === 'col'
+      ? 'Las cartas que marcaste como tuyas. Toca una para ver su resultado.'
+      : 'Todas las cartas que revisaste. Toca ☆ para añadirla a tu colección.';
     if (!cards.length) {
       $('list').innerHTML = '<div class="empty-state">Todavía no revisaste ninguna carta.<br><br><button id="primera">Revisar mi primera carta</button></div>';
       $('primera').onclick = startScan;
       return;
     }
-    $('list').innerHTML = [...cards].reverse().map(c => itemHtml(c, true)).join('');
+    if (!lista.length) {
+      $('list').innerHTML = '<div class="empty-state">Tu colección está vacía.<br>Cuando veas el resultado de una carta, toca <strong>Añadir a mi colección</strong>, o toca ☆ en “Revisadas”.</div>';
+      return;
+    }
+    $('list').innerHTML = [...lista].reverse().map(c => itemHtml(c, true)).join('');
     $('list').querySelectorAll('.item').forEach(el => el.onclick = e => {
       const del = e.target.closest('[data-del]');
       if (del) { e.stopPropagation(); deleteCard(del.dataset.del); return; }
+      const st = e.target.closest('[data-col]');
+      if (st) { e.stopPropagation(); toggleCol(st.dataset.col); renderList(); renderRecientes(); return; }
       openCard(el.dataset.id);
     });
   }
+  $('fCol').onclick = () => { filtro = 'col'; renderList(); };
+  $('fTodas').onclick = () => { filtro = 'todas'; renderList(); };
 
   // ----- Exportar -----
 
@@ -551,7 +625,7 @@ if (typeof document !== 'undefined') {
 
   $('exportJson').onclick = () => {
     const out = cards.map(c => ({
-      nombre: c.nombre, fecha: c.fecha, carta: c.ident || null,
+      nombre: c.nombre, fecha: c.fecha, en_coleccion: !!c.col, carta: c.ident || null,
       psa: c.sides.front ? gradePSA(c.sides) : null,
       beckett: c.sides.front ? gradeBGS(c.sides) : null,
       cgc: c.sides.front ? gradeCGC(c.sides) : null,
@@ -559,11 +633,11 @@ if (typeof document !== 'undefined') {
     download('pregrade_lote.json', JSON.stringify(out, null, 2), 'application/json');
   };
   $('exportCsv').onclick = () => {
-    const head = ['nombre', 'fecha', 'nota_estimada', 'PSA_confirmado', 'PSA_techo', 'BGS_confirmado', 'BGS_techo', 'CGC_confirmado', 'CGC_techo', 'centrado_frente_pct', 'centrado_dorso_pct'];
+    const head = ['nombre', 'fecha', 'en_coleccion', 'nota_estimada', 'PSA_confirmado', 'PSA_techo', 'BGS_confirmado', 'BGS_techo', 'CGC_confirmado', 'CGC_techo', 'centrado_frente_pct', 'centrado_dorso_pct'];
     const lines = cards.filter(c => c.sides.front).map(c => {
       const p = gradePSA(c.sides), g = gradeBGS(c.sides), k = gradeCGC(c.sides), ap = approxScore(c.sides);
       const f = c.sides.front, b = c.sides.back;
-      return [c.nombre, c.fecha, ap.nota.toFixed(1), p.confirmado ?? '', p.techo ?? '', g.confirmado ?? '', g.techo ?? '', k.confirmado ?? '', k.techo ?? '',
+      return [c.nombre, c.fecha, c.col ? 'sí' : 'no', ap.nota.toFixed(1), p.confirmado ?? '', p.techo ?? '', g.confirmado ?? '', g.techo ?? '', k.confirmado ?? '', k.techo ?? '',
         Math.max(f.res.lr, f.res.tb).toFixed(1), b ? Math.max(b.res.lr, b.res.tb).toFixed(1) : ''
       ].map(x => `"${String(x).replace(/"/g, '""')}"`).join(',');
     });
@@ -578,8 +652,6 @@ if (typeof document !== 'undefined') {
   $('tabCartas').onclick = () => go('cartas');
   $('verTodas').onclick = () => go('cartas');
   $('atras').onclick = () => { if (step > 1 && step < 4) goStep(step - 1); else go('inicio'); };
-  $('sinBuscar').onclick = () => useName($('nombre').value);
-  $('nombre').addEventListener('keydown', e => { if (e.key === 'Enter') useName($('nombre').value); });
   $('capture').onclick = captureFrame;
   $('detect').onclick = () => { if (fz.width) { autoDetect(); } };
   $('retake').onclick = () => {

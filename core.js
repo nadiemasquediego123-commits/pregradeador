@@ -399,6 +399,45 @@ function defaultCorners(sw, sh) {
   return [[x0, y0], [x0 + cw, y0], [x0 + cw, y0 + ch], [x0, y0 + ch]];
 }
 
+
+// Proporción oficial de una carta Pokémon: 63 x 88 mm (igual en inglés y japonés).
+const CARD_RATIO = 63 / 88;
+
+// Si la foto ya viene recortada a la carta (proporción parecida a 63x88), la carta es la foto entera.
+function fullImageCorners(sw, sh) {
+  const r = sw / sh;
+  if (Math.abs(r - CARD_RATIO) / CARD_RATIO > 0.08) return null;
+  return [[0, 0], [sw, 0], [sw, sh], [0, sh]];
+}
+
+// ¿El recuadro detectado tiene forma de carta? (se tolera algo de inclinación/perspectiva)
+function plausibleCardBox(box) {
+  if (!box) return false;
+  const w = Math.hypot(box[1][0] - box[0][0], box[1][1] - box[0][1]);
+  const h = Math.hypot(box[3][0] - box[0][0], box[3][1] - box[0][1]);
+  const r = w / h;
+  return r > CARD_RATIO * 0.72 && r < CARD_RATIO * 1.3;
+}
+
+// Separa lo escrito en el buscador: nombre + número opcional ("pikachu 44", "charizard 4/102", "#SV107").
+function parseSearch(term) {
+  const words = String(term || '').replace(/["*:]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  let number = null;
+  const rest = [];
+  for (const w of words) {
+    const m = w.match(/^#?([a-z]{0,4}\d+[a-z]?)(?:\/\w+)?$/i);
+    if (m && number === null && /\d/.test(m[1])) number = m[1];
+    else rest.push(w);
+  }
+  return { name: rest.join(' '), number };
+}
+
+// Compara números de carta ignorando ceros a la izquierda y mayúsculas ("044" = "44", "sv107" = "SV107").
+function sameNumber(a, b) {
+  const n = x => String(x || '').toLowerCase().replace(/^([a-z]*)0+(?=\d)/, '$1');
+  return n(a) === n(b);
+}
+
 // ---------- Buscador tipo PriceCharting: nombres -> impresiones ----------
 
 // Agrupa las cartas por nombre y cuenta cuántas impresiones tiene cada una.
@@ -598,5 +637,5 @@ function recomendacion(p, b, k) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, W, H };
+  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, W, H };
 }

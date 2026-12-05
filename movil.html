@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Pre-gradeador">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="estilo.css?v=8">
+<link rel="stylesheet" href="estilo.css?v=10">
 <title>Pre-gradeador</title>
 </head>
 <body>
@@ -57,19 +57,12 @@
     <div id="paso1">
       <div class="box">
         <h2>¿Qué carta es?</h2>
-        <p class="soft" style="margin-bottom:12px">Escribe el nombre y elige la versión exacta.</p>
+        <p class="soft" style="margin-bottom:12px">Escribe el nombre como sale en la carta y toca la tuya. Si sabes el número de abajo, agrégalo (ej.: <strong>Pikachu 44</strong>).</p>
         <div class="search">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg>
-          <input type="text" id="buscar" placeholder="Ej.: Charizard, Pikachu…" autocomplete="off">
+          <input type="text" id="buscar" placeholder="Ej.: Charizard o Pikachu 44" enterkeyhint="search" autocomplete="off">
         </div>
         <div id="sugerencias" class="sugs"></div>
-      </div>
-      <div class="box">
-        <p class="soft" style="margin-bottom:8px">¿No la encuentras? Ponle un nombre y sigue.</p>
-        <div class="row">
-          <input type="text" class="plain" id="nombre" placeholder="Nombre de la carta">
-          <button id="sinBuscar" style="flex:none;width:auto">Seguir</button>
-        </div>
       </div>
     </div>
 
@@ -138,7 +131,8 @@
   <section id="v-cartas" hidden>
     <div class="box">
       <h2>Mis cartas</h2>
-      <p class="soft" id="cardCount"></p>
+      <div class="seg" style="margin-top:12px"><button id="fCol">Mi colección</button><button id="fTodas">Revisadas</button></div>
+      <p class="soft" id="cardCount" style="margin-top:10px"></p>
     </div>
     <div class="list" id="list"></div>
     <div class="row" style="margin-top:14px">
@@ -154,7 +148,7 @@
   <button id="tabCartas"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="12" height="16" rx="2"/><path d="M7 3h11a2 2 0 0 1 2 2v13"/></svg>Mis cartas</button>
 </nav>
 
-<script src="core.js?v=8"></script>
-<script src="app.js?v=8"></script>
+<script src="core.js?v=10"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

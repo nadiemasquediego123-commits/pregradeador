@@ -197,3 +197,13 @@ Pedido: la interfaz se sentía "fría, técnica" y uno se perdía. Se rehízo co
 - Cartas vacías abandonadas se limpian solas; se pueden borrar cartas de la lista.
 - Pruebas: nueva `pruebas/prueba_marco.ts` (5 casos). Todas las pruebas pasan.
 - Pendiente: probar con cámara real en un teléfono.
+
+## 8. Recuadro con medida real, colección y buscador simple (2026-12-05)
+
+- **Medida oficial confirmada**: carta Pokémon estándar = 63 × 88 mm (2,5 × 3,5 in), igual en inglés y japonés (las jumbo son promocionales y no aplican). El análisis ya enderezaba a 63×88; lo que estaba mal era la **guía de la cámara** (`inset: 9% 17%` sobre un cuadro fijo 3:4 o 4:3 + video recortado con `cover`): salía flaca en celular y ancha en PC.
+- Ahora el cuadro de la cámara toma la forma real del video (`object-fit: contain`) y la guía se calcula con `defaultCorners()` → proporción exacta 0,7159 y en el mismo lugar que se analiza. Esquinas redondeadas como la carta y el exterior oscurecido.
+- Fotos subidas: si la detección da una forma que no es de carta se descarta (`plausibleCardBox`); si la foto ya viene recortada a la carta, se usa entera (`fullImageCorners`).
+- **Colección**: botón "Añadir a mi colección" en el resultado; en "Mis cartas" pestañas "Mi colección" / "Revisadas" con ⭐/☆ para marcar. Exportación CSV/JSON con `en_coleccion`.
+- **Buscador simple**: un solo campo; muestra directamente las cartas con su foto (más nuevas primero). Acepta número: "Pikachu 44", "Charizard 4/102", "#SV107" (`parseSearch`, `sameNumber`). Si no está, botón "Seguir como …". Se quitó la caja aparte de "¿No la encuentras?".
+- Arreglado: en Inicio, la 2.ª y 3.ª carta reciente mostraban botones de borrar por error.
+- Pruebas: nueva `pruebas/prueba_buscar_forma.ts` (12 casos). Todas pasan.
