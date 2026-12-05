@@ -18,6 +18,8 @@ if (typeof document !== 'undefined') {
   let stream = null, frozen = false, pts = [], drag = -1, fdrag = null, fzSide = null, fzCard = null, msgTimer = null;
   let lastTerm = '', searchTimer = null, searchSeq = 0;
   const baseMem = {};   // `${id}:${side}` -> Uint8ClampedArray (solo memoria)
+  const refMem = {};    // id de la carta -> { base, sig } imagen oficial enderezada | 'cargando' | null
+  const FULL = [[0, 0], [W, 0], [W, H], [0, H]];
 
   const cur = () => cards.find(c => c.id === curId) || null;
   const save = () => {
@@ -125,6 +127,7 @@ if (typeof document !== 'undefined') {
       ? 'Pon la carta sobre una mesa oscura y apunta. La foto se toma sola.'
       : 'Dale la vuelta a la carta y apunta igual. La foto se toma sola.';
     $('saltarDorso').hidden = front;
+    loadRef(c);
     if (fzSide !== s || fzCard !== c.id) { fz.width = 0; pts = []; frozen = false; }
     const ent = c.sides[s];
     writeSliders(ent ? ent.frame : FRAME0);
@@ -137,7 +140,12 @@ if (typeof document !== 'undefined') {
     startCam();
   }
 
-  let camAR = [3, 4];
+  let camAR = [3, 4], bigQ = null, mesaColor = null;   // mesaColor: color de la mesa de la última foto
+  function insideQuad(p, Q) {
+    let sg = 0;
+    for (let i = 0; i < 4; i++) { const a = Q[i], b = Q[(i + 1) % 4]; const c = Math.sign((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])); if (c) { if (sg && c !== sg) return false; sg = c; } }
+    return true;
+  }
   function fitCam(vw, vh) {
     camAR = [vw, vh];
     const box = $('camBox');
@@ -153,6 +161,7 @@ if (typeof document !== 'undefined') {
   window.addEventListener('resize', () => fitCam(camAR[0], camAR[1]));
 
   async function startCam() {
+    bigQ = null;
     $('camVacia').hidden = true;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -188,7 +197,12 @@ if (typeof document !== 'undefined') {
     const vw = vid.videoWidth, vh = vid.videoHeight, k = Math.min(1, 360 / Math.max(vw, vh));
     sm.width = Math.round(vw * k); sm.height = Math.round(vh * k);
     smctx.drawImage(vid, 0, 0, sm.width, sm.height);
-    const q = detectCardQuad(smctx.getImageData(0, 0, sm.width, sm.height).data, sm.width, sm.height, false);
+    let q = detectCardQuad(smctx.getImageData(0, 0, sm.width, sm.height).data, sm.width, sm.height, true);   // afinado también en vivo (~25 ms)
+    // Si de un cuadro a otro "se encoge" hacia adentro de la carta que ya tenía (agarró el borde interior),
+    // se mantiene la carta entera unos instantes en vez de saltar.
+    if (q && q.valid && bigQ && bigQ.age < 6 && quadArea(q.pts) < quadArea(bigQ.pts) * 0.94 && quadArea(q.pts) > quadArea(bigQ.pts) * 0.6 && q.pts.every(p => insideQuad(p, bigQ.pts))) {
+      q = { ...q, pts: bigQ.pts }; bigQ.age++;
+    } else if (q && q.valid) bigQ = { pts: q.pts, age: 0 };
     const adv = framingAdvice(q);
     const moved = q && liveQuad ? quadMoved(q.pts, liveQuad, sm.width, sm.height) : 1;
     liveQuad = q ? q.pts : null;
@@ -227,9 +241,16 @@ if (typeof document !== 'undefined') {
     fzSide = side; fzCard = curId;
     const data = fctx.getImageData(0, 0, fz.width, fz.height).data;
     let q = detectCardQuad(data, fz.width, fz.height, true);
+    mesaColor = q ? q.bg : null;
     let found = !!(q && q.valid);
     let p = found ? q.pts : null;
     if (!p && hint && plausibleCardBox(hint)) { const hq = orderQuad(hint); p = refineQuad(data, fz.width, fz.height, hq, q ? q.bg : [30, 30, 30]) || hq; found = true; }
+    // Con la imagen oficial: confirma que es la carta entera (no solo el interior) y la pone derecha.
+    const ref = side === 'front' ? refOf(cur()) : null;
+    if (p && ref) {
+      const m = matchReference(data, fz.width, fz.height, p, ref.sig, q ? q.bg : [30, 30, 30]);
+      if (m && m.sim > 0.3) p = m.pts;
+    }
     const entera = p ? null : fullImageCorners(fz.width, fz.height);
     pts = p || entera || defaultCorners(fz.width, fz.height);
     frozen = true;
@@ -309,9 +330,10 @@ if (typeof document !== 'undefined') {
     const auto = detectFrame(base);
     const frame = auto || { ...FRAME_FALLBACK };
     writeSliders(frame);
-    const res = analyze(base, pxFrame(frame));
-    c.sides[side] = { res, quality: qualityCheck(base), frame, frameAuto: !!auto,
-      marks: defectMap(base, res, pxFrame(frame)), thumb: miniatura(base) };
+    const ref = refBaseFor(c, side, base), mesa = mesaColor;
+    const res = analyze(base, pxFrame(frame), ref, mesa);
+    c.sides[side] = { res, quality: qualityCheck(base, ref), frame, frameAuto: !!auto, mesa,
+      marks: defectMap(base, res, pxFrame(frame), ref, mesa), thumb: miniatura(base) };
     baseMem[c.id + ':' + side] = base;
     save();
     drawWarp();
@@ -354,7 +376,7 @@ if (typeof document !== 'undefined') {
     if (!ent) return;
     ent.frame = f;
     const base = baseMem[c.id + ':' + side];
-    if (base) { ent.res = analyze(base, pxFrame(f)); ent.marks = defectMap(base, ent.res, pxFrame(f)); }
+    if (base) { const ref = refBaseFor(c, side, base); ent.res = analyze(base, pxFrame(f), ref, ent.mesa); ent.marks = defectMap(base, ent.res, pxFrame(f), ref, ent.mesa); }
     drawWarp();
     if (persist) save();
   }
@@ -493,6 +515,7 @@ if (typeof document !== 'undefined') {
     const c = cur();
     c.ident = id;
     c.nombre = identText(id);
+    loadRef(c);
     found = []; setSug(''); $('buscar').value = '';
     save();
     goStep(2);
@@ -511,6 +534,46 @@ if (typeof document !== 'undefined') {
     searchTimer = setTimeout(() => searchNames(term), 350);
   });
   $('buscar').addEventListener('keydown', e => { if (e.key === 'Enter') { clearTimeout(searchTimer); e.target.blur(); searchNames(e.target.value); } });
+
+  // ----- Imagen oficial de la carta -----
+  // Se descarga de TCGdex al elegir la carta. Sirve para: saber qué partes claras junto al canto son
+  // diseño (y no blanqueado), confirmar que el recorte tomó la carta entera y ponerla derecha.
+  const refOf = c => { const r = c && c.ident && refMem[c.ident.id]; return r && r !== 'cargando' ? r : null; };
+  // Solo se usa si la foto se parece de verdad a la oficial (si se eligió otra carta, no se usa).
+  function refBaseFor(c, s, base) {
+    const r = s === 'front' ? refOf(c) : null;
+    if (!r) return null;
+    return sigSim(quadSignature(base, W, H, FULL), r.sig) > 0.35 ? r.base : null;
+  }
+  async function loadRef(c) {
+    const id = c && c.ident; if (!id || !id.id) return;
+    const k = id.id;
+    if (refMem[k] !== undefined) return;
+    refMem[k] = 'cargando';
+    try {
+      const det = await dexDetail(id);
+      if (!det || !det.image) throw new Error('sin imagen');
+      const im = new Image(); im.crossOrigin = 'anonymous'; im.src = det.image + '/high.png';
+      await im.decode();
+      const cnv = document.createElement('canvas'); cnv.width = im.naturalWidth; cnv.height = im.naturalHeight;
+      const g = cnv.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
+      const data = g.getImageData(0, 0, cnv.width, cnv.height).data;
+      const box = [[0, 0], [cnv.width, 0], [cnv.width, cnv.height], [0, cnv.height]];
+      refMem[k] = { base: new Uint8ClampedArray(warpImage(data, cnv.width, cnv.height, box)), sig: quadSignature(data, cnv.width, cnv.height, box) };
+    } catch (e) { refMem[k] = null; return; }
+    // si el frente ya estaba escaneado, se vuelve a medir con la oficial
+    for (const cc of cards) if (cc.ident && cc.ident.id === k) reanalyze(cc, 'front');
+  }
+  function reanalyze(c, s) {
+    const base = baseMem[c.id + ':' + s], ent = c.sides[s];
+    if (!base || !ent) return;
+    const ref = refBaseFor(c, s, base);
+    ent.res = analyze(base, pxFrame(ent.frame), ref, ent.mesa);
+    ent.quality = qualityCheck(base, ref);
+    ent.marks = defectMap(base, ent.res, pxFrame(ent.frame), ref, ent.mesa);
+    save();
+    if (c.id === curId) { if (step === 4) renderResult(); else if (side === s && !$('modoRevision').hidden) { drawWarp(); renderQuality(); } }
+  }
 
   // ----- Precios -----
   // Sin graduar: TCGdex (gratis). Graduadas + historial: PokeInvest con la clave gratis del usuario
@@ -545,7 +608,10 @@ if (typeof document !== 'undefined') {
       try { return await fetchJSON(`${TCGDEX}/cards/${encodeURIComponent(ident.id)}`, 1); }
       catch (e) {
         const list = await fetchJSON(`${TCGDEX}/cards?name=${encodeURIComponent('eq:' + ident.name)}`, 2);
-        const hit = list.find(c => sameNumber(c.localId, ident.number) && (!ident.setName || true));
+        const sets = await dexSets().catch(() => ({}));
+        const same = list.filter(c => sameNumber(c.localId, ident.number));
+        const norm = t => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const hit = same.find(c => { const st = sets[c.id.slice(0, c.id.lastIndexOf('-'))]; return st && norm(st.name) === norm(ident.setName); }) || same[0];
         if (!hit) return null;
         return fetchJSON(`${TCGDEX}/cards/${encodeURIComponent(hit.id)}`, 2);
       }
@@ -909,6 +975,8 @@ if (typeof document !== 'undefined') {
           <h3>Cómo está tu carta</h3>
           ${bar('Centrado', ap.partes.centrado)}${bar('Esquinas', ap.partes.esquinas)}${bar('Bordes', ap.partes.bordes)}${bar('Superficie', ap.partes.superficie)}
           <p class="tiny">La superficie se ve mal en foto: revísala tú con luz de lado.</p>
+          <p class="tiny">${f.conOficial ? '✓ Esquinas y bordes comparados con la imagen oficial de la carta: lo claro que es parte del diseño no cuenta como blanqueado.' : 'Esquinas y bordes medidos sin la imagen oficial (elige la carta en el buscador para comparar con ella).'}</p>
+          ${f.mesaClara ? '<p class="tiny">Escaneada sobre mesa clara: el blanqueado fino de los cantos se distingue peor de la mesa. Para confirmar esquinas y bordes, repite sobre un fondo oscuro.</p>' : ''}
         </div>
         <div class="box">
           <h3 style="margin-bottom:10px">Centrado</h3>

@@ -242,3 +242,28 @@ Nuevo detector (`detectCardQuad` en core.js), idea parecida a la de los escáner
 - Mesa clara: si no hay marco parejo se pide fondo oscuro (`fondoClaro`) en vez de adivinar.
 
 Pruebas: prueba_escaneo.ts y prueba_escaneo_dificil.ts (acostada, 97°, 40°, madera, sombra, otro objeto, perspectiva, amarilla sobre blanco, luz desigual, borde blanco sobre blanco, mano) todas OK con error <0,2 %. Con 3 cartas reales (base1-4, sv03.5-199, sm115-60) × 4 mesas × 8 ángulos: 80/96 con error <0,8 % de la altura; el resto ~1 % (casi todo mesa blanca con sombra) o rechazado por mesa clara. Falla conocida: carta de borde plateado sobre mesa gris. Flujo completo probado con cámara simulada: captura sola, recorte derecho. Falta probar con cámara real de teléfono.
+
+## 12. Blanqueado falso, mesa blanca y "agarra solo el interior" (2026-12-05)
+
+Quejas: en mesa blanca escaneaba mal; a veces tomaba solo la parte de adentro (centrado falso); cartas con diseño claro (Pikachu ex 149, 30th Celebration, borde plateado) salían "blanqueadas" con centrado "muy bien".
+
+Causas encontradas:
+- El blanqueado contaba cualquier píxel claro y gris junto al canto: el borde plateado y el dibujo claro contaban como desgaste. Además, en mesa blanca 2–3 px de mesa por recorte también contaban.
+- `detectFrame` no encontraba el borde interior en cartas plateadas (texto impreso sobre el borde) y el centrado caía al respaldo 50/50, que se mostraba como si fuera una medida.
+- Detector: la mesa con luz desigual se veía de varios tonos; el ajuste de lados usaba cuerdas de la envolvente (torcía un lado); el afinado confundía sombra y borde interior; un control de "mesa clara" rechazaba cartas plateadas bien detectadas.
+- El aviso de reflejo saltaba con dibujos muy blancos.
+
+Cambios:
+- Imagen oficial (TCGdex `high.png`) al elegir la carta (`loadRef` en app.js). Se usa solo si la foto se le parece (similitud > 0,35): para no contar como blanqueado lo que en la oficial es claro, para el aviso de reflejo, para confirmar la carta entera (`matchReference`: prueba el contorno y versiones agrandadas, elige la más parecida) y para ponerla derecha (0° o 180°).
+- Blanqueado relativo (`wearCandidates`/`wearFlags`): un píxel cuenta si es más blanco que el color normal del borde en ese lugar (medido 10–18 px adentro). Tiras o cuñas de mesa por recorte: en la carta enderezada se ajusta por consenso la recta del canto real de cada lado y se descarta lo de afuera. En mesa clara no se usa el píxel más externo.
+- `detectFrame`: franja de referencia más fina, el dibujo debe seguir distinto ≥12 de 14 px (un texto no cuenta), 25 líneas y el valor que más se repite.
+- Detector: modelo cuadrático de la mesa, segundo umbral bajo, ajuste de lados por consenso sobre el contorno real, afinado por salto nítido (prefiere el canto cercano al aproximado), control de mesa clara solo si hay dibujo en 3–4 lados. En vivo también se afina, y el contorno no "se encoge" al interior.
+
+Resultados (fotos simuladas realistas: desenfoque, ruido, JPEG, luz desigual, sombra; 5 cartas reales incl. 30th-149; 6 ángulos):
+- Mesa blanca, negra, gris y madera: 120/120 con error de esquinas < 0,8 % (con la oficial), 120/120 derechas, 120/120 sin blanqueado falso.
+- Desgaste real pintado (esquina + borde): detectado en las 5 cartas, en mesa blanca y negra.
+- Recorte "interior" forzado (4,9 % adentro): la oficial lo corrige a < 0,3 %.
+- Pikachu ex 149 en la app con cámara simulada sobre mesa blanca, de cabeza: captura sola, queda derecha, centrado medido 54,5/45,5 (oficial 56/44), blanqueado 0.
+- Pruebas: prueba_blanqueado.ts nueva (borde plateado, diseño blanco en el canto, cuña de mesa, desgaste real).
+
+Límites: no probado con cámara real; un borde gastado parejo en TODO un lado se confunde con tira de mesa; sin elegir la carta en el buscador no hay imagen oficial (el diseño claro junto al canto puede contar).

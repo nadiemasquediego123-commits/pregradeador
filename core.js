@@ -63,6 +63,85 @@ function warpImage(src, sw, sh, pts) {
   return out;
 }
 
+// ---------- Comparar con la imagen oficial ----------
+// Firma: luminancia de la carta reducida a 30x42, normalizada (media 0, desviación 1).
+const SIG_W = 30, SIG_H = 42;
+function quadSignature(src, sw, sh, pts) {
+  const h = homography([[0, 0], [SIG_W, 0], [SIG_W, SIG_H], [0, SIG_H]], pts);
+  const v = new Float32Array(SIG_W * SIG_H);
+  for (let r = 0; r < SIG_H; r++) for (let c = 0; c < SIG_W; c++) {
+    let s = 0, n = 0;
+    for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) {
+      const u = c + (a + 0.5) / 4, w = r + (b + 0.5) / 4, dd = h[6] * u + h[7] * w + 1;
+      const x = Math.round((h[0] * u + h[1] * w + h[2]) / dd), y = Math.round((h[3] * u + h[4] * w + h[5]) / dd);
+      if (x < 0 || y < 0 || x >= sw || y >= sh) continue;
+      s += lum(src, (y * sw + x) * 4); n++;
+    }
+    v[r * SIG_W + c] = n ? s / n : 0;
+  }
+  let m = 0; for (const x of v) m += x; m /= v.length;
+  let sd = 0; for (const x of v) sd += (x - m) ** 2; sd = Math.sqrt(sd / v.length) || 1;
+  for (let i = 0; i < v.length; i++) v[i] = (v[i] - m) / sd;
+  return v;
+}
+function sigSim(a, b, flip) {
+  let s = 0; const n = a.length;
+  for (let i = 0; i < n; i++) s += a[i] * b[flip ? n - 1 - i : i];
+  return s / n;
+}
+
+// Mueve cada lado del cuadrilátero hacia afuera "dist" px (dist puede ser un número o 4 números).
+function expandQuad(pts, dist) {
+  const cx = pts.reduce((t, p) => t + p[0], 0) / 4, cy = pts.reduce((t, p) => t + p[1], 0) / 4;
+  const lines = [];
+  for (let k = 0; k < 4; k++) {
+    const A = pts[k], B = pts[(k + 1) % 4], ln = lineFrom([A, B]);
+    let { nx, ny, c } = ln;
+    if (nx * cx + ny * cy > c) { nx = -nx; ny = -ny; c = -c; }        // normal hacia afuera
+    lines.push({ nx, ny, c: c + (Array.isArray(dist) ? dist[k] : dist) });
+  }
+  const out = [];
+  for (let k = 0; k < 4; k++) {
+    const l1 = lines[(k + 3) % 4], l2 = lines[k], det = l1.nx * l2.ny - l1.ny * l2.nx;
+    if (Math.abs(det) < 1e-9) return null;
+    out.push([(l1.c * l2.ny - l1.ny * l2.c) / det, (l1.nx * l2.c - l1.c * l2.nx) / det]);
+  }
+  return out;
+}
+
+// Con la imagen oficial: prueba el contorno encontrado y versiones un poco más grandes (por si agarró el
+// borde de adentro) y las dos orientaciones; se queda con la que más se parece a la carta de verdad.
+function matchReference(d, sw, sh, pts, refSig, bg) {
+  const hgt = Math.max(Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]), Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]));
+  const inside = q => q.every(([x, y]) => x >= -1 && y >= -1 && x <= sw && y <= sh);
+  const cands = [{ q: pts, f: 0 }];
+  for (const f of [0.015, 0.03, 0.045, 0.06, 0.075]) {
+    const e = expandQuad(pts, f * hgt);
+    if (!e || !inside(e)) continue;
+    const r = refineQuad(d, sw, sh, e, bg);
+    cands.push({ q: e, f });
+    if (r && inside(r)) cands.push({ q: r, f });
+  }
+  let best = null;
+  for (const c of cands) {
+    if (!cardShape(c.q).ok) continue;
+    const s = quadSignature(d, sw, sh, c.q);
+    for (const flip of [false, true]) {
+      const sim = sigSim(s, refSig, flip);
+      if (!best || sim > best.sim) best = { q: c.q, sim, flip, f: c.f };
+    }
+  }
+  if (!best) return null;
+  const base = quadSignature(d, sw, sh, pts);
+  const simBase = Math.max(sigSim(base, refSig, false), sigSim(base, refSig, true));
+  if (best.f > 0 && best.sim < simBase + 0.03) {        // agrandar solo si mejora claramente
+    const f0 = sigSim(base, refSig, false) >= sigSim(base, refSig, true);
+    best = { q: pts, sim: simBase, flip: !f0, f: 0 };
+  }
+  const q = best.flip ? [best.q[2], best.q[3], best.q[0], best.q[1]] : best.q;
+  return { pts: q, sim: best.sim, flipped: best.flip, grew: best.f > 0 };
+}
+
 // ---------- Medición ----------
 
 const lum = (d, i) => 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
@@ -81,7 +160,127 @@ function inCornerMask(x, y) {
   return (x - cx) ** 2 + (y - cy) ** 2 <= R * R;
 }
 
-function cornerWhitening(d, corner) {
+// Distancia (px) de un punto al contorno de la carta, contando las puntas redondeadas.
+function outlineDist(x, y) {
+  const dx = Math.min(x, W - 1 - x), dy = Math.min(y, H - 1 - y), R = CORNER_R;
+  if (dx < R && dy < R) return R - Math.hypot(R - dx, R - dy);
+  return Math.min(dx, dy);
+}
+
+// ---------- Blanqueado ----------
+// Antes: "píxel claro y gris cerca del canto" = blanqueado. Fallaba con bordes plateados y con cartas cuyo
+// diseño es claro junto al canto (p. ej. Pikachu ex 149 de 30th Celebration). Ahora un píxel cuenta solo si
+// es MÁS blanco que el color normal del borde en ese mismo lugar (medido un poco más adentro, donde el
+// desgaste no llega) y, si se conoce la imagen oficial de la carta, si ahí la oficial NO es clara.
+const WEAR_D = 8;                        // franja junto al canto donde aparece el desgaste
+const BASE_D0 = 10, BASE_D1 = 18;       // franja de referencia (color normal del borde)
+const wearCache = new WeakMap();
+
+function chroma(d, i) { return Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]); }
+
+// Marca con 1 los píxeles "más blancos de lo normal" en la franja del canto.
+function wearCandidates(d) {
+  const flags = new Uint8Array(W * H);
+  const C = 16, cols = Math.ceil(W / C), rows = Math.ceil(H / C);
+  const baseMemo = new Map();
+  const baseOf = (cx, cy) => {
+    const key = cy * cols + cx;
+    if (baseMemo.has(key)) return baseMemo.get(key);
+    const R = [], G = [], B = [];
+    for (let y = Math.max(0, cy * C - 10); y < Math.min(H, cy * C + C + 10); y++)
+      for (let x = Math.max(0, cx * C - 10); x < Math.min(W, cx * C + C + 10); x++) {
+        const od = outlineDist(x, y);
+        if (od < BASE_D0 || od > BASE_D1) continue;
+        const i = (y * W + x) * 4; R.push(d[i]); G.push(d[i + 1]); B.push(d[i + 2]);
+      }
+    let b = null;
+    if (R.length) { const md = a => a.sort((p, q) => p - q)[a.length >> 1]; b = [md(R), md(G), md(B)]; }
+    baseMemo.set(key, b); return b;
+  };
+  for (let y = 0; y < H; y++) {
+    const edgeRow = y < WEAR_D + CORNER_R || y >= H - WEAR_D - CORNER_R;
+    for (let x = 0; x < W; x++) {
+      if (!edgeRow && x >= WEAR_D && x < W - WEAR_D) { x = W - WEAR_D - 1; continue; }
+      const od = outlineDist(x, y);
+      if (od < 0 || od >= WEAR_D) continue;
+      const i = (y * W + x) * 4;
+      if (!isWhitish(d, i)) continue;
+      const b = baseOf(Math.floor(x / C), Math.floor(y / C));
+      if (!b) { flags[y * W + x] = 1; continue; }
+      const bl = 0.299 * b[0] + 0.587 * b[1] + 0.114 * b[2], bc = Math.max(...b) - Math.min(...b);
+      const baseClara = (b[0] + b[1] + b[2]) / 3 > 165 && bc < 45;     // borde plateado / blanco
+      if (!baseClara || (lum(d, i) - bl > 35 && chroma(d, i) < 30)) flags[y * W + x] = 1;
+    }
+  }
+  return flags;
+}
+
+function dilate(m, r) {
+  const out = new Uint8Array(W * H), tmp = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) { let last = -1e9; for (let x = 0; x < W; x++) { if (m[y * W + x]) last = x; if (x - last <= r) tmp[y * W + x] = 1; } last = 1e9; for (let x = W - 1; x >= 0; x--) { if (m[y * W + x]) last = x; if (last - x <= r) tmp[y * W + x] = 1; } }
+  for (let x = 0; x < W; x++) { let last = -1e9; for (let y = 0; y < H; y++) { if (tmp[y * W + x]) last = y; if (y - last <= r) out[y * W + x] = 1; } last = 1e9; for (let y = H - 1; y >= 0; y--) { if (tmp[y * W + x]) last = y; if (last - y <= r) out[y * W + x] = 1; } }
+  return out;
+}
+
+// ref: la imagen oficial de la carta, enderezada a W x H (opcional). Donde la oficial también es clara
+// junto al canto, es diseño y no desgaste.
+function wearFlags(d, ref, mesa) {
+  const hit = wearCache.get(d);
+  const mk = mesa ? mesa.map(Math.round).join(',') : '';
+  if (hit && hit.ref === (ref || null) && hit.mk === mk) return hit.flags;
+  const flags = wearCandidates(d);
+  // Recorte unos px afuera (o un poco girado): en ese lado entra una tira o cuña de mesa que, en mesa
+  // clara, parecería blanqueado. En la carta enderezada el canto real es una RECTA: por cada lado se mide,
+  // a lo largo del lado, cuántos px marcados hay desde el canto hacia adentro y se ajusta una recta por
+  // consenso (un desgaste puntual queda fuera del consenso). Lo que queda por fuera de esa recta es mesa.
+  {
+    const cut = [];
+    for (let k = 0; k < 4; k++) {                  // 0 izq 1 der 2 arriba 3 abajo
+      const horiz = k >= 2, len = horiz ? W : H, P = [];
+      const at = (u, t) => { const x = horiz ? u : (k === 0 ? t : W - 1 - t), y = horiz ? (k === 2 ? t : H - 1 - t) : u; return y * W + x; };
+      for (let j = 0; j < 60; j++) {
+        const u = Math.round(EDGE_SKIP + (len - 2 * EDGE_SKIP - 1) * j / 59);
+        let t = 0; while (t < 14 && flags[at(u, t)]) t++;
+        P.push([u, t]);
+      }
+      let best = { n: 0, a: 0, b: 0 };
+      for (let i = 0; i < P.length; i++) for (let j = i + 10; j < P.length; j += 3) {
+        const b = (P[j][1] - P[i][1]) / (P[j][0] - P[i][0]), a = P[i][1] - b * P[i][0];
+        let n = 0; for (const [u, t] of P) if (Math.abs(t - (a + b * u)) <= 1) n++;
+        if (n > best.n) best = { n, a, b };
+      }
+      cut.push(best.n >= 30 ? best : null);
+    }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const p = y * W + x; if (!flags[p]) continue;
+      for (let k = 0; k < 4; k++) {
+        const c = cut[k]; if (!c) continue;
+        const horiz = k >= 2, u = horiz ? x : y, t = horiz ? (k === 2 ? y : H - 1 - y) : (k === 0 ? x : W - 1 - x);
+        const lim = c.a + c.b * u;
+        if (lim >= 0.5 && t < lim + 0.5) { flags[p] = 0; break; }
+      }
+    }
+  }
+  // Mesa clara: el píxel más externo es mezcla de carta y mesa (desenfoque, recorte sub-píxel): no se usa.
+  if (mesa && (mesa[0] + mesa[1] + mesa[2]) / 3 > 140) {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (flags[y * W + x] && outlineDist(x, y) < 1) flags[y * W + x] = 0;
+  }
+  if (ref) {
+    const refMask = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const od = outlineDist(x, y); if (od < -2 || od > WEAR_D + 2) continue;
+      const i = (y * W + x) * 4;
+      if ((ref[i] + ref[i + 1] + ref[i + 2]) / 3 > 150 && chroma(ref, i) < 60) refMask[y * W + x] = 1;
+    }
+    const near = dilate(refMask, 4);          // margen por si el recorte no calza al píxel con la oficial
+    for (let p = 0; p < W * H; p++) if (near[p]) flags[p] = 0;
+  }
+  wearCache.set(d, { ref: ref || null, mk, flags });
+  return flags;
+}
+
+function cornerWhitening(d, corner, ref, mesa) {
+  const flags = wearFlags(d, ref, mesa);
   const xs = corner[1] === 'L' ? [0, CORNER_SIZE] : [W - CORNER_SIZE, W];
   const ys = corner[0] === 'T' ? [0, CORNER_SIZE] : [H - CORNER_SIZE, H];
   let tot = 0, wh = 0;
@@ -89,15 +288,16 @@ function cornerWhitening(d, corner) {
     for (let x = xs[0]; x < xs[1]; x++) {
       if (!inCornerMask(x, y)) continue;
       tot++;
-      if (isWhitish(d, (y * W + x) * 4)) wh++;
+      if (flags[y * W + x]) wh++;
     }
   }
   return tot ? wh / tot : 0;
 }
 
-function edgeWhitening(d, side) {
+function edgeWhitening(d, side, ref, mesa) {
+  const flags = wearFlags(d, ref, mesa);
   let tot = 0, wh = 0;
-  const check = (x, y) => { tot++; if (isWhitish(d, (y * W + x) * 4)) wh++; };
+  const check = (x, y) => { tot++; if (flags[y * W + x]) wh++; };
   if (side === 'top' || side === 'bottom') {
     const y0 = side === 'top' ? 0 : H - EDGE_T;
     for (let y = y0; y < y0 + EDGE_T; y++) for (let x = EDGE_SKIP; x < W - EDGE_SKIP; x++) check(x, y);
@@ -123,7 +323,9 @@ function surfaceNoise(d, rect) {
 }
 
 // Calidad de la foto antes de confiar en el análisis.
-function qualityCheck(d) {
+// ref (opcional): imagen oficial enderezada. Un píxel muy claro solo es reflejo si en la oficial ahí no es claro
+// (las cartas con mucho blanco en el dibujo daban un aviso de reflejo falso).
+function qualityCheck(d, ref) {
   const L = new Float32Array(W * H);
   let sum = 0, glare = 0, cardPx = 0;
   for (let y = 0; y < H; y++) {
@@ -132,7 +334,8 @@ function qualityCheck(d) {
       const v = lum(d, i * 4);
       L[i] = v;
       if (!inCornerMask(x, y)) continue;
-      cardPx++; sum += v; if (v >= 240) glare++;
+      cardPx++; sum += v;
+      if (v >= 240 && !(ref && lum(ref, i * 4) >= 190)) glare++;
     }
   }
   const mean = sum / Math.max(1, cardPx);
@@ -175,25 +378,35 @@ function detectFrame(d) {
   for (const [key, s] of Object.entries(sides)) {
     const span = key === 'iL' || key === 'iR' ? H : W;     // a lo largo del lado
     const found = [];
-    for (let j = 0; j < 15; j++) {
-      const t = Math.round(span * (0.25 + j * 0.5 / 14));
-      const k0 = Math.round(s.len * 0.012), k1 = Math.round(s.len * 0.022), kMax = Math.round(s.len * 0.2);
-      // Color del borde: media de una franja cerca del canto (se salta el 1 % por si el recorte no es exacto).
+    const NL = 25;
+    for (let j = 0; j < NL; j++) {
+      const t = Math.round(span * (0.18 + j * 0.64 / (NL - 1)));
+      // Color del borde: franja fina pegada al canto (0,5 %–1,1 %): así no la pisan los textos impresos
+      // sobre el borde (copyright, número) que suelen ir un poco más adentro.
+      const k0 = Math.max(2, Math.round(s.len * 0.005)), k1 = Math.max(k0 + 3, Math.round(s.len * 0.011)), kMax = Math.round(s.len * 0.2);
       const ref = [0, 0, 0];
       for (let k = k0; k <= k1; k++) { const c = s.at(k, t); ref[0] += c[0]; ref[1] += c[1]; ref[2] += c[2]; }
       const n = k1 - k0 + 1; ref[0] /= n; ref[1] /= n; ref[2] /= n;
-      // El borde debe ser de color parejo; si la franja es irregular, esta línea no sirve.
       let irregular = 0;
       for (let k = k0; k <= k1; k++) if (dist(s.at(k, t), ref) > 45) irregular++;
       if (irregular > n / 4) continue;
-      for (let k = k1 + 1; k < kMax - 3; k++) {
-        if (dist(s.at(k, t), ref) > 70 && dist(s.at(k + 1, t), ref) > 70 && dist(s.at(k + 2, t), ref) > 70) { found.push(k); break; }
+      // El borde interior es donde empieza el dibujo y SIGUE siendo distinto del borde. Un texto impreso
+      // sobre el borde dura pocos px y vuelve el color del borde: eso no cuenta.
+      for (let k = k1 + 1; k < kMax - 14; k++) {
+        if (dist(s.at(k, t), ref) <= 70 || dist(s.at(k + 1, t), ref) <= 70) continue;
+        let diff = 0; for (let q = 0; q < 14; q++) if (dist(s.at(k + q, t), ref) > 45) diff++;
+        if (diff >= 12) { found.push(k); break; }
       }
     }
-    if (found.length < 8) return null;                      // la mayoría de líneas debe coincidir
-    const m = median(found);
-    const close = found.filter(v => Math.abs(v - m) <= s.len * 0.01).length;
-    if (close < 6) return null;
+    if (found.length < 10) return null;                     // la mayoría de líneas debe coincidir
+    // el valor que más se repite (con tolerancia de 1 %), no el primero
+    let best = null;
+    for (const v of found) {
+      const near = found.filter(u => Math.abs(u - v) <= s.len * 0.01);
+      if (!best || near.length > best.length) best = near;
+    }
+    if (best.length < 8) return null;
+    const m = median(best);
     out[key] = +(m / s.len * 100).toFixed(1);
   }
   return out;
@@ -234,12 +447,12 @@ function summarize(sub) {
 }
 
 // frame: { l, r, t, b } bordes del marco de la ilustración, en px normalizados.
-function analyze(d, frame) {
+function analyze(d, frame, ref, mesa) {
   const x1 = frame.l, x2 = W - frame.r, y1 = frame.t, y2 = H - frame.b;
   const lr = centeringPct(frame.l, frame.r);
   const tb = centeringPct(frame.t, frame.b);
-  const corners = ['TL', 'TR', 'BR', 'BL'].map(c => cornerWhitening(d, c));
-  const edges = ['top', 'bottom', 'left', 'right'].map(s => edgeWhitening(d, s));
+  const corners = ['TL', 'TR', 'BR', 'BL'].map(c => cornerWhitening(d, c, ref, mesa));
+  const edges = ['top', 'bottom', 'left', 'right'].map(s => edgeWhitening(d, s, ref, mesa));
   const noise = surfaceNoise(d, { x1, y1, x2, y2 });
   const sub = {
     centrado: centeringScore(Math.max(lr, tb)),
@@ -247,7 +460,8 @@ function analyze(d, frame) {
     bordes: bandScore(Math.max(...edges), EDGE_CUTS),
     superficie: surfaceScore(noise),
   };
-  return { lr, tb, corners, edges, noise, sub, overall: summarize(sub) };
+  const mesaClara = !!(mesa && (mesa[0] + mesa[1] + mesa[2]) / 3 > 140);
+  return { lr, tb, corners, edges, noise, sub, overall: summarize(sub), conOficial: !!ref, mesaClara };
 }
 
 // Defectos: qué se ve, si se puede corregir y cómo.
@@ -416,12 +630,19 @@ function detectCardQuad(d, sw, sh, refine = true) {
   const med = a => { const c = Float32Array.from(a).sort(); return c[c.length >> 1]; };
   const bg = [med(border.map(p => R[p])), med(border.map(p => G[p])), med(border.map(p => B[p]))];
 
-  // Máscara A: color distinto al fondo (umbral de Otsu).
+  // Máscara A: color distinto a la mesa. La mesa no es de un solo color (luz desigual, sombra del
+  // celular): se modela como una superficie suave ajustada a los bordes de la foto.
+  const tbl = tableModel([R, G, B], border, w, h);
   const dist = new Float32Array(N), hist = new Uint32Array(256);
-  for (let p = 0; p < N; p++) { const v = Math.abs(R[p] - bg[0]) + Math.abs(G[p] - bg[1]) + Math.abs(B[p] - bg[2]); dist[p] = v; hist[Math.min(255, v >> 1)]++; }
+  for (let p = 0; p < N; p++) { const v = Math.abs(R[p] - tbl[0][p]) + Math.abs(G[p] - tbl[1][p]) + Math.abs(B[p] - tbl[2][p]); dist[p] = v; hist[Math.min(255, v >> 1)]++; }
   const T = Math.max(40, otsu(hist, N) * 2);
   const maskA = new Uint8Array(N); for (let p = 0; p < N; p++) maskA[p] = dist[p] > T ? 1 : 0;
   fillHoles(maskA, w, h);   // el dibujo de la carta puede parecerse a la mesa: se rellena lo encerrado
+  // umbral más bajo: bordes plateados o claros sobre mesa clara
+  let noise = 0; { const bd = border.map(p => dist[p]).sort((a, b) => a - b); noise = bd[Math.floor(bd.length * 0.9)]; }
+  const T2 = Math.max(24, noise * 1.6 + 8);
+  const maskA2 = new Uint8Array(N);
+  if (T2 < T * 0.8) { for (let p = 0; p < N; p++) maskA2[p] = dist[p] > T2 ? 1 : 0; fillHoles(maskA2, w, h); }
 
   // Máscara B: bordes fuertes (Sobel), engrosados; lo que no se alcanza desde el contorno de la foto
   // sin cruzar un borde es una figura cerrada.
@@ -452,7 +673,7 @@ function detectCardQuad(d, sw, sh, refine = true) {
 
   // Candidatos de las dos máscaras; gana el que más parece una carta.
   const cands = [];
-  for (const mask of [maskA, maskB]) {
+  for (const mask of [maskA, maskA2, maskB]) {
     for (const comp of components(mask, w, h)) {
       if (comp.n < N * 0.004) continue;
       // la máscara de bordes queda ~2 px más gorda hacia afuera (Sobel + engrosado): se compensa
@@ -470,7 +691,8 @@ function detectCardQuad(d, sw, sh, refine = true) {
   let pts = best.pts.map(([x, y]) => [x / S, y / S]);
   // ¿Lo encontrado es el dibujo y no la carta? (carta de borde blanco sobre mesa clara):
   // si hay un marco claro y parejo alrededor con otro borde paralelo un poco más afuera, ese es la carta.
-  const outer = outerFrame(d, sw, sh, pts);
+  let outer = outerFrame(d, sw, sh, pts);
+  if (!outer) outer = expandToOuter(d, sw, sh, pts);
   if (outer) pts = outer;
   if (refine) pts = refineQuad(d, sw, sh, pts, bg) || pts;
   const sh2 = cardShape(pts);
@@ -478,8 +700,13 @@ function detectCardQuad(d, sw, sh, refine = true) {
   // Mesa clara: el borde de una carta es de un color parejo; si junto al contorno hay dibujo, es que
   // agarramos el interior de una carta de borde claro. Mejor pedir fondo oscuro que adivinar.
   const bgLum = 0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2];
-  if (valid && !outer && bgLum > 150 && !uniformInnerRing(d, sw, sh, pts)) { valid = false; reason = 'fondoClaro'; }
-  return { pts, area: quadArea(pts) / (sw * sh), touch: best.touch, bg, valid, reason, rotated: best.rotated, score: best.score };
+  // (antes aquí se rechazaba la mesa clara si junto al contorno había dibujo; rechazaba cartas plateadas
+  // y full art bien detectadas, así que se quitó: el borde exterior lo buscan outerFrame/expandToOuter
+  // y, si se conoce la carta, matchReference.)
+  // Solo si junto al contorno hay dibujo en 3 o 4 lados (el plateado o un full art no llegan a tanto)
+  // agarramos el interior de una carta de borde blanco sobre mesa blanca.
+  if (valid && !outer && bgLum > 150 && busyInnerSides(d, sw, sh, pts) >= 3) { valid = false; reason = 'fondoClaro'; }
+  return { pts, area: quadArea(pts) / (sw * sh), touch: best.touch, bg, valid, reason, rotated: best.rotated, score: best.score, grew: !!outer };
 }
 
 function outerFrame(d, sw, sh, pts) {
@@ -528,7 +755,48 @@ function outerFrame(d, sw, sh, pts) {
   return cardShape(out).ok ? out : null;
 }
 
-function uniformInnerRing(d, sw, sh, pts) {
+// ¿Agarramos solo el interior? Desde cada lado se mira hacia afuera: si hay una franja pareja de otro
+// color (el borde de la carta) y recién después empieza la mesa, en los 4 lados, la carta es más grande.
+function expandToOuter(d, sw, sh, pts) {
+  const cx = pts.reduce((t, p) => t + p[0], 0) / 4, cy = pts.reduce((t, p) => t + p[1], 0) / 4;
+  const hgt = Math.max(Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]), Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]));
+  const at = (x, y) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= sw || y >= sh) return null; const i = (y * sw + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+  const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+  const maxO = Math.round(hgt * 0.1), far = Math.round(hgt * 0.13);
+  const offs = [];
+  for (let k = 0; k < 4; k++) {
+    const A = pts[k], B = pts[(k + 1) % 4], L = Math.hypot(B[0] - A[0], B[1] - A[1]);
+    let nx = (B[1] - A[1]) / L, ny = -(B[0] - A[0]) / L;
+    if (((A[0] + B[0]) / 2 - cx) * nx + ((A[1] + B[1]) / 2 - cy) * ny < 0) { nx = -nx; ny = -ny; }
+    const found = [];
+    for (let j = 0; j < 14; j++) {
+      const t = 0.2 + 0.6 * j / 13, bx = A[0] + (B[0] - A[0]) * t, by = A[1] + (B[1] - A[1]) * t;
+      const T = at(bx + nx * far, by + ny * far); if (!T) return null;          // la mesa, bien afuera
+      const prof = []; for (let o = 0; o <= maxO; o++) { const c = at(bx + nx * o, by + ny * o); if (!c) return null; prof.push(c); }
+      // primera posición desde la que ya todo es mesa
+      let o0 = -1;
+      for (let o = 0; o <= maxO - 3; o++) if (dist(prof[o], T) < 45 && dist(prof[o + 1], T) < 45 && dist(prof[o + 2], T) < 45 && dist(prof[o + 3], T) < 45) { o0 = o; break; }
+      if (o0 < 0) { found.push(null); continue; }
+      // la franja anterior debe ser pareja y distinta de la mesa (borde de la carta, no sombra)
+      const band = prof.slice(Math.round(o0 * 0.25), Math.max(Math.round(o0 * 0.25) + 1, Math.round(o0 * 0.8)));
+      const m = [0, 1, 2].map(c => band.reduce((s, p) => s + p[c], 0) / band.length);
+      const sd = Math.sqrt(band.reduce((s, p) => s + dist(p, m) ** 2, 0) / band.length);
+      found.push(dist(m, T) > 60 && sd < 45 ? o0 : 0);
+    }
+    const ok = found.filter(v => v != null);
+    if (ok.length < 9) return null;
+    ok.sort((a, b) => a - b);
+    const md = ok[ok.length >> 1];
+    if (ok.filter(v => Math.abs(v - md) <= Math.max(3, hgt * 0.008)).length < 8) return null;
+    offs.push(md);
+  }
+  if (offs.some(o => o < hgt * 0.015 || o > hgt * 0.095)) return null;
+  const out = expandQuad(pts, offs);
+  return out && cardShape(out).ok ? out : null;
+}
+
+// Cuántos lados tienen "dibujo" justo por dentro del contorno (un borde de carta es de color parejo).
+function busyInnerSides(d, sw, sh, pts) {
   const cx = pts.reduce((t, p) => t + p[0], 0) / 4, cy = pts.reduce((t, p) => t + p[1], 0) / 4;
   const hgt = Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]);
   let bad = 0;
@@ -542,11 +810,41 @@ function uniformInnerRing(d, sw, sh, pts) {
       if (x < 0 || y < 0 || x >= sw || y >= sh) continue;
       const i = (y * sw + x) * 4; vals.push([d[i], d[i + 1], d[i + 2]]);
     }
-    const m = [0, 1, 2].map(c => vals.reduce((t, v) => t + v[c], 0) / vals.length);
-    const sd = Math.sqrt(vals.reduce((t, v) => t + (v[0] - m[0]) ** 2 + (v[1] - m[1]) ** 2 + (v[2] - m[2]) ** 2, 0) / vals.length);
-    if (sd > 30) bad++;
+    // dispersión robusta (mediana): el ruido de la foto o un detalle suelto no cuentan
+    const md = a => [...a].sort((p, q) => p - q)[a.length >> 1];
+    const m = [0, 1, 2].map(c => md(vals.map(v => v[c])));
+    const sd = 1.48 * md(vals.map(v => Math.hypot(v[0] - m[0], v[1] - m[1], v[2] - m[2])));
+    if (sd > 48) bad++;
   }
-  return bad === 0;
+  return bad;
+}
+
+// Superficie cuadrática por canal ajustada (con descarte de valores raros) a los píxeles del contorno.
+function tableModel(chs, border, w, h) {
+  const F = p => { const x = (p % w) / w, y = Math.floor(p / w) / h; return [1, x, y, x * x, x * y, y * y]; };
+  const feats = border.map(F);
+  const out = [];
+  for (const C of chs) {
+    let sel = border.map((p, i) => i), coef = null;
+    for (let it = 0; it < 3; it++) {
+      const M = Array.from({ length: 6 }, () => new Array(6).fill(0)), v = new Array(6).fill(0);
+      for (const i of sel) { const f = feats[i], c = C[border[i]]; for (let a = 0; a < 6; a++) { v[a] += f[a] * c; for (let b = 0; b < 6; b++) M[a][b] += f[a] * f[b]; } }
+      for (let a = 0; a < 6; a++) M[a][a] += 1e-3;
+      coef = solve(M, v);
+      const res = sel.map(i => Math.abs(C[border[i]] - feats[i].reduce((t, f, a) => t + f * coef[a], 0)));
+      const mad = [...res].sort((a, b) => a - b)[res.length >> 1] + 1;
+      const keep = sel.filter((i, k) => res[k] < 3 * mad + 4);
+      if (keep.length < 30) break;
+      sel = keep;
+    }
+    const S = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const X = x / w, Y = y / h;
+      S[y * w + x] = coef[0] + coef[1] * X + coef[2] * Y + coef[3] * X * X + coef[4] * X * Y + coef[5] * Y * Y;
+    }
+    out.push(S);
+  }
+  return out;
 }
 
 function fillHoles(m, w, h) {
@@ -671,14 +969,27 @@ function fitSides(q, B) {
     const pts = B.filter(p => {
       const u = ((p[0] - A[0]) * tx + (p[1] - A[1]) * ty) / L;
       const dn = Math.abs((p[0] - A[0]) * ty - (p[1] - A[1]) * tx);
-      return u > 0.15 && u < 0.85 && dn < Math.max(3, L * 0.06);
+      return u > 0.1 && u < 0.9 && dn < Math.max(3, L * 0.08);
     });
     if (pts.length < 6) return null;
+    // Recta con más puntos alineados (tipo RANSAC): si un tramo del lado se perdió (luz, sombra, mesa
+    // del mismo color), ese tramo no tuerce el lado.
+    pts.sort((a, b) => ((a[0] - A[0]) * tx + (a[1] - A[1]) * ty) - ((b[0] - A[0]) * tx + (b[1] - A[1]) * ty));
+    const n = pts.length, tol = 1.0;
+    let bestIn = null;
+    const span0 = Math.max(2, Math.floor(n * 0.25)), stepI = Math.max(1, Math.floor(n / 24));
+    for (let i = 0; i < n - span0; i += stepI) for (let j = i + span0; j < n; j += stepI) {
+      const P = pts[i], Q = pts[j], dx = Q[0] - P[0], dy = Q[1] - P[1], Lq = Math.hypot(dx, dy);
+      if (Lq < 1e-6) continue;
+      const nx = -dy / Lq, ny = dx / Lq, c = nx * P[0] + ny * P[1];
+      let cnt = 0; for (const p of pts) if (Math.abs(nx * p[0] + ny * p[1] - c) <= tol) cnt++;
+      if (!bestIn || cnt > bestIn.cnt) bestIn = { cnt, nx, ny, c };
+    }
     let ln = lineFrom(pts);
-    const res = pts.map(p => Math.abs(ln.nx * p[0] + ln.ny * p[1] - ln.c));
-    const md = [...res].sort((a, b) => a - b)[res.length >> 1];
-    const keep = pts.filter((p, i) => res[i] <= 2 * md + 0.75);
-    if (keep.length >= 6) ln = lineFrom(keep);
+    if (bestIn && bestIn.cnt >= 6) {
+      const inl = pts.filter(p => Math.abs(bestIn.nx * p[0] + bestIn.ny * p[1] - bestIn.c) <= tol * 1.5);
+      if (inl.length >= 6) ln = lineFrom(inl);
+    }
     lines.push(ln);
   }
   const out = [];
@@ -702,7 +1013,12 @@ function quadFromComponent(comp, w, h, shrink = 0, minFill = 0.8) {
     const a = hull[i], b = hull[(i + 1) % hull.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
     for (let t = 0; t < L; t += 0.5) dense.push([a[0] + (b[0] - a[0]) * t / L, a[1] + (b[1] - a[1]) * t / L]);
   }
-  let pts = fitSides(orderQuad(q4), dense) || orderQuad(q4);
+  // Puntos reales del contorno (no la envolvente rellenada: sus cuerdas largas pueden torcer un lado).
+  // El ajuste por consenso de fitSides ignora las "mordidas" hacia adentro.
+  const bnd = [];
+  for (const [y, [a, b]] of comp.rows) bnd.push([a, y + 0.5], [b + 1, y + 0.5]);
+  for (const [x, [a, b]] of comp.cols) bnd.push([x + 0.5, a], [x + 0.5, b + 1]);
+  let pts = fitSides(orderQuad(q4), bnd) || fitSides(orderQuad(q4), dense) || orderQuad(q4);
   if (shrink) {
     const mx = pts.reduce((t, p) => t + p[0], 0) / 4, my = pts.reduce((t, p) => t + p[1], 0) / 4;
     pts = pts.map(([x, y]) => { const L = Math.hypot(x - mx, y - my) || 1; return [x - (x - mx) / L * shrink * Math.SQRT2, y - (y - my) / L * shrink * Math.SQRT2]; });
@@ -768,19 +1084,34 @@ function refineQuad(d, sw, sh, pts, bg) {
       const bx = A[0] + (B[0] - A[0]) * t, by = A[1] + (B[1] - A[1]) * t;
       const out = px(bx + nx * (Rr + 3), by + ny * (Rr + 3));          // color del fondo justo afuera
       if (!out) continue;
+      // perfil de color a lo largo de la normal (promediando 3 puntos a lo largo del lado)
       const prof = [];
-      for (let s = -Rr; s <= Rr; s++) {
-        let v = 0, c = 0;
+      for (let s = -Rr - 1; s <= Rr + 1; s++) {
+        const acc = [0, 0, 0]; let c = 0;
         for (let q = -1; q <= 1; q++) {
           const p = px(bx + nx * s + tx * q * 2, by + ny * s + ty * q * 2);
-          if (p) { v += Math.abs(p[0] - out[0]) + Math.abs(p[1] - out[1]) + Math.abs(p[2] - out[2]); c++; }
+          if (p) { acc[0] += p[0]; acc[1] += p[1]; acc[2] += p[2]; c++; }
         }
-        prof.push(c ? v / c : 0);
+        prof.push(c ? acc.map(v => v / c) : null);
       }
-      // salto de "parecido al fondo" (afuera) a "distinto" (adentro), el más externo de los fuertes
-      let bi = -1, bgv = 0;
-      for (let s = 1; s < prof.length - 1; s++) { const g = prof[s - 1] - prof[s + 1]; if (g > bgv) { bgv = g; bi = s; } }
+      if (prof.some(p => !p)) continue;
+      const dd = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+      // el canto de la carta es el salto más NÍTIDO (en 2 px); la sombra es un degradado suave.
+      // Además, del lado de afuera debe parecerse a la mesa de afuera.
+      let bi = -1, bgv = 0, ni = -1, nv = 0;
+      const near = Math.max(4, hgtC * 0.012), c0 = Rr + 1;          // índice del contorno aproximado
+      for (let s = 1; s < prof.length - 1; s++) {
+        const g = dd(prof[s - 1], prof[s + 1]);
+        const outerLike = dd(prof[Math.min(prof.length - 1, s + 2)], out) < dd(prof[Math.max(0, s - 2)], out) ? 1 : 0.5;
+        const v = g * outerLike;
+        if (v > bgv) { bgv = v; bi = s; }
+        if (Math.abs(s - c0) <= near && v > nv) { nv = v; ni = s; }
+      }
+      // un canto nítido cerca del contorno aproximado gana a uno más lejano (que suele ser el borde de
+      // adentro de la carta); solo si cerca no hay nada nítido (sombra difusa) se va más lejos.
+      if (ni >= 0 && nv >= 25 && nv >= bgv * 0.45) { bi = ni; bgv = nv; }
       if (bi < 0 || bgv < 25) continue;
+      bi -= 1;                                                       // por el punto extra del perfil
       found.push([bx + nx * (bi - Rr), by + ny * (bi - Rr)]);
     }
     if (found.length < 10) { lines.push(lineFrom([A, B])); continue; }
@@ -792,8 +1123,10 @@ function refineQuad(d, sw, sh, pts, bg) {
       if (keep.length >= 8) ln = lineFrom(keep);
     }
     // si la recta afinada se aleja mucho del lado aproximado (agarró un borde del dibujo), no se usa
-    const lim = Math.max(2.5 * scale, hgtC * 0.012);
-    if (Math.abs(ln.nx * A[0] + ln.ny * A[1] - ln.c) > lim || Math.abs(ln.nx * B[0] + ln.ny * B[1] - ln.c) > lim) ln = lineFrom([A, B]);
+    // (hasta ~2 % se corrige: p. ej. si el aproximado incluyó la sombra; el borde de adentro está más lejos)
+    const lim = Math.max(2.5 * scale, hgtC * 0.03);
+    const P1 = [A[0] + (B[0] - A[0]) * 0.35, A[1] + (B[1] - A[1]) * 0.35], P2 = [A[0] + (B[0] - A[0]) * 0.65, A[1] + (B[1] - A[1]) * 0.65];
+    if (Math.abs(ln.nx * P1[0] + ln.ny * P1[1] - ln.c) > lim || Math.abs(ln.nx * P2[0] + ln.ny * P2[1] - ln.c) > lim) ln = lineFrom([A, B]);
     lines.push(ln);
   }
   const out = [];
@@ -844,7 +1177,8 @@ function quadMoved(a, b, sw, sh) {
 const CORNER_ES = { TL: 'Esquina de arriba a la izquierda', TR: 'Esquina de arriba a la derecha', BR: 'Esquina de abajo a la derecha', BL: 'Esquina de abajo a la izquierda' };
 const EDGE_ES = { top: 'Borde de arriba', bottom: 'Borde de abajo', left: 'Borde izquierdo', right: 'Borde derecho' };
 
-function edgeSegments(d, side, n = 6) {
+function edgeSegments(d, side, n = 6, ref, mesa) {
+  const flags = wearFlags(d, ref, mesa);
   const out = [];
   const horiz = side === 'top' || side === 'bottom';
   const len = (horiz ? W : H) - 2 * EDGE_SKIP;
@@ -854,7 +1188,7 @@ function edgeSegments(d, side, n = 6) {
     for (let u = a; u < b; u++) for (let t = 0; t < EDGE_T; t++) {
       const x = horiz ? u : (side === 'left' ? t : W - 1 - t);
       const y = horiz ? (side === 'top' ? t : H - 1 - t) : u;
-      tot++; if (isWhitish(d, (y * W + x) * 4)) wh++;
+      tot++; if (flags[y * W + x]) wh++;
     }
     out.push({ pos: (a + b) / 2 / (horiz ? W : H), f: tot ? wh / tot : 0 });
   }
@@ -872,7 +1206,7 @@ function surfaceGrid(d, rect, cols = 4, rows = 5) {
 }
 
 // Marcas a dibujar: { tipo, donde, x, y, w, h, sev: 'mid'|'bad', detalle }
-function defectMap(d, res, frame) {
+function defectMap(d, res, frame, ref, mesa) {
   const marks = [];
   const pos = { TL: [0, 0], TR: [1, 0], BR: [1, 1], BL: [0, 1] };
   ['TL', 'TR', 'BR', 'BL'].forEach((k, i) => {
@@ -880,7 +1214,7 @@ function defectMap(d, res, frame) {
     if (f > 0.02) marks.push({ tipo: 'Esquina', donde: CORNER_ES[k], x: pos[k][0], y: pos[k][1], r: 0.09, sev: f > 0.05 ? 'bad' : 'mid', detalle: `blanqueado ${(f * 100).toFixed(1)}%` });
   });
   for (const side of ['top', 'bottom', 'left', 'right']) {
-    const segs = edgeSegments(d, side);
+    const segs = edgeSegments(d, side, 6, ref, mesa);
     // tramos seguidos con blanqueado se juntan en una sola marca
     let run = null;
     const flush = () => {
@@ -1237,5 +1571,5 @@ function recomendacion(p, b, k) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
+  module.exports = { quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
 }
