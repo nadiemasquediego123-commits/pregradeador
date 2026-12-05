@@ -20,7 +20,13 @@ if (typeof document !== 'undefined') {
   const baseMem = {};   // `${id}:${side}` -> Uint8ClampedArray (solo memoria)
 
   const cur = () => cards.find(c => c.id === curId) || null;
-  const save = () => localStorage.setItem(KEY, JSON.stringify(cards));
+  const save = () => {
+    try { localStorage.setItem(KEY, JSON.stringify(cards)); }
+    catch (e) { // sin espacio: se borran miniaturas de las cartas más viejas
+      for (const c of cards) { for (const k of ['front', 'back']) if (c.sides[k] && c.sides[k].thumb && c.id !== curId) { delete c.sides[k].thumb; } }
+      try { localStorage.setItem(KEY, JSON.stringify(cards)); } catch (e2) { /* sin espacio */ }
+    }
+  };
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const toView = (x, y) => [x * cv.width / fz.width, y * cv.height / fz.height];
@@ -94,55 +100,63 @@ if (typeof document !== 'undefined') {
     save(); renderList(); renderRecientes();
   }
 
-  // ----- Fotos -----
+  // ----- Escaneo -----
+  // La cámara busca la carta varias veces por segundo, dibuja su contorno y, cuando está bien
+  // encuadrada y quieta ~1 s, toma la foto sola. Si la foto sale bien, pasa solo al siguiente paso.
+
+  const ov = $('ov'), octx = ov.getContext('2d');
+  const sm = document.createElement('canvas'), smctx = sm.getContext('2d', { willReadFrequently: true });
+  let liveTimer = null, liveQuad = null, stable = 0, autoNext = null;
+  const STABLE_NEED = 5;
+
+  function toast(t) {
+    const el = document.createElement('div'); el.className = 'toast'; el.textContent = t;
+    document.body.appendChild(el); setTimeout(() => el.remove(), 1600);
+  }
 
   function openSide(s) {
     side = s;
     const c = cur();
     if (!c) return;
+    clearTimeout(autoNext);
     const front = s === 'front';
-    $('fotoTitulo').textContent = front ? 'Foto del frente' : 'Foto del dorso';
+    $('fotoTitulo').textContent = front ? 'Escanea el frente' : 'Ahora el dorso';
     $('fotoAyuda').textContent = front
-      ? 'Pon la carta sobre una mesa oscura, con buena luz y sin reflejos. Que se vea entera, con todo el borde.'
-      : 'Dale la vuelta a la carta y tómale una foto igual. El dorso también cuenta para la nota.';
+      ? 'Pon la carta sobre una mesa oscura y apunta. La foto se toma sola.'
+      : 'Dale la vuelta a la carta y apunta igual. La foto se toma sola.';
     $('saltarDorso').hidden = front;
-    // La foto completa en memoria es de un solo lado: si cambias de lado, se descarta.
     if (fzSide !== s || fzCard !== c.id) { fz.width = 0; pts = []; frozen = false; }
     const ent = c.sides[s];
     writeSliders(ent ? ent.frame : FRAME0);
     if (ent && baseMem[c.id + ':' + s]) { showReview(); return; }
-    // Sin foto en memoria: empezar captura.
     frozen = false; pts = [];
     $('modoCaptura').hidden = false; $('modoRevision').hidden = true;
-    cv.hidden = true; $('guia').hidden = false;
+    $('camBox').hidden = false; $('guia').hidden = false;
     $('camBox').classList.add('live');
     fitCam(3, 4);
     startCam();
   }
 
-  // El recuadro de la cámara toma la forma del video y la guía la forma real de la carta (63 x 88 mm),
-  // en el mismo lugar que las esquinas por defecto (así lo que encuadras es lo que se analiza).
   let camAR = [3, 4];
   function fitCam(vw, vh) {
     camAR = [vw, vh];
     const box = $('camBox');
     if (!box.classList.contains('live')) return;
     const avail = box.parentElement.clientWidth;
-    const maxH = Math.max(300, window.innerHeight * 0.6);
+    const maxH = Math.max(300, window.innerHeight * 0.62);
     const w = Math.min(avail, maxH * vw / vh);
     box.style.width = w + 'px'; box.style.height = (w * vh / vw) + 'px';
     const p = defaultCorners(vw, vh), g = $('guia').style;
     g.left = p[0][0] / vw * 100 + '%'; g.top = p[0][1] / vh * 100 + '%';
     g.width = (p[1][0] - p[0][0]) / vw * 100 + '%'; g.height = (p[2][1] - p[1][1]) / vh * 100 + '%';
   }
-  function unfitCam() { const b = $('camBox').style; b.width = ''; b.height = ''; }
   window.addEventListener('resize', () => fitCam(camAR[0], camAR[1]));
 
   async function startCam() {
     $('camVacia').hidden = true;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } },
         audio: false,
       });
       vid.srcObject = stream;
@@ -150,7 +164,9 @@ if (typeof document !== 'undefined') {
       vid.hidden = false;
       fitCam(vid.videoWidth || 3, vid.videoHeight || 4);
       $('capture').disabled = false;
-      camMsg('Encuadra la carta dentro del recuadro y toca el botón');
+      camMsg('Busco la carta…');
+      stable = 0; liveQuad = null;
+      clearInterval(liveTimer); liveTimer = setInterval(liveTick, 180);
     } catch (e) {
       vid.hidden = true; $('guia').hidden = true;
       $('camVacia').hidden = false; camMsg('');
@@ -159,54 +175,97 @@ if (typeof document !== 'undefined') {
   }
 
   function stopCam() {
+    clearInterval(liveTimer); liveTimer = null;
+    octx.clearRect(0, 0, ov.width, ov.height);
     if (stream) stream.getTracks().forEach(t => t.stop());
     stream = null;
     vid.srcObject = null;
   }
 
-  function captureFrame() {
+  // Un vistazo rápido al video: dónde está la carta y si está lista.
+  function liveTick() {
+    if (!stream || !vid.videoWidth) return;
+    const vw = vid.videoWidth, vh = vid.videoHeight, k = Math.min(1, 360 / Math.max(vw, vh));
+    sm.width = Math.round(vw * k); sm.height = Math.round(vh * k);
+    smctx.drawImage(vid, 0, 0, sm.width, sm.height);
+    const q = detectCardQuad(smctx.getImageData(0, 0, sm.width, sm.height).data, sm.width, sm.height, false);
+    const adv = framingAdvice(q);
+    const moved = q && liveQuad ? quadMoved(q.pts, liveQuad, sm.width, sm.height) : 1;
+    liveQuad = q ? q.pts : null;
+    stable = adv.ok && moved < 0.02 ? stable + 1 : (adv.ok ? 1 : 0);
+    // contorno sobre el video
+    const r = ov.getBoundingClientRect();
+    ov.width = Math.round(r.width); ov.height = Math.round(r.height);
+    octx.clearRect(0, 0, ov.width, ov.height);
+    if (q && q.pts) {
+      const sx = ov.width / sm.width, sy = ov.height / sm.height;
+      octx.beginPath();
+      q.pts.forEach(([x, y], i) => i ? octx.lineTo(x * sx, y * sy) : octx.moveTo(x * sx, y * sy));
+      octx.closePath();
+      octx.lineWidth = 4; octx.strokeStyle = adv.ok ? '#22c55e' : 'rgba(255,255,255,.8)';
+      octx.fillStyle = adv.ok ? 'rgba(34,197,94,.15)' : 'rgba(255,255,255,.06)';
+      octx.fill(); octx.stroke();
+    }
+    $('guia').hidden = !!(q && plausibleCardBox(q.pts));
+    camMsg(adv.ok ? (stable >= 2 ? 'Quieto… escaneando' : adv.msg) : adv.msg);
+    $('capture').style.setProperty('--p', Math.min(100, stable / STABLE_NEED * 100) + '%');
+    if (stable >= STABLE_NEED) captureFrame(true);
+  }
+
+  function captureFrame(auto) {
     if (!stream) return;
     fz.width = vid.videoWidth; fz.height = vid.videoHeight;
     fctx.drawImage(vid, 0, 0, fz.width, fz.height);
+    const hint = liveQuad ? liveQuad.map(([x, y]) => [x * fz.width / sm.width, y * fz.height / sm.height]) : null;
     stopCam();
-    autoDetect();
+    $('capture').style.setProperty('--p', '0%');
+    autoDetect(hint, true);
   }
 
-  function autoDetect() {
+  // Encuentra la carta en la foto (afinando bordes), la endereza y, si todo salió bien, sigue solo.
+  function autoDetect(hint, fromScan) {
     fzSide = side; fzCard = curId;
     const data = fctx.getImageData(0, 0, fz.width, fz.height).data;
-    let box = detectCardBox(data, fz.width, fz.height);
-    if (!plausibleCardBox(box)) box = null;          // si no tiene forma de carta 63x88, no sirve
-    const entera = box ? null : fullImageCorners(fz.width, fz.height); // foto ya recortada a la carta
-    pts = box || entera || defaultCorners(fz.width, fz.height);
+    let q = detectCardQuad(data, fz.width, fz.height, true);
+    let found = !!(q && plausibleCardBox(q.pts));
+    let p = found ? q.pts : null;
+    if (!p && hint && plausibleCardBox(hint)) { p = refineQuad(data, fz.width, fz.height, hint, q ? q.bg : [30, 30, 30]) || hint; found = true; }
+    const entera = p ? null : fullImageCorners(fz.width, fz.height);
+    pts = p || entera || defaultCorners(fz.width, fz.height);
     frozen = true;
     processSide();
-    showReview(box ? 'Carta encontrada. Si una esquina roja no cae en el borde, arrástrala.'
-      : entera ? 'La foto ya es la carta entera. Si sobra algo, arrastra las esquinas rojas.'
-      : 'No encontré la carta sola: arrastra las 4 esquinas rojas a los bordes.');
+    const c = cur(), ent = c && c.sides[side];
+    const limpio = found && ent && !ent.quality.issues.length && ent.frameAuto;
+    if (limpio && fromScan !== false) {
+      showReview();
+      toast(side === 'front' ? '✓ Frente escaneado' : '✓ Dorso escaneado');
+      autoNext = setTimeout(() => { if (step === (side === 'front' ? 2 : 3)) goStep(side === 'front' ? 3 : 4); }, 1300);
+      return;
+    }
+    showReview(found ? 'Revisa la foto antes de seguir.'
+      : entera ? 'Usé la foto entera como carta. Si sobra fondo, ajústala abajo.'
+      : 'No encontré bien la carta. Escanea de nuevo sobre un fondo oscuro, o ajústala abajo.');
   }
 
   function showReview(msg) {
-    vid.hidden = true; cv.hidden = false; $('guia').hidden = true; $('camVacia').hidden = true;
-    $('camBox').classList.remove('live'); unfitCam();
+    vid.hidden = true; $('camBox').hidden = true; $('camBox').classList.remove('live');
+    const b = $('camBox').style; b.width = ''; b.height = '';
     $('modoCaptura').hidden = true; $('modoRevision').hidden = false;
     if (fz.width && pts.length === 4) showFrozen();
-    else { cv.width = W; cv.height = H; const b = baseMem[curId + ':' + side]; if (b) ctx.putImageData(new ImageData(b, W, H), 0, 0); }
-    camMsg(msg || '');
-    clearTimeout(msgTimer); msgTimer = setTimeout(() => camMsg(''), 4500); // que no tape las esquinas
+    camMsg('');
     drawWarp();
-    renderQuality();
+    renderQuality(msg);
   }
 
-  function renderQuality() {
+  function renderQuality(msg) {
     const c = cur(), ent = c && c.sides[side];
     if (!ent) { $('calidad').innerHTML = ''; return; }
     const issues = ent.quality.issues;
     const marco = ent.frameAuto === false
-      ? `<div class="note mid" style="margin-top:8px"><span>📐</span><div>No vi bien dónde termina el borde de color. Abre <strong>Ajuste fino</strong> y pon el marco verde en el borde interior para que el centrado salga exacto.</div></div>` : '';
-    $('calidad').innerHTML = (issues.length
-      ? `<div class="note bad"><span>⚠️</span><div><strong>Mejor repite la foto</strong><br>${issues.map(i => esc(i.msg)).join('<br>')}</div></div>`
-      : `<div class="note ok"><span>✅</span><div><strong>Foto lista.</strong> Se ve nítida y con buena luz.</div></div>`) + marco;
+      ? `<div class="note mid" style="margin-top:8px"><span>📐</span><div>No vi bien dónde termina el borde de color, así que el centrado puede fallar. Escanea de nuevo con más luz, o ajústalo en “Ajustar a mano”.</div></div>` : '';
+    $('calidad').innerHTML = (msg ? `<div class="note info" style="margin-bottom:8px"><span>ℹ️</span><div>${esc(msg)}</div></div>` : '') + (issues.length
+      ? `<div class="note bad"><span>⚠️</span><div><strong>Mejor escanea de nuevo</strong><br>${issues.map(i => esc(i.msg)).join('<br>')}</div></div>`
+      : `<div class="note ok"><span>✅</span><div><strong>Escaneo listo.</strong> Se ve nítido y con buena luz.</div></div>`) + marco;
     $('siguiente').textContent = issues.length ? 'Seguir de todos modos →' : (side === 'front' ? 'Siguiente: el dorso →' : 'Ver mi resultado →');
   }
 
@@ -218,11 +277,10 @@ if (typeof document !== 'undefined') {
     ctx.strokeStyle = '#22c55e'; ctx.lineWidth = Math.max(2, cv.width / 300); ctx.beginPath();
     pts.forEach(([x, y], i) => { const p = toView(x, y); i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); });
     ctx.closePath(); ctx.stroke();
-    const r = Math.max(10, cv.width / 60);
+    const r = Math.max(12, cv.width / 45);
     ctx.fillStyle = '#ef4444'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
     pts.forEach(([x, y]) => { const p = toView(x, y); ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); });
   }
-
   function cvPoint(e) { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; }
 
   cv.addEventListener('pointerdown', e => {
@@ -251,10 +309,22 @@ if (typeof document !== 'undefined') {
     const auto = detectFrame(base);
     const frame = auto || { ...FRAME_FALLBACK };
     writeSliders(frame);
-    c.sides[side] = { res: analyze(base, pxFrame(frame)), quality: qualityCheck(base), frame, frameAuto: !!auto };
+    const res = analyze(base, pxFrame(frame));
+    c.sides[side] = { res, quality: qualityCheck(base), frame, frameAuto: !!auto,
+      marks: defectMap(base, res, pxFrame(frame)), thumb: miniatura(base) };
     baseMem[c.id + ':' + side] = base;
     save();
     drawWarp();
+  }
+
+  // Miniatura JPEG de la carta enderezada (para el esquema de defectos). Solo en este dispositivo.
+  const mini = document.createElement('canvas');
+  function miniatura(base) {
+    const full = document.createElement('canvas'); full.width = W; full.height = H;
+    full.getContext('2d').putImageData(new ImageData(base, W, H), 0, 0);
+    mini.width = 270; mini.height = Math.round(270 * H / W);
+    mini.getContext('2d').drawImage(full, 0, 0, mini.width, mini.height);
+    return mini.toDataURL('image/jpeg', 0.72);
   }
 
   function frameHandles() {
@@ -272,6 +342,8 @@ if (typeof document !== 'undefined') {
     wctx.strokeRect(f.l, f.t, W - f.l - f.r, H - f.t - f.b);
     wctx.fillStyle = '#22c55e'; wctx.strokeStyle = '#111'; wctx.lineWidth = 3;
     Object.values(frameHandles()).forEach(([x, y]) => { wctx.beginPath(); wctx.arc(x, y, 14, 0, Math.PI * 2); wctx.fill(); wctx.stroke(); });
+    const ent = c.sides[side];
+    if (ent) $('centTxt').innerHTML = `Centrado: izquierda-derecha <strong>${ratio(ent.res.lr)}</strong> · arriba-abajo <strong>${ratio(ent.res.tb)}</strong>`;
   }
 
   function wcPoint(e) { const r = wc.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; }
@@ -282,7 +354,7 @@ if (typeof document !== 'undefined') {
     if (!ent) return;
     ent.frame = f;
     const base = baseMem[c.id + ':' + side];
-    if (base) ent.res = analyze(base, pxFrame(f));
+    if (base) { ent.res = analyze(base, pxFrame(f)); ent.marks = defectMap(base, ent.res, pxFrame(f)); }
     drawWarp();
     if (persist) save();
   }
@@ -628,7 +700,8 @@ if (typeof document !== 'undefined') {
       const k = $('piKey').value.trim();
       if (k) localStorage.setItem(PKEY, k); else localStorage.removeItem(PKEY);
       const all = jget(PCACHE, {}); Object.keys(all).filter(x => x.startsWith('pi:')).forEach(x => delete all[x]); localStorage.setItem(PCACHE, JSON.stringify(all));
-      loadPrices(c);
+      diagSel = -1; wireDiag(c);
+    loadPrices(c);
     };
     wireChart(box);
   }
@@ -688,6 +761,112 @@ if (typeof document !== 'undefined') {
     c.col = !c.col; save();
   }
 
+  // Dibujo de la carta (frente y dorso) con cada detalle marcado donde está.
+  let diagModo = 'foto', diagSel = -1;
+  const SEV = { bad: '#dc2626', mid: '#f59e0b', info: '#6d4aff' };
+  const QUE_ES = {
+    Esquina: 'La punta se ve blanca: se gastó la tinta. Es desgaste real y baja la nota de esquinas.',
+    Borde: 'El filo se ve blanco en ese tramo: es desgaste (blanqueado). Baja la nota de bordes.',
+    Superficie: 'Hay algo distinto en esa zona: puede ser un rayón, una mancha, una huella o solo un reflejo. Mírala con una lámpara de lado.',
+    Centrado: 'El dibujo no está en el medio: un borde de color es más ancho que el otro. Viene así de fábrica.',
+  };
+
+  function marcasDe(c) {
+    const out = [];
+    ['front', 'back'].forEach(k => {
+      const s = c.sides[k];
+      if (!s) return;
+      const lado = k === 'front' ? 'Frente' : 'Dorso';
+      const lim = k === 'front' ? 60 : 75;
+      const big = Math.max(s.res.lr, s.res.tb);
+      if (big > lim - 5) {
+        const lrPeor = s.res.lr >= s.res.tb, f = s.frame || FRAME_FALLBACK;
+        const anchoIzq = f.iL > f.iR, anchoArr = f.iT > f.iB;
+        out.push({ lado, k, tipo: 'Centrado', sev: big > lim ? 'bad' : 'mid',
+          donde: lrPeor ? `Más borde a la ${anchoIzq ? 'izquierda' : 'derecha'}` : `Más borde ${anchoArr ? 'arriba' : 'abajo'}`,
+          detalle: `${ratio(big)} (${k === 'front' ? 'PSA 10 pide 55/45 en el frente' : 'PSA 10 pide 75/25 en el dorso'})`, centro: true, lrPeor });
+      }
+      (s.marks || []).forEach(m => out.push({ lado, k, ...m }));
+    });
+    return out;
+  }
+
+  function cartaSvg(c, k, marcas) {
+    const s = c.sides[k];
+    const VW = 630, VH = 880, R = 32;
+    if (!s) return `<svg viewBox="0 0 ${VW} ${VH}"><rect x="4" y="4" width="${VW - 8}" height="${VH - 8}" rx="${R}" fill="#f4f2fa" stroke="#cfc8e8" stroke-width="6" stroke-dasharray="20 14"/><text x="${VW / 2}" y="${VH / 2}" text-anchor="middle" font-size="44" fill="#8a84a3">Sin escanear</text></svg>`;
+    const f = s.frame || FRAME_FALLBACK;
+    const fx = f.iL / 100 * VW, fy = f.iT / 100 * VH, fw = VW - fx - f.iR / 100 * VW, fh = VH - fy - f.iB / 100 * VH;
+    const foto = diagModo === 'foto' && s.thumb;
+    let g = `<defs><clipPath id="clip${k}"><rect x="0" y="0" width="${VW}" height="${VH}" rx="${R}"/></clipPath></defs>`;
+    g += foto
+      ? `<image href="${s.thumb}" x="0" y="0" width="${VW}" height="${VH}" clip-path="url(#clip${k})" opacity=".92"/>`
+      : `<rect x="0" y="0" width="${VW}" height="${VH}" rx="${R}" fill="#fff"/>`;
+    g += `<rect x="3" y="3" width="${VW - 6}" height="${VH - 6}" rx="${R}" fill="none" stroke="#1f1a33" stroke-width="6"/>`;
+    g += `<rect x="${fx}" y="${fy}" width="${fw}" height="${fh}" rx="10" fill="${foto ? 'none' : '#f1eefb'}" stroke="${foto ? 'rgba(255,255,255,.9)' : '#b9b0dc'}" stroke-width="4" stroke-dasharray="${foto ? '14 10' : '0'}"/>`;
+    if (!foto) g += `<text x="${VW / 2}" y="${VH / 2}" text-anchor="middle" font-size="40" fill="#b9b0dc">${k === 'front' ? 'FRENTE' : 'DORSO'}</text>`;
+    marcas.forEach(m => {
+      const col = SEV[m.sev] || SEV.mid, sel = m.i === diagSel, sw = sel ? 14 : 10;
+      let shape = '', bx, by;
+      if (m.centro) {
+        // flechas mostrando el borde más ancho y el más angosto
+        if (m.lrPeor) {
+          const y = VH / 2;
+          shape = `<rect x="0" y="${y - 60}" width="${fx}" height="120" fill="${col}" fill-opacity=".55"/><rect x="${fx + fw}" y="${y - 60}" width="${VW - fx - fw}" height="120" fill="${col}" fill-opacity=".55"/>`;
+          bx = VW / 2; by = y - 70;
+        } else {
+          const x = VW / 2;
+          shape = `<rect x="${x - 60}" y="0" width="120" height="${fy}" fill="${col}" fill-opacity=".55"/><rect x="${x - 60}" y="${fy + fh}" width="120" height="${VH - fy - fh}" fill="${col}" fill-opacity=".55"/>`;
+          bx = x + 70; by = VH / 2;
+        }
+      } else if (m.tipo === 'Esquina') {
+        const cx = m.x * VW, cy = m.y * VH;
+        shape = `<circle cx="${cx}" cy="${cy}" r="${sel ? 78 : 66}" fill="${col}" fill-opacity=".22" stroke="${col}" stroke-width="${sw}"/>`;
+        bx = cx + (m.x ? -95 : 95); by = cy + (m.y ? -95 : 95);
+      } else if (m.tipo === 'Borde') {
+        const L = Math.max(0.12, m.len || 0.2);
+        if (m.horiz) {
+          const x1 = (m.x - L / 2) * VW, x2 = (m.x + L / 2) * VW, y = m.y * (VH - 8) + 4;
+          shape = `<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="${col}" stroke-width="${sw + 8}" stroke-linecap="round"/>`;
+          bx = m.x * VW; by = m.y ? VH - 80 : 80;
+        } else {
+          const y1 = (m.y - L / 2) * VH, y2 = (m.y + L / 2) * VH, x = m.x * (VW - 8) + 4;
+          shape = `<line x1="${x}" y1="${y1}" x2="${x}" y2="${y2}" stroke="${col}" stroke-width="${sw + 8}" stroke-linecap="round"/>`;
+          bx = m.x ? VW - 80 : 80; by = m.y * VH;
+        }
+      } else {
+        const x = (m.x - m.w / 2) * VW, y = (m.y - m.h / 2) * VH;
+        shape = `<rect x="${x}" y="${y}" width="${m.w * VW}" height="${m.h * VH}" rx="14" fill="${col}" fill-opacity=".18" stroke="${col}" stroke-width="${sw - 2}" stroke-dasharray="18 10"/>`;
+        bx = m.x * VW; by = m.y * VH;
+      }
+      g += `<g class="mk" data-i="${m.i}">${shape}<circle cx="${bx}" cy="${by}" r="34" fill="${col}" stroke="#fff" stroke-width="6"/><text x="${bx}" y="${by + 14}" text-anchor="middle" font-size="40" font-weight="800" fill="#fff">${m.i + 1}</text></g>`;
+    });
+    return `<svg viewBox="-80 -80 ${VW + 160} ${VH + 160}">${g}</svg>`;
+  }
+
+  function diagramas(c) {
+    const ms = marcasDe(c).map((m, i) => ({ ...m, i }));
+    const hayFoto = ['front', 'back'].some(k => c.sides[k] && c.sides[k].thumb);
+    if (!hayFoto) diagModo = 'dibujo';
+    return `<h3>Dónde están los detalles</h3>
+      <p class="soft" style="margin:4px 0 12px">${ms.length ? `Encontramos ${ms.length === 1 ? '1 detalle' : ms.length + ' detalles'}. Toca un número para ver qué es.` : 'No vimos detalles en el escaneo. Igual revisa la superficie con una lámpara de lado.'}</p>
+      ${hayFoto ? `<div class="vtoggle"><div class="seg" style="width:220px"><button data-modo="foto" class="${diagModo === 'foto' ? 'on' : ''}">Tu foto</button><button data-modo="dibujo" class="${diagModo === 'dibujo' ? 'on' : ''}">Dibujo</button></div></div>` : ''}
+      <div class="diag" style="margin-top:10px">
+        <figure><figcaption>Frente</figcaption>${cartaSvg(c, 'front', ms.filter(m => m.k === 'front'))}</figure>
+        <figure><figcaption>Dorso</figcaption>${cartaSvg(c, 'back', ms.filter(m => m.k === 'back'))}</figure>
+      </div>
+      ${ms.length ? `<ul class="legend">${ms.map(m => `<li data-i="${m.i}" class="${m.i === diagSel ? 'on' : ''}"><span class="n" style="background:${SEV[m.sev] || SEV.mid}">${m.i + 1}</span><div><strong>${esc(m.lado)} · ${esc(m.tipo)}: ${esc(m.donde)}</strong><br><span class="soft">${esc(m.detalle)}. ${esc(QUE_ES[m.tipo] || '')}</span></div></li>`).join('')}</ul>
+      <p class="tiny" style="margin-top:8px"><span style="color:${SEV.bad}">●</span> baja la nota &nbsp; <span style="color:${SEV.mid}">●</span> leve o por confirmar</p>` : ''}`;
+  }
+
+  function wireDiag(c) {
+    const box = $('diagBox');
+    if (!box) return;
+    const redraw = () => { box.innerHTML = diagramas(c); wireDiag(c); };
+    box.querySelectorAll('[data-modo]').forEach(b => b.onclick = () => { diagModo = b.dataset.modo; redraw(); });
+    box.querySelectorAll('.mk, .legend li').forEach(el => el.onclick = () => { const i = +el.dataset.i; diagSel = diagSel === i ? -1 : i; redraw(); });
+  }
+
   function renderResult() {
     const c = cur(), out = $('resultado');
     if (!c || !c.sides.front) { out.innerHTML = '<div class="box"><p>Falta la foto del frente.</p></div>'; return; }
@@ -740,11 +919,7 @@ if (typeof document !== 'undefined') {
         </div>
       </div>
 
-      <div class="box">
-        <h3 style="margin-bottom:6px">Detalles encontrados</h3>
-        ${defs.length ? `<ul class="defs">${defs.map(x => `<li><span class="dot" style="background:${x.corregible === 'foto' ? '#d97706' : '#dc2626'}"></span><div><strong>${esc(x.lado)} · ${esc(x.tipo)}</strong><br><span class="soft">${esc(x.nota)}</span></div></li>`).join('')}</ul>`
-          : '<div class="note ok"><span>✨</span><div>No vimos defectos en las fotos.</div></div>'}
-      </div>
+      <div class="box" id="diagBox">${diagramas(c, defs)}</div>
 
       <div class="box">
         <details class="tech"><summary>Ver detalle técnico ›</summary>
@@ -754,6 +929,7 @@ if (typeof document !== 'undefined') {
       <p class="tiny" style="text-align:center;margin-bottom:14px">Criterios no oficiales: salen de unas 105 horas de videos de coleccionistas, no de las webs de PSA, Beckett o CGC.</p>`;
     const colClick = () => { toggleCol(c.id); $('colBtn').closest('.box').outerHTML = colBox(c); $('colBtn').onclick = colClick; };
     $('colBtn').onclick = colClick;
+    diagSel = -1; wireDiag(c);
     loadPrices(c);
   }
 
@@ -849,8 +1025,8 @@ if (typeof document !== 'undefined') {
   $('tabCartas').onclick = () => go('cartas');
   $('verTodas').onclick = () => go('cartas');
   $('atras').onclick = () => { if (step > 1 && step < 4) goStep(step - 1); else go('inicio'); };
-  $('capture').onclick = captureFrame;
-  $('detect').onclick = () => { if (fz.width) { autoDetect(); } };
+  $('capture').onclick = () => captureFrame(false);
+  $('detect').onclick = () => { if (fz.width) { autoDetect(null, false); } };
   $('retake').onclick = () => {
     const c = cur();
     if (c) { c.sides[side] = null; delete baseMem[c.id + ':' + side]; save(); }
@@ -870,7 +1046,7 @@ if (typeof document !== 'undefined') {
       stopCam();
       fz.width = im.width; fz.height = im.height;
       fctx.drawImage(im, 0, 0);
-      autoDetect();
+      autoDetect(null, true);
       e.target.value = '';
     };
     im.src = URL.createObjectURL(fl);

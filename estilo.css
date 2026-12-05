@@ -89,8 +89,11 @@ input.plain { width: 100%; font: inherit; padding: 13px 14px; border-radius: 14p
 .cam { position: relative; background: #15121f; border-radius: var(--radius); overflow: hidden; display: grid; place-items: center; min-height: 200px; }
 .cam.live { aspect-ratio: auto; margin: 0 auto; max-width: 100%; }
 .cam video { width: 100%; height: 100%; object-fit: contain; display: block; }
-#cv { width: 100%; height: auto; display: block; touch-action: none; }
-.guide { position: absolute; border: 3px dashed rgba(255,255,255,.85); border-radius: 4.8% / 3.4%; pointer-events: none; box-shadow: 0 0 0 9999px rgba(10,8,20,.35); }
+#cv { width: 100%; height: auto; display: block; touch-action: none; border-radius: 12px; margin-top: 8px; }
+#ov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.toast { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); background: var(--ok); color: #fff; padding: 12px 18px; border-radius: 99px; font-weight: 700; z-index: 30; box-shadow: var(--shadow); }
+.shutter span { display: block; width: 100%; height: 100%; border-radius: 50%; background: conic-gradient(var(--ok) var(--p, 0%), transparent 0); opacity: .9; }
+.guide { position: absolute; border: 2px dashed rgba(255,255,255,.45); border-radius: 4.8% / 3.4%; pointer-events: none; }
 .cam.live { min-height: 0; }
 .cam .msg { position: absolute; left: 12px; right: 12px; top: 12px; background: rgba(20,16,35,.75); color: #fff; padding: 10px 12px; border-radius: 12px; font-size: 14px; text-align: center; }
 .cam .empty { color: #cfc8e8; text-align: center; padding: 24px; }
@@ -110,7 +113,7 @@ input.plain { width: 100%; font: inherit; padding: 13px 14px; border-radius: 14p
 details.fine { margin-top: 12px; }
 details.fine summary { cursor: pointer; color: var(--brand); font-weight: 650; padding: 6px 0; list-style: none; }
 details.fine summary::-webkit-details-marker { display: none; }
-#wc { width: 100%; max-width: 280px; display: block; margin: 8px auto; border-radius: 12px; touch-action: none; background: #15121f; }
+#wc { width: 100%; max-width: 300px; display: block; margin: 8px auto; border-radius: 12px; touch-action: none; background: #15121f; }
 .sliders label { display: block; font-size: 13px; color: var(--soft); margin-top: 8px; }
 .sliders input { width: 100%; accent-color: var(--brand); }
 
@@ -196,6 +199,19 @@ svg.chart .ax { font-size: 10px; fill: var(--soft); }
 .chart-tip { text-align: center; margin-top: 2px; font-size: 13px; }
 #precioBox a { color: var(--brand); }
 
+/* Esquema de defectos */
+.diag { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.diag figure { margin: 0; text-align: center; }
+.diag figcaption { font-weight: 700; margin-bottom: 6px; }
+.diag svg { width: 100%; height: auto; display: block; }
+.diag .mk { cursor: pointer; }
+.legend { list-style: none; padding: 0; margin: 12px 0 0; }
+.legend li { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+.legend li:last-child { border-bottom: 0; }
+.legend .n { flex: none; width: 26px; height: 26px; border-radius: 50%; color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 13px; }
+.legend li.on { background: var(--brand-soft); border-radius: 12px; }
+.vtoggle { display: flex; justify-content: center; margin-top: 8px; }
+
 /* Mis cartas */
 .list { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
 .item { display: flex; gap: 12px; align-items: center; background: var(--card); border-radius: 18px; padding: 12px; box-shadow: var(--shadow); cursor: pointer; }
@@ -216,5 +232,4 @@ svg.chart .ax { font-size: 10px; fill: var(--soft); }
 @media (min-width: 900px) {
   .wrap { max-width: 980px; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
-  #cv { max-height: 75vh; width: auto; max-width: 100%; }
 }

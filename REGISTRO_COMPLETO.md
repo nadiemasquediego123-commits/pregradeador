@@ -217,3 +217,13 @@ Pedido: la interfaz se sentía "fría, técnica" y uno se perdía. Se rehízo co
 - Pantalla: casillas Sin graduar / PSA 8 / 9 / 10 / BGS 8 / 9 / 9.5 / 10 (marcadas las de la nota estimada), aviso "si sale PSA 10 valdría ~$X", gráfica con selector de grado y periodo (3M/6M/1A/Todo), % de cambio y precio al tocar la gráfica. En "Mi colección", valor aproximado sin graduar.
 - No verificado con una clave real (no se registró una cuenta en nombre del usuario); la pantalla graduada se probó con datos simulados con la forma documentada de la API.
 - Pruebas: `pruebas/prueba_precios.ts` (11 casos).
+
+## 10. Escaneo automático y esquema de defectos (2026-12-05)
+
+- Pedido: que la app escanee sola (sin ajustar a mano) y que muestre en un dibujo de la carta dónde está cada detalle y qué es.
+- **Detector nuevo** (`detectCardQuad` en core.js): separa la carta del fondo (color del contorno de la foto + umbral de Otsu), toma la mancha más grande y sus 4 puntos extremos; luego `refineQuad` afina cada lado en la foto grande (salto de color en 30 puntos por lado, recta por mínimos cuadrados con descarte de atípicos) y cruza las rectas. Funciona con la carta inclinada o en perspectiva. Prueba sintética: error de esquinas 0,4 px; centrado 58/42 medido como 59/41.
+- **Cámara en vivo**: cada 180 ms analiza el video, dibuja el contorno (verde si está bien) y da consejos (`framingAdvice`: acércate, aléjate, que se vea toda, celular paralelo). Si está bien y quieta ~1 s, **toma la foto sola**. Si la foto sale bien (nítida, con luz, borde detectado), **pasa solo** al dorso y luego al resultado. Solo si hay un problema se muestra la revisión; el ajuste manual quedó escondido en "¿Quedó mal recortada? Ajustar a mano".
+- **Esquema de defectos** ("Dónde están los detalles"): frente y dorso con marcas numeradas: esquinas (círculo), tramo exacto del borde (`edgeSegments`, 6 tramos por lado), zonas de superficie raras (cuadrícula 4×5 de `surfaceGrid`) y centrado (franjas del borde más ancho y más angosto). Se puede ver sobre **tu foto** (miniatura JPEG guardada solo en el dispositivo) o como **dibujo**. Leyenda con qué es cada cosa y si baja la nota.
+- Probado en el navegador con una cámara simulada (carta dibujada inclinada, con desgaste): frente y dorso se escanearon solos y el resultado apareció en 3,4 s con los 3 detalles en su lugar.
+- Pruebas: `pruebas/prueba_escaneo.ts` (10 casos). Todas pasan.
+- Pendiente: probar con cámara real de teléfono; cartas de borde blanco/plateado sobre mesa clara pueden no detectarse (se pide fondo oscuro).

@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Pre-gradeador">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="estilo.css?v=12">
+<link rel="stylesheet" href="estilo.css?v=14">
 <title>Pre-gradeador</title>
 </head>
 <body>
@@ -44,7 +44,7 @@
       <div class="list" id="recientes"></div>
     </div>
 
-    <p class="tiny" style="text-align:center;padding:0 10px">Estimación orientativa: no reemplaza a PSA, BGS ni CGC. Las fotos no salen de tu teléfono y no se guardan.</p>
+    <p class="tiny" style="text-align:center;padding:0 10px">Estimación orientativa: no reemplaza a PSA, BGS ni CGC. Las fotos no salen de tu teléfono: solo se guarda una miniatura en él para mostrarte los detalles.</p>
   </section>
 
   <!-- ============ ESCANEAR ============ -->
@@ -66,22 +66,23 @@
       </div>
     </div>
 
-    <!-- Pasos 2 y 3: fotos -->
+    <!-- Pasos 2 y 3: escaneo -->
     <div id="pasoFoto" hidden>
-      <div class="box">
-        <h2 id="fotoTitulo">Foto del frente</h2>
-        <p class="soft" id="fotoAyuda">Pon la carta sobre una mesa oscura, con buena luz y sin reflejos. Que se vea entera.</p>
+      <div class="box" style="padding:14px 18px">
+        <h2 id="fotoTitulo">Escanea el frente</h2>
+        <p class="soft" id="fotoAyuda">Pon la carta sobre una mesa oscura y apunta. La foto se toma sola.</p>
       </div>
       <div class="cam live" id="camBox">
         <video id="vid" autoplay playsinline muted></video>
-        <canvas id="cv" hidden></canvas>
+        <canvas id="ov"></canvas>
         <div class="guide" id="guia"></div>
         <div class="empty" id="camVacia" hidden>No se pudo abrir la cámara.<br>Usa “Subir una foto”.</div>
-        <div class="msg" id="camMsg">Encuadra la carta dentro del recuadro</div>
+        <div class="msg" id="camMsg">Encuadra la carta</div>
       </div>
 
       <div id="modoCaptura">
-        <button class="shutter" id="capture" aria-label="Tomar foto" disabled></button>
+        <button class="shutter" id="capture" aria-label="Tomar foto ahora" disabled><span></span></button>
+        <p class="tiny" style="text-align:center;margin:0">Se toma sola cuando la carta está quieta. También puedes tocar el botón.</p>
         <label class="file-btn" for="file">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>
           Subir una foto
@@ -90,20 +91,25 @@
       </div>
 
       <div id="modoRevision" hidden>
-        <div id="calidad" style="margin-top:12px"></div>
+        <div class="box" style="text-align:center">
+          <canvas id="wc"></canvas>
+          <p class="soft" id="centTxt" style="margin-top:6px"></p>
+        </div>
+        <div id="calidad"></div>
         <div class="row" style="margin-top:12px">
-          <button class="light" id="retake">Repetir foto</button>
-          <button id="siguiente">Usar esta foto →</button>
+          <button class="light" id="retake">Escanear de nuevo</button>
+          <button id="siguiente">Siguiente →</button>
         </div>
         <details class="fine box" style="margin-top:12px">
-          <summary>Ajuste fino (opcional)</summary>
-          <p class="soft">El marco verde debe caer justo donde termina el borde de color de la carta (no en el dibujo). Si no coincide, arrastra sus puntos.</p>
-          <canvas id="wc"></canvas>
+          <summary>¿Quedó mal recortada? Ajustar a mano</summary>
+          <p class="soft">Arrastra las 4 esquinas rojas a las puntas de la carta.</p>
+          <canvas id="cv"></canvas>
+          <p class="soft" style="margin-top:10px">Las líneas verdes de la carta de arriba marcan dónde termina el borde de color. Si no coinciden, arrastra sus puntos o usa:</p>
           <div class="sliders">
-            <label>Izquierda <span id="iLv"></span>%</label><input type="range" id="iL" min="0" max="20" step="0.1" value="6">
-            <label>Derecha <span id="iRv"></span>%</label><input type="range" id="iR" min="0" max="20" step="0.1" value="6">
-            <label>Arriba <span id="iTv"></span>%</label><input type="range" id="iT" min="0" max="20" step="0.1" value="8">
-            <label>Abajo <span id="iBv"></span>%</label><input type="range" id="iB" min="0" max="25" step="0.1" value="19">
+            <label>Izquierda <span id="iLv"></span>%</label><input type="range" id="iL" min="0" max="20" step="0.1" value="5">
+            <label>Derecha <span id="iRv"></span>%</label><input type="range" id="iR" min="0" max="20" step="0.1" value="5">
+            <label>Arriba <span id="iTv"></span>%</label><input type="range" id="iT" min="0" max="20" step="0.1" value="4.5">
+            <label>Abajo <span id="iBv"></span>%</label><input type="range" id="iB" min="0" max="25" step="0.1" value="4.5">
           </div>
           <button class="ghost" id="detect" style="margin-top:8px">Volver a detectar la carta</button>
         </details>
@@ -148,7 +154,7 @@
   <button id="tabCartas"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="12" height="16" rx="2"/><path d="M7 3h11a2 2 0 0 1 2 2v13"/></svg>Mis cartas</button>
 </nav>
 
-<script src="core.js?v=12"></script>
-<script src="app.js?v=12"></script>
+<script src="core.js?v=14"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>
