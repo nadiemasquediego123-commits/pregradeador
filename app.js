@@ -256,7 +256,7 @@ if (typeof document !== 'undefined') {
     frozen = true;
     processSide();
     const c = cur(), ent = c && c.sides[side];
-    const limpio = found && ent && !ent.quality.issues.length && ent.frameAuto;
+    const limpio = found && ent && !ent.quality.issues.length && ent.frameAuto && ent.frameSeguro;
     if (limpio && fromScan !== false) {
       showReview();
       toast(side === 'front' ? '✓ Frente escaneado' : '✓ Dorso escaneado');
@@ -264,8 +264,8 @@ if (typeof document !== 'undefined') {
       return;
     }
     showReview(found ? 'Revisa la foto antes de seguir.'
-      : entera ? 'Usé la foto entera como carta. Si sobra fondo, ajústala abajo.'
-      : 'No encontré bien la carta. Escanea de nuevo sobre un fondo oscuro, o ajústala abajo.');
+      : entera ? 'La foto parece estar recortada justo a la carta: la usé entera.'
+      : 'No encontré bien la carta. Escanea de nuevo sobre un fondo oscuro, con la carta entera en la foto.');
   }
 
   function showReview(msg) {
@@ -282,8 +282,13 @@ if (typeof document !== 'undefined') {
     const c = cur(), ent = c && c.sides[side];
     if (!ent) { $('calidad').innerHTML = ''; return; }
     const issues = ent.quality.issues;
-    const marco = ent.frameAuto === false
-      ? `<div class="note mid" style="margin-top:8px"><span>📐</span><div>No vi bien dónde termina el borde de color, así que el centrado puede fallar. Escanea de nuevo con más luz, o ajústalo en “Ajustar a mano”.</div></div>` : '';
+    const LADO = { iL: 'izquierdo', iR: 'derecho', iT: 'de arriba', iB: 'de abajo' };
+    const dud = (ent.frameDudosos || []).map(k => LADO[k]);
+    const marco = !ent.frameAuto
+      ? `<div class="note mid" style="margin-top:8px"><span>📐</span><div>No pude medir con exactitud dónde termina el borde de color, así que el centrado es aproximado. Escanea de nuevo sobre una superficie oscura, con buena luz y la carta entera en la foto.</div></div>`
+      : dud.length
+      ? `<div class="note mid" style="margin-top:8px"><span>📐</span><div>El canto ${dud.join(' y el ')} de la carta casi no se distingue de la mesa, así que el centrado puede variar un poco. Para que sea exacto, escanéala sobre una superficie oscura.</div></div>`
+      : `<div class="note ok" style="margin-top:8px"><span>📐</span><div>Centrado medido automáticamente en la foto, con precisión de fracción de píxel.</div></div>`;
     $('calidad').innerHTML = (msg ? `<div class="note info" style="margin-bottom:8px"><span>ℹ️</span><div>${esc(msg)}</div></div>` : '') + (issues.length
       ? `<div class="note bad"><span>⚠️</span><div><strong>Mejor escanea de nuevo</strong><br>${issues.map(i => esc(i.msg)).join('<br>')}</div></div>`
       : `<div class="note ok"><span>✅</span><div><strong>Escaneo listo.</strong> Se ve nítido y con buena luz.</div></div>`) + marco;
@@ -318,25 +323,52 @@ if (typeof document !== 'undefined') {
     pts[drag] = toFz(x, y);
     showFrozen();
   });
-  cv.addEventListener('pointerup', () => { if (drag < 0) return; drag = -1; processSide(); renderQuality(); });
+  cv.addEventListener('pointerup', () => { if (drag < 0) return; drag = -1; manual = true; processSide(); manual = false; renderQuality(); });
   cv.addEventListener('pointercancel', () => { drag = -1; });
 
+  let manual = false;                                 // esquinas movidas a mano: no se tocan
   function processSide() {
     const c = cur();
     if (!c || pts.length !== 4 || !fz.width) return;
     const data = fctx.getImageData(0, 0, fz.width, fz.height).data;
-    const base = new Uint8ClampedArray(warpImage(data, fz.width, fz.height, pts));
-    // Borde interior detectado solo; si no se distingue, marco típico y aviso para ajustarlo.
-    const auto = detectFrame(base);
-    const frame = auto || { ...FRAME_FALLBACK };
-    writeSliders(frame);
+    let base = new Uint8ClampedArray(warpImage(data, fz.width, fz.height, pts));
+    // Centrado automático: estimación rápida y luego medición fina sobre la foto original.
+    const auto = autoFrame(c, side, data, fz.width, fz.height, pts, base);
+    // la medición fina encuentra el canto real en cada línea: si el recorte estaba corrido, se corrige solo
+    if (auto && auto.pts && auto.pts !== pts && !manual) {
+      pts = auto.pts.map(p => [p[0], p[1]]);
+      base = new Uint8ClampedArray(warpImage(data, fz.width, fz.height, pts));
+      if (fz.width) showFrozen();
+    }
     const ref = refBaseFor(c, side, base), mesa = mesaColor;
+    const frame = auto ? auto.frame : { ...FRAME_FALLBACK };
+    writeSliders(frame);
     const res = analyze(base, pxFrame(frame), ref, mesa);
-    c.sides[side] = { res, quality: qualityCheck(base, ref), frame, frameAuto: !!auto, mesa,
+    c.sides[side] = { res, quality: qualityCheck(base, ref), frame, frameAuto: !!(auto && auto.fino),
+      frameSeguro: !!(auto && auto.fino && auto.seguro), frameDudosos: auto && auto.dudosos || [], mesa,
       marks: defectMap(base, res, pxFrame(frame), ref, mesa), thumb: miniatura(base) };
     baseMem[c.id + ':' + side] = base;
     save();
     drawWarp();
+  }
+
+  // Borde interior (centrado) sin intervención: 1) detectFrame en la copia enderezada da una primera
+  // idea; 2) measureCentering lo mide en la foto original con precisión de fracción de píxel. Si la
+  // primera idea falla, se usa como guía dónde está el borde interior en la imagen oficial de esa carta
+  // (con más tolerancia, porque cada impresión está corrida distinto) y, en último caso, el típico.
+  function autoFrame(c, s, data, sw, sh, quad, base) {
+    const tries = [];
+    const g = detectFrame(base);
+    if (g) tries.push([g, 2]);
+    const r = s === 'front' ? refOf(c) : null;
+    if (r && r.frame) tries.push([r.frame, 2.5]);
+    tries.push([FRAME_FALLBACK, 3.5]);
+    for (const [guess, tol] of tries) {
+      const m = measureCentering(data, sw, sh, quad, guess, tol);
+      if (m && Object.values(m.frame).every(v => v > 0.8 && v < 20))
+        return { frame: m.frame, fino: true, seguro: m.seguro, dudosos: m.dudosos, pts: m.pts };
+    }
+    return g ? { frame: g, fino: false, seguro: false, dudosos: [] } : null;
   }
 
   // Miniatura JPEG de la carta enderezada (para el esquema de defectos). Solo en este dispositivo.
@@ -559,7 +591,8 @@ if (typeof document !== 'undefined') {
       const g = cnv.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
       const data = g.getImageData(0, 0, cnv.width, cnv.height).data;
       const box = [[0, 0], [cnv.width, 0], [cnv.width, cnv.height], [0, cnv.height]];
-      refMem[k] = { base: new Uint8ClampedArray(warpImage(data, cnv.width, cnv.height, box)), sig: quadSignature(data, cnv.width, cnv.height, box) };
+      const rb = new Uint8ClampedArray(warpImage(data, cnv.width, cnv.height, box));
+      refMem[k] = { base: rb, sig: quadSignature(data, cnv.width, cnv.height, box), frame: detectFrame(rb) };
     } catch (e) { refMem[k] = null; return; }
     // si el frente ya estaba escaneado, se vuelve a medir con la oficial
     for (const cc of cards) if (cc.ident && cc.ident.id === k) reanalyze(cc, 'front');

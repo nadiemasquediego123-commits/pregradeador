@@ -412,6 +412,169 @@ function detectFrame(d) {
   return out;
 }
 
+// ---------- Centrado de precisión ----------
+// Mide el ancho del borde de cada lado sobre la FOTO ORIGINAL (no sobre la copia de 600x838), con
+// precisión de fracción de píxel. pts: esquinas de la carta en la foto; guess: { iL, iR, iT, iB } en %
+// (de detectFrame o de la imagen oficial); tol: cuánto (%) puede alejarse el borde interior del aproximado.
+// Para cada lado recorre ~40 líneas perpendiculares al canto, ubica el canto exterior y el borde interior
+// como el salto de color más fuerte (interpolado entre píxeles) y toma la mediana robusta.
+function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0) {
+  const Hm = homography([[0, 0], [W, 0], [W, H], [0, H]], pts);
+  const map = (u, v) => { const den = Hm[6] * u + Hm[7] * v + 1; return [(Hm[0] * u + Hm[1] * v + Hm[2]) / den, (Hm[3] * u + Hm[4] * v + Hm[5]) / den]; };
+  const bil = (x, y) => {
+    // fuera de la foto (p. ej. foto ya recortada justo al canto): se usa el píxel más cercano
+    // el píxel i ocupa [i, i+1): su centro está en i + 0,5
+    x = Math.max(0, Math.min(sw - 1.001, x - 0.5)); y = Math.max(0, Math.min(sh - 1.001, y - 0.5));
+    const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = (y0 * sw + x0) * 4, j = i + sw * 4;
+    const o = [0, 0, 0];
+    for (let c = 0; c < 3; c++) o[c] = (d[i + c] * (1 - fx) + d[i + 4 + c] * fx) * (1 - fy) + (d[j + c] * (1 - fx) + d[j + 4 + c] * fx) * fy;
+    return o;
+  };
+  const pxPer = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]) / W;     // px de la foto por px normalizado
+  const st = Math.min(0.5, 0.35 / pxPer);                                          // paso de muestreo (normalizado)
+  const half = Math.max(2, Math.round(1.2 / pxPer / st));                          // ventana del salto (~1,2 px de foto)
+  const nearK = Math.round(Math.max(2.5, 0.004 * W) / st);                          // "cerca de la estimación" 
+  const sides = {
+    iL: { len: W, span: H, at: (n, t) => map(n, t) },
+    iR: { len: W, span: H, at: (n, t) => map(W - n, t) },
+    iT: { len: H, span: W, at: (n, t) => map(t, n) },
+    iB: { len: H, span: W, at: (n, t) => map(t, H - n) },
+  };
+  const md = a => { const c = [...a].sort((p, q) => p - q); return c[c.length >> 1]; };
+  const widths = {}, spread = {}, support = {}, edgePts = {};
+  for (const [key, S] of Object.entries(sides)) {
+    edgePts[key] = [];
+    const g0 = guess[key] / 100 * S.len, tl = tol / 100 * S.len;
+    const OW = 12;                                   // margen para un recorte algo corrido (sombra, mesa clara)
+    const n0 = -OW - 2, n1 = g0 + tl + OW + 2;
+    const N = Math.ceil((n1 - n0) / st);
+    const lines = [];
+    for (let j = 0; j < 40; j++) {
+      const t = S.span * (0.14 + 0.72 * j / 39);
+      const prof = [];
+      for (let k = 0; k <= N; k++) { const [x, y] = S.at(n0 + k * st, t); const c = bil(x, y); if (!c) break; prof.push(c); }
+      if (prof.length <= N) continue;
+      // fuerza del salto en cada posición: diferencia entre la media de antes y la de después
+      const g = new Float32Array(prof.length);
+      for (let k = half; k < prof.length - half; k++) {
+        let a0 = 0, a1 = 0, a2 = 0, b0 = 0, b1 = 0, b2 = 0;
+        for (let q = 1; q <= half; q++) { const A = prof[k - q], B = prof[k + q]; a0 += A[0]; a1 += A[1]; a2 += A[2]; b0 += B[0]; b1 += B[1]; b2 += B[2]; }
+        g[k] = (Math.abs(a0 - b0) + Math.abs(a1 - b1) + Math.abs(a2 - b2)) / half;
+      }
+      const peak = (lo, hi, pref) => {
+        let bi = -1, bv = 0, ni = -1, nv = 0;
+        for (let k = Math.max(half + 1, lo); k <= Math.min(prof.length - half - 2, hi); k++) {
+          if (g[k] > bv) { bv = g[k]; bi = k; }
+          if (pref != null && Math.abs(k - pref) <= nearK && g[k] > nv && g[k] >= g[k - 1] && g[k] >= g[k + 1]) { nv = g[k]; ni = k; }
+        }
+        // un salto nítido junto a la estimación gana a uno más fuerte pero lejano (detalle del dibujo)
+        if (ni >= 0 && nv >= 30 && nv >= bv * 0.45) { bi = ni; bv = nv; }
+        if (bi < 0 || bv < 30) return null;
+        const a = g[bi - 1], b = g[bi], c = g[bi + 1], den = a - 2 * b + c;
+        const off = den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / den)) : 0;
+        return n0 + (bi + off) * st;
+      };
+      const kOf = n => Math.round((n - n0) / st);
+      // canto: el salto fuerte MÁS EXTERNO de la ventana (más adentro están el borde interior y el dibujo;
+      // la sombra sobre la mesa es un salto suave y no cuenta)
+      let op = null;
+      {
+        const lo = Math.max(half + 1, kOf(-OW)), hi = Math.min(prof.length - half - 2, kOf(OW));
+        let mxo = 0; for (let k = lo; k <= hi; k++) mxo = Math.max(mxo, g[k]);
+        if (mxo >= 30) for (let k = lo; k <= hi; k++) {
+          if (g[k] < mxo * 0.5 || g[k] < g[k - 1] || g[k] < g[k + 1]) continue;
+          const a = g[k - 1], b = g[k], c = g[k + 1], den = a - 2 * b + c;
+          op = n0 + (k + (den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / den)) : 0)) * st;
+          break;
+        }
+      }
+      const outer = op ?? 0;                                       // sin canto visible: el recorte es el canto
+      if (op != null) edgePts[key].push(S.at(op, t));
+      else {                                                       // foto recortada justo al canto: el borde de la foto es el canto
+        const [ex, ey] = S.at(0, t);
+        if (ex < 2 || ey < 2 || ex > sw - 3 || ey > sh - 3) edgePts[key].push([ex, ey]);
+      }
+      // todos los saltos nítidos (máximos locales) dentro de la ventana: candidatos a borde interior
+      // (la ventana se mide desde el canto encontrado en ESTA línea, no desde el recorte)
+      const lo = kOf(outer + Math.max(3, g0 - tl)), hi = Math.min(g.length - half - 2, kOf(outer + g0 + tl));
+      let mx = 0; for (let k = Math.max(half + 1, lo); k <= hi; k++) mx = Math.max(mx, g[k]);
+      const cands = [];
+      if (mx >= 30) for (let k = Math.max(half + 1, lo); k <= hi; k++) {
+        if (g[k] < mx * 0.15 || g[k] < 30 || g[k] < g[k - 1] || g[k] < g[k + 1]) continue;
+        const a = g[k - 1], b = g[k], c = g[k + 1], den = a - 2 * b + c;
+        const off = den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / den)) : 0;
+        cands.push(n0 + (k + off) * st - outer);
+      }
+      if (cands.length) lines.push(cands);
+    }
+    if (lines.length < 14) continue;
+    // el borde de color es una franja pareja: el borde interior es el PRIMER salto que aparece en
+    // la mayoría de las líneas (los saltos más adentro son del dibujo, aunque se repitan más)
+    const need = Math.max(12, lines.length * 0.5);
+    const clus = [];
+    for (const v of lines.flat()) {
+      let sup = 0, sum = 0;
+      for (const L of lines) { let bd = 1e9, bv = 0; for (const u of L) if (Math.abs(u - v) < bd) { bd = Math.abs(u - v); bv = u; } if (bd <= 0.8) { sup++; sum += bv; } }
+      if (sup >= need) clus.push({ sup, mean: sum / sup });
+    }
+    if (!clus.length) continue;
+    const first = Math.min(...clus.map(c => c.mean));
+    // dentro de ese primer grupo (±0,8), el valor con más apoyo
+    const best = clus.filter(c => c.mean <= first + 0.8).sort((a, b) => b.sup - a.sup)[0];
+    // promedio afinado con las líneas que apoyan
+    const ws = [];
+    for (const L of lines) { let bd = 1e9, bv = 0; for (const u of L) if (Math.abs(u - best.mean) < bd) { bd = Math.abs(u - best.mean); bv = u; } if (bd <= 0.8) ws.push(bv); }
+    const m0 = md(ws), mad = md(ws.map(w => Math.abs(w - m0))) + 0.05;
+    const keep = ws.filter(w => Math.abs(w - m0) <= 3 * mad);
+    widths[key] = keep.reduce((a, b) => a + b, 0) / keep.length;
+    spread[key] = mad;
+    support[key] = best.sup / lines.length;
+  }
+  // el canto real (puntos de todas las líneas) corrige el recorte: si se movió, se mide de nuevo
+  if (depth === 0) {
+    const fit = P => {
+      if (P.length < 14) return null;
+      let use = P;
+      for (let it = 0; it < 3; it++) {
+        const mx = use.reduce((a, p) => a + p[0], 0) / use.length, my = use.reduce((a, p) => a + p[1], 0) / use.length;
+        let sxx = 0, sxy = 0, syy = 0;
+        for (const [x, y] of use) { sxx += (x - mx) ** 2; sxy += (x - mx) * (y - my); syy += (y - my) ** 2; }
+        const th = 0.5 * Math.atan2(2 * sxy, sxx - syy), dx = Math.cos(th), dy = Math.sin(th);
+        const nx = -dy, ny = dx, c = nx * mx + ny * my;
+        const res = P.map(([x, y]) => Math.abs(nx * x + ny * y - c));
+        const lim = Math.max(1.2, 2.5 * md(res.slice()));
+        const nu = P.filter((p, i) => res[i] <= lim);
+        if (nu.length < 12) return null;
+        if (it === 2 || nu.length === use.length) {
+          // recta confiable: casi todos los puntos en ella y muy juntos
+          if (nu.length < P.length * 0.7 || md(res.filter((r, i) => r <= lim)) > 0.9) return null;
+          return { nx, ny, c };
+        }
+        use = nu;
+      }
+    };
+    const Ls = { iL: fit(edgePts.iL), iR: fit(edgePts.iR), iT: fit(edgePts.iT), iB: fit(edgePts.iB) };
+    if (Ls.iL && Ls.iR && Ls.iT && Ls.iB) {
+      const X = (a, b) => { const det = a.nx * b.ny - a.ny * b.nx; if (Math.abs(det) < 1e-6) return null; return [(a.c * b.ny - a.ny * b.c) / det, (a.nx * b.c - a.c * b.nx) / det]; };
+      const np = [X(Ls.iL, Ls.iT), X(Ls.iT, Ls.iR), X(Ls.iR, Ls.iB), X(Ls.iB, Ls.iL)];
+      const hgt = Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]);
+      if (np.every(Boolean)) {
+        const mv = Math.max(...np.map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1])));
+        if (mv > 0.6 && mv < hgt * 0.04) {
+          const again = measureCentering(d, sw, sh, np, guess, tol, 1);
+          if (again) { again.pts = np; return again; }
+        }
+      }
+    }
+  }
+  if (!['iL', 'iR', 'iT', 'iB'].every(k => widths[k] > 0)) return null;
+  const frame = { iL: +(widths.iL / W * 100).toFixed(2), iR: +(widths.iR / W * 100).toFixed(2), iT: +(widths.iT / H * 100).toFixed(2), iB: +(widths.iB / H * 100).toFixed(2) };
+  // lados cuyo canto casi no se ve (p. ej. borde plateado sobre mesa blanca): la medida es dudosa
+  const outerRate = {}; for (const k in edgePts) outerRate[k] = edgePts[k].length / 40;
+  const dudosos = Object.keys(outerRate).filter(k => outerRate[k] < 0.5);
+  return { frame, widths, spread, support, pxPer, pts, outerRate, dudosos, seguro: !dudosos.length };
+}
+
 // ---------- Puntuación ----------
 
 function centeringPct(a, b) {
@@ -1571,5 +1734,5 @@ function recomendacion(p, b, k) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
+  module.exports = { measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
 }

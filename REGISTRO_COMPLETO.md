@@ -267,3 +267,21 @@ Resultados (fotos simuladas realistas: desenfoque, ruido, JPEG, luz desigual, so
 - Pruebas: prueba_blanqueado.ts nueva (borde plateado, diseño blanco en el canto, cuña de mesa, desgaste real).
 
 Límites: no probado con cámara real; un borde gastado parejo en TODO un lado se confunde con tira de mesa; sin elegir la carta en el buscador no hay imagen oficial (el diseño claro junto al canto puede contar).
+
+## 13. Centrado automático exacto (2026-12-05)
+
+Pedido: "yo solo envío una foto nítida y tú haces todo"; centrado impecable, sin ajustar nada a mano.
+
+Cambios:
+- `measureCentering` (core.js): mide los 4 bordes en la foto ORIGINAL (no en la copia enderezada), con precisión de fracción de píxel. En 40 líneas por lado busca el canto (el salto fuerte más externo; la sombra es suave y no cuenta) y, desde ahí, los saltos nítidos hacia adentro. El borde interior es el PRIMER salto que se repite en la mayoría de las líneas (los de más adentro son del dibujo). Promedio robusto de las líneas que coinciden.
+- Con los puntos del canto de cada línea ajusta las 4 rectas reales de la carta; si el recorte estaba corrido (sombra, mesa), lo corrige y vuelve a medir. La app adopta ese recorte corregido.
+- Si un canto casi no se distingue de la mesa (plateada sobre blanco) la medida se marca dudosa y la app pide superficie oscura, en vez de dar un número falso. Foto ya recortada justo a la carta: el borde de la foto cuenta como canto.
+- App: `autoFrame` usa como guía detectFrame, luego el borde de la imagen oficial y luego el típico. Sin "ajústalo a mano": el ajuste manual queda escondido como opción. Si la medida es exacta y la foto está bien, avanza sola.
+
+Resultados (fotos simuladas: 5 cartas, mesas negra/blanca/madera/gris, giros 0°, −12°, 25°, desenfoque, ruido, JPEG, sombra):
+- 54 medidas seguras: error medio 0,18 puntos de centrado, máximo 0,48 (antes: medio 1,8, máximo 3,9).
+- Plateada sobre mesa blanca: 2 dudosas (error < 0,8, avisadas), 4 sin medida exacta (se pide fondo oscuro).
+- Pikachu ex 149 en la app con cámara simulada: 54/46 · 52/48; medido directo en la imagen oficial: 54,3/52,0.
+- prueba_centrado.ts nueva (girada, perspectiva, recorte corrido 6 px, plateada, foto recortada al canto, aviso en mesa blanca). Banco del navegador: pruebas/banco_centrado.js.
+
+Límite: sigue sin probarse con la cámara real del teléfono.
