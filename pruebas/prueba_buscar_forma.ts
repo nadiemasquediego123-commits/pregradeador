@@ -7,6 +7,7 @@ const ok = (c: boolean, n: string) => { console.log((c ? "OK  " : "MAL ") + n); 
 ok(Math.abs(m.CARD_RATIO - 0.7159) < 0.001, "proporción 63/88");
 ok(m.fullImageCorners(630, 880) !== null, "foto recortada a la carta = foto entera");
 ok(m.fullImageCorners(1920, 1080) === null, "foto horizontal no es la carta entera");
+ok(m.fullImageCorners(3024, 4032) === null, "foto de teléfono 3:4 NO es una carta recortada");
 const d = m.defaultCorners(1080, 1920);
 const r = (d[1][0] - d[0][0]) / (d[2][1] - d[1][1]);
 ok(Math.abs(r - 63 / 88) < 0.001, "recuadro por defecto con forma 63x88 (vertical)");

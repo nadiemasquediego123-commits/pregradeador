@@ -362,3 +362,17 @@ Resultados (banco nuevo pruebas/banco_subida.js: 12 situaciones × 3 cartas × 3
 - Antes: 69/108 (13 sin encontrar). Ahora: 101/108.
 - Dedo en la esquina: 9/9. Funda rígida: 7/9 (los 2 que fallan son dorsos oscuros). Carta encima de otros objetos y dorso azul sobre tela azul a rayas: siguen fallando a veces.
 - prueba_escaneo_dificil.ts: casos nuevos (mano y funda) pasan. Flujo completo en el navegador (cámara simulada con dedo + dorso subido en funda) sin errores; dorso 50,4/50,7 (verdad 50,2/50,2).
+
+## 18. v=24 — Primera foto real del usuario (Pikachu ex promo en funda blanda)
+
+La captura que mandó el usuario: carta en funda blanda sobre la mesa, con una manta, otra carta en funda rígida y ropa alrededor. La app dijo "la foto ya venía recortada" y usó la foto entera (centrado 50/50 falso).
+
+Causas y arreglos:
+- `fullImageCorners` aceptaba hasta 8 % de diferencia con la forma de una carta. Una foto de teléfono 3:4 (0,75) difiere 4,7 % de una carta (0,716), así que cualquier foto donde no se encontraba la carta se tomaba como "ya recortada". Ahora el límite es 2,5 % (prueba nueva en prueba_buscar_forma.ts).
+- Fotos subidas de 4000 px: se achican a 2000 px con buen filtrado antes de todo. En la versión recortada de la captura (888 px y reescalada a 3024 px) el detector de rectas sí encuentra la carta.
+- Si la forma encontrada no cuadra con 63×88 (>4 %, típico de funda o teléfono inclinado), la app no sigue sola y avisa: sacarla de la funda, fondo oscuro y liso, teléfono derecho. En el banco sintético las fotos bien recortadas nunca pasan de 3 %; la foto del usuario da 5,5 %.
+- Se probó recortar la funda blanda buscando la línea fina y brillante del plástico. Movía mal el lado izquierdo (el brillo holo del borde parecía plástico), así que se quitó.
+- La carta era la promo MEP 107 (Pikachu ex, MEP Black Star Promos), que en TCGdex no tiene imagen y se descartaba. Ahora, si TCGdex no tiene imagen, se usa la de TCGplayer (`tcgplayer-cdn.tcgplayer.com/product/{id}_200w.jpg`, con CORS), tanto para reconocer como de referencia.
+- Reconocimiento con funda u holo: el parecido baja (0,54 con la oficial). Ahora también se acepta como clara si supera a la segunda por ≥0,15, y las opciones se muestran desde 0,40. Con la foto del usuario aparece primera en "varias muy parecidas" (0,54 contra 0,45 de Pikachu V-UNION).
+
+La captura del usuario se guardó solo en `.local_test/` (no se publica).

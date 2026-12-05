@@ -316,9 +316,11 @@ if (typeof document !== 'undefined') {
     processSide();
     const c = cur(), ent = c && c.sides[side];
     if (side === 'front' && c && !c.identManual) reconocer(c);
-    const limpio = found && ent && !ent.quality.issues.length && ent.frameAuto && ent.frameSeguro;
+    const forma = found ? cardShape(pts) : null;
+    const estirada = !!(forma && forma.ratioErr > 0.04);
+    const limpio = found && !estirada && ent && !ent.quality.issues.length && ent.frameAuto && ent.frameSeguro;
     // si algo quedó dudoso, puede ser por no conocer aún la carta: al reconocerla se revisa y sigue sola
-    esperaAvance = found && fromScan !== false && !limpio && side === 'front' && c ? c.id : null;
+    esperaAvance = found && !estirada && fromScan !== false && !limpio && side === 'front' && c ? c.id : null;
     if (limpio && fromScan !== false) {
       showReview();
       toast(side === 'front' ? `¡Listo el frente, ${NOMBRE}! ✨` : '¡Dorso listo! Preparando tu resultado… 🎉');
@@ -326,7 +328,8 @@ if (typeof document !== 'undefined') {
       autoNext = setTimeout(() => { if (step === (side === "front" ? 2 : 3)) goStep(side === "front" ? 3 : 4); }, 2700);
       return;
     }
-    showReview(found ? 'Échale un vistazo a la foto antes de seguir.'
+    showReview(estirada ? `${NOMBRE}, la carta se ve un poco más larga de lo normal: puede estar dentro de una funda o el teléfono quedó inclinado. Para medir el centrado exacto, sácala de la funda, ponla sobre algo oscuro y liso, y toma la foto con el teléfono derecho encima.`
+      : found ? 'Échale un vistazo a la foto antes de seguir.'
       : entera ? 'Parece que la foto ya venía recortada justo a la carta, así que la usé entera.'
       : 'Uy, no encontré bien la carta. ¿Probamos de nuevo sobre algo oscuro, con la carta entera en la foto?');
   }
@@ -537,6 +540,18 @@ if (typeof document !== 'undefined') {
   async function leerNumero(data, w, h, quad) {
     return [await leerZona(data, w, h, quad, [0, 0.925, 0.42, 0.995], '6', 1000), await leerZona(data, w, h, quad, [0.58, 0.925, 1, 0.995], '6', 1000)].join(' ');
   }
+  // Imagen de TCGplayer de una carta (por su número de producto en TCGdex), para las que TCGdex no tiene.
+  const tcgpImg = {};
+  async function imagenTcgplayer(id) {
+    if (tcgpImg[id]) return tcgpImg[id];
+    let out = { low: null, high: null };
+    try {
+      const det = await fetchJSON(`${TCGDEX}/cards/${encodeURIComponent(id)}`, 1);
+      const v = (det.variants_detailed || []).find(x => x.thirdParty && x.thirdParty.tcgplayer);
+      if (v) { const b = 'https://tcgplayer-cdn.tcgplayer.com/product/' + v.thirdParty.tcgplayer; out = { low: b + '_200w.jpg', high: b + '_400w.jpg' }; }
+    } catch (e) { /* sin imagen */ }
+    return (tcgpImg[id] = out);
+  }
   async function firmaDe(url) {
     const im = new Image(); im.crossOrigin = 'anonymous'; im.src = url; await im.decode();
     const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
@@ -566,7 +581,7 @@ if (typeof document !== 'undefined') {
     }
     const todos = new Map();
     for (const r of await Promise.allSettled(pedidos)) if (r.status === 'fulfilled') for (const c of r.value || []) {
-      if (!c.image || c.image.includes('/tcgp/')) continue;            // cartas del juego de celular: no
+      if (c.image ? c.image.includes('/tcgp/') : /^(A\d|B\d|P-A)/i.test(c.id)) continue;   // cartas del juego de celular: no
       const prev = todos.get(c.id); todos.set(c.id, { ...c, porNumero: c.porNumero || (prev && prev.porNumero) });
     }
     const lista = [...todos.values()].map(c => {
@@ -585,7 +600,11 @@ if (typeof document !== 'undefined') {
       while (i < lista.length) {
         const it = lista[i++];
         try {
-          const s = await firmaDe(it.c.image + '/low.webp');
+          // sin imagen en TCGdex (promos nuevas): la de TCGplayer
+          if (!it.c.image && !it.c.imgAlt) it.c.imgAlt = (await imagenTcgplayer(it.c.id)).low;
+          const url = it.c.image ? it.c.image + '/low.webp' : it.c.imgAlt;
+          if (!url) continue;
+          const s = await firmaDe(url);
           const a = sigSim(firma, s, false), b = sigSim(firma, s, true);
           res.push({ ...it, sim: Math.max(a, b), deCabeza: b > a });
         } catch (e) { /* imagen que no carga */ }
@@ -596,7 +615,10 @@ if (typeof document !== 'undefined') {
     res.forEach(r => { r.punt = r.sim + (t.number && sameNumber(r.c.localId, t.number) ? 0.03 : 0) + (r.c.porNumero ? 0.01 : 0); });
     return res.sort((a, b) => b.punt - a.punt);
   }
-  const claro = res => res[0] && res[0].sim >= 0.78 && (!res[1] || res[0].punt - res[1].punt >= 0.025);
+  // clara: muy parecida y sin rival cercano; o, con funda/holo/reflejos (parecido más bajo), muy por
+  // encima de todas las demás candidatas
+  const claro = res => res[0] && ((res[0].sim >= 0.78 && (!res[1] || res[0].punt - res[1].punt >= 0.025)) ||
+    (res[0].sim >= 0.42 && res.length >= 3 && res[0].punt - res[1].punt >= 0.15));
 
   async function reconocer(c) {
     const foto = fotoFrente[c.id];
@@ -636,13 +658,13 @@ if (typeof document !== 'undefined') {
         identEstado[c.id] = { st: 'ok', top, numLeido: n.number ? n.number + (n.total ? '/' + n.total : '') : null };
         if (top[0].deCabeza) girarFrente(c);
         fijarCarta(c, top[0].ident, false);
-      } else identEstado[c.id] = top.length && top[0].sim >= 0.55 ? { st: 'dudas', top } : { st: 'nada', leido: t };
+      } else identEstado[c.id] = top.length && top[0].sim >= 0.4 ? { st: 'dudas', top } : { st: 'nada', leido: t };
     } catch (e) { identEstado[c.id] = { st: 'nada' }; }
     pintarIdent();
   }
   function identDe(c, st) {
     return { id: c.id, name: c.name, number: c.localId, printedTotal: st && st.cardCount ? st.cardCount.official : null,
-      setName: (st && st.name) || c.id.slice(0, c.id.lastIndexOf('-')), rarity: '', image: c.image + '/low.webp' };
+      setName: (st && st.name) || c.id.slice(0, c.id.lastIndexOf('-')), rarity: '', image: c.image ? c.image + '/low.webp' : (c.imgAlt || '') };
   }
   // Fija la carta, baja su imagen oficial y vuelve a procesar el frente con ella (recorte, centrado, blanqueado).
   function fijarCarta(c, id, aMano) {
@@ -834,8 +856,10 @@ if (typeof document !== 'undefined') {
     let fin; refProm[k] = new Promise(r => { fin = r; });
     try {
       const det = await dexDetail(id);
-      if (!det || !det.image) throw new Error('sin imagen');
-      const im = new Image(); im.crossOrigin = 'anonymous'; im.src = det.image + '/high.png';
+      let src = det && det.image ? det.image + '/high.png' : null;
+      if (!src && det) src = (await imagenTcgplayer(det.id)).high;   // promos nuevas sin imagen en TCGdex
+      if (!src) throw new Error('sin imagen');
+      const im = new Image(); im.crossOrigin = 'anonymous'; im.src = src;
       await im.decode();
       const cnv = document.createElement('canvas'); cnv.width = im.naturalWidth; cnv.height = im.naturalHeight;
       const g = cnv.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
@@ -1445,8 +1469,12 @@ if (typeof document !== 'undefined') {
     const im = new Image();
     im.onload = () => {
       stopCam();
-      fz.width = im.width; fz.height = im.height;
-      fctx.drawImage(im, 0, 0);
+      // las fotos del teléfono (4000 px) se achican a 2000 px: el brillo holo y el ruido fino no
+      // confunden la búsqueda y alcanza de sobra para medir (la carta queda de ~1500 px de alto)
+      const k = Math.min(1, 2000 / Math.max(im.width, im.height));
+      fz.width = Math.round(im.width * k); fz.height = Math.round(im.height * k);
+      fctx.imageSmoothingEnabled = true; fctx.imageSmoothingQuality = 'high';
+      fctx.drawImage(im, 0, 0, fz.width, fz.height);
       autoDetect(null, true);
       e.target.value = '';
     };

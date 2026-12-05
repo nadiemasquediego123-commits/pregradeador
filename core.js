@@ -1828,7 +1828,8 @@ const CARD_RATIO = 63 / 88;
 // Si la foto ya viene recortada a la carta (proporción parecida a 63x88), la carta es la foto entera.
 function fullImageCorners(sw, sh) {
   const r = sw / sh;
-  if (Math.abs(r - CARD_RATIO) / CARD_RATIO > 0.08) return null;
+  // estricto: una foto de teléfono 3:4 (0,75) se parece a una carta (0,716) y NO es una carta recortada
+  if (Math.abs(r - CARD_RATIO) / CARD_RATIO > 0.025) return null;
   return [[0, 0], [sw, 0], [sw, sh], [0, sh]];
 }
 
