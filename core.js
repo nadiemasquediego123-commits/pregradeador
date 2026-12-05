@@ -527,6 +527,31 @@ function gradeCGC(sides) {
   };
 }
 
+// Veredicto en lenguaje sencillo a partir de las tres calificadoras (idea del prototipo UX).
+// estado: 'enviar' | 'dudosa' | 'no' | 'falta'
+function recomendacion(p, b, k) {
+  if (!p || !b || !k) return { estado: 'falta', titulo: 'Falta el frente', pasos: ['Captura el frente de la carta.'] };
+  const sinDorso = p.filas.some(f => f.valor === 'falta dorso');
+  if (sinDorso) return { estado: 'falta', titulo: 'Falta el dorso', pasos: ['Captura el dorso: PSA, BGS y CGC miden también su centrado.'] };
+  const sup = 'Antes de enviar, revisa la superficie con luz rasante y lupa: la foto no ve rayones finos ni líneas de impresión.';
+  const bgsTxt = b.etiqueta ? `BGS: hasta ${b.etiqueta}.` : 'BGS: no llega a 9 (centrado o alguna subnota).';
+  const cgcTxt = k.etiqueta ? `CGC: hasta ${k.etiqueta}.` : 'CGC: no llega a 9.';
+  if (b.techo === 10) {
+    return { estado: 'enviar', titulo: 'Candidata a BGS Black Label',
+      pasos: ['BGS: posible Black Label (las cuatro subnotas en 10) si la superficie está perfecta.', 'PSA: también posible 10.', cgcTxt, sup] };
+  }
+  if (p.techo === 10) {
+    return { estado: 'enviar', titulo: 'Buena candidata a PSA 10',
+      pasos: ['Envíala a PSA: es donde tiene más opciones de 10.', bgsTxt, cgcTxt, sup] };
+  }
+  if (p.confirmado === 9 || b.confirmado === 9 || k.confirmado === 9 || k.techo === 10) {
+    return { estado: 'dudosa', titulo: 'Probable 9, no 10',
+      pasos: ['Envíala solo si un 9 compensa la comisión y el valor de la carta.', `PSA: ${p.confirmado ?? 'sin nota confirmada'}.`, bgsTxt, cgcTxt] };
+  }
+  return { estado: 'no', titulo: 'No se recomienda enviar',
+    pasos: ['Con estas medidas no llega a 9 en ninguna empresa.', 'Si el problema es la foto (luz, reflejo, esquinas mal marcadas), repítela antes de decidir.'] };
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, W, H };
+  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, W, H };
 }

@@ -372,7 +372,13 @@ if (typeof document !== 'undefined') {
         <ul>${issues.map(i => `<li>${esc(i.msg)}</li>`).join('')}</ul>`;
       $('psa').innerHTML = ''; $('bgs').innerHTML = ''; if ($('cgc')) $('cgc').innerHTML = ''; $('defs').innerHTML = ''; return;
     }
-    $('gate').innerHTML = `<p><strong>${esc(c.nombre)}</strong></p>${lista}`;
+    const rec = recomendacion(gradePSA(c.sides), gradeBGS(c.sides), gradeCGC(c.sides));
+    const recColor = { enviar: '#22c55e', dudosa: '#fbbf24', no: '#ef4444', falta: '#999' }[rec.estado];
+    $('gate').innerHTML = `<p><strong>${esc(c.nombre)}</strong></p>${lista}
+      <div class="big" style="color:${recColor}">${esc(rec.titulo)}</div>
+      <p><strong>Qué hacer ahora</strong></p>
+      <ol>${rec.pasos.map(x => `<li>${esc(x)}</li>`).join('')}</ol>
+      <p class="muted">Criterios no oficiales: salen de ~105 h de videos de coleccionistas, no de las webs de PSA, Beckett o CGC.</p>`;
     const ap = approxScore(c.sides);
     const p = ap.partes;
     $('aprox').innerHTML = `<h4>Nota aproximada (estilo CardGrader)</h4>

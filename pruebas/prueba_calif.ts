@@ -1,7 +1,7 @@
 const coreSrc = Deno.readTextFileSync(new URL("../core.js", import.meta.url)) +
-  "\nexport { gradePSA, gradeBGS, gradeCGC };";
+  "\nexport { gradePSA, gradeBGS, gradeCGC, recomendacion };";
 const m = await import("data:text/javascript," + encodeURIComponent(coreSrc));
-const { gradePSA, gradeBGS, gradeCGC } = m;
+const { gradePSA, gradeBGS, gradeCGC, recomendacion } = m;
 
 // Lado sintético: solo importan centrado (lr/tb) y subgrados.
 function side(lr: number, tb: number, esq: number, bor: number, sup: number) {
@@ -72,5 +72,14 @@ const K = { front: side(58, 50, 9, 10, 9), back: side(80, 50, 10, 10, 9) };
 const kk = gradeCGC(K);
 check("K CGC 9 sin 10", kk.techo === 9 && kk.confirmado === 9, `techo=${kk.techo} conf=${kk.confirmado}`);
 check("K CGC sin dorso no da nota", gradeCGC(D).confirmado === null && gradeCGC(D).techo === null, `techo=${gradeCGC(D).techo}`);
+
+// R) Veredicto en lenguaje sencillo.
+const rec = (x: any) => recomendacion(gradePSA(x), gradeBGS(x), gradeCGC(x));
+check("R1 perfecta => Black Label", rec(A).titulo === "Candidata a BGS Black Label" && rec(A).estado === "enviar", rec(A).titulo);
+const R2 = { front: side(54, 50, 10, 10, 9), back: side(70, 50, 10, 10, 9) };
+check("R2 54/70 => PSA 10", rec(R2).titulo === "Buena candidata a PSA 10", rec(R2).titulo);
+check("R3 58/70 => probable 9", rec(B).estado === "dudosa", rec(B).titulo);
+check("R4 70/70 => no enviar", rec(C).estado === "no", rec(C).titulo);
+check("R5 sin dorso => falta", rec(D).estado === "falta" && rec(D).titulo === "Falta el dorso", rec(D).titulo);
 
 console.log(ok ? "\nTODAS LAS PRUEBAS PASARON" : "\nHAY PRUEBAS QUE FALLAN");

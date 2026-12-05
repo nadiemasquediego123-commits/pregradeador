@@ -175,3 +175,9 @@ Canales con más videos en la lista: Legend of Luke (7), Fredy Cards (4), Rattle
 - Rama `criterios-youtube` (no se tocó `main`, que es la que publica GitHub Pages).
 - Pruebas ahora dentro del repo, en `pruebas/` (`deno run --allow-read pruebas/prueba_calif.ts`, etc.). Pasan todas: sintaxis, 12 de detección, 21 de calificación, 8 de nota aproximada.
 - Prueba en navegador real (local): la app carga sin errores y muestra los paneles PSA, BGS y CGC. Cámara real y celular siguen sin probar.
+
+### 6.5 Veredicto y publicación (5 dic 2026)
+- Nueva función `recomendacion()` en `core.js` (idea del prototipo UX): título en lenguaje sencillo (Candidata a BGS Black Label / Buena candidata a PSA 10 / Probable 9 / No se recomienda enviar / Falta el dorso) y lista "Qué hacer ahora". Se muestra arriba en resultados.
+- 5 pruebas nuevas (R1–R5). Todo pasa. Revisado en navegador (móvil y computadora) sin errores.
+- El "Pristine 10" con 51/49 del prototipo UI no es un error: ese prototipo deja que la subnota floja sea el centrado (lo dicen 2 fuentes). La app es más estricta a propósito.
+- Rama `criterios-youtube` unida a `main` y publicada en GitHub Pages.
