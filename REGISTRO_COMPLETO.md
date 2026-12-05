@@ -394,3 +394,19 @@ Con la v=25, Diego volvió a escanear el mismo dorso y salió **de cabeza** y **
 Arreglo: `bestCardQuad(d, sw, sh, q, refSig)` recibe la huella del dibujo conocido (el dorso siempre; el frente si ya se reconoció la carta). De los marcos posibles por bordes rectos se queda con el que **más se parece al dibujo** (si supera 0,6 y mejora en más de 0,04 al elegido), y después lo afina. Se usa al subir una foto y en la cámara en vivo.
 
 Verificado en la app real (navegador local) con la foto de Diego en 8 versiones (original, re-comprimida, 3024×4032, 50–90 % del tamaño, JPEG 50–85 %): siempre el mismo marco pegado al canto, centrado 50/50 y 46/54. Banco de dorsos simulados: 23 de 24 bien (antes 19), ninguno peor. Todas las pruebas Deno pasan.
+
+## 21. v=27 — Kecleon en toploader: canto izquierdo y borde de abajo
+
+Diego escaneó un Kecleon (DLR 117/103, borde plateado) apoyado sobre un toploader en una mesa negra. La app dio un centrado de 83/17, con el marco corrido. Mandó la foto original (`.local_test/real4.jpg`, no se publica).
+
+Había tres fallas:
+1. **Afinado de lados (`snapSides`)**: tomaba "el salto más de afuera" y caía en la **raya brillante del toploader**, que pasa pegada al canto izquierdo. Ahora una raya fina (mismo color a los dos lados) no cuenta como canto. Umbral: diferencia < 0,15 del salto.
+2. **Canto en `measureCentering`**: en cada línea el canto era el salto más externo, y en la mitad de las líneas derivaba en diagonal siguiendo el toploader. Ahora primero se miran las 40 líneas y se elige el canto que **se repite en más líneas** (el canto de la carta es recto). Cada línea usa su salto más cercano a ese canto, sin rayas finas. Con un desplazamiento de ±5 px del marco, el resultado ya no cambia (antes variaba entre 4 % y 8,3 %).
+3. **Borde de abajo**: el texto "©2026 Pokémon / Nintendo…" queda dentro del borde, y la medición se quedaba en él. **Esto pasaba en casi todas las cartas modernas**: en las imágenes oficiales, el borde de abajo daba ~1,2 % cuando el real es ~2,7 %. Ahora, si 3–10 px más allá del salto vuelve el color del borde (más de la mitad de las muestras), ese salto era texto y se ignora. Las cartas antiguas (base, XY, SM, SWSH) no cambian.
+
+Resultados:
+- Kecleon: 50/50 y 46/54, medición segura; las esquinas coinciden con las medidas a ojo.
+- Fotos reales anteriores: sin cambios; el dorso sigue en 50/50 y 46/54.
+- Banco de centrado (16 cartas × 9 fotos simuladas): 103 de 135 dentro de 0,5 puntos (antes 61). Empeora la carta muy pequeña en la foto (35 %): ahí la definición no alcanza para separar el texto del borde.
+- Banco de detección: 152 de 168 (antes 149).
+- Prueba nueva en `prueba_centrado.ts` (texto en el borde + raya de toploader): falla con la versión anterior (56/66) y pasa con la nueva (50/53,8).

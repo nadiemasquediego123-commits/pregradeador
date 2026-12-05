@@ -95,5 +95,28 @@ for (const [nombre, borde, mesa, L, R, T, B, deg, persp, corr] of casos) {
   check("foto recortada al canto: mide 55/45 y es segura", !!ok1 && r.seguro, r ? JSON.stringify(r.frame) : "sin medida");
 }
 
+// v=27 (foto real del Kecleon): carta plateada con el texto "©..." dentro del borde de abajo y,
+// pegada al canto izquierdo, la raya brillante de un toploader. El texto no es el fin del borde y
+// la raya no es el canto.
+{
+  const q = quadRot(455, 600, 640, 2);
+  const L = 30, R = 30, T = 24, B = 28;
+  const d = foto(q, L, R, T, B, [170, 172, 176], [18, 18, 22]);
+  const Hinv = homography(q, [[0, 0], [630, 0], [630, 880], [0, 880]]);
+  const uv = (x: number, y: number) => { const k = Hinv[6] * x + Hinv[7] * y + 1; return [(Hinv[0] * x + Hinv[1] * y + Hinv[2]) / k, (Hinv[3] * x + Hinv[4] * y + Hinv[5]) / k]; };
+  for (let y = 0; y < 1200; y++) for (let x = 0; x < 900; x++) {
+    const [u, v] = uv(x, y), i = (y * 900 + x) * 4;
+    // texto oscuro centrado a lo ancho, a media altura del borde de abajo (letras: tramos cortados)
+    if (u > 180 && u < 450 && v > 880 - B + 9 && v < 880 - B + 15 && Math.floor(u / 4) % 3 !== 0) { d[i] = 60; d[i + 1] = 60; d[i + 2] = 64; }
+    // raya del toploader: fina y clara, a 5 px del canto izquierdo, cruzando en diagonal
+    const ur = -5 - (v / 880) * 6;
+    if (Math.abs(u - ur) < 1.2 && v > 0 && v < 880) { d[i] = 190; d[i + 1] = 192; d[i + 2] = 196; }
+  }
+  const r = measureCentering(d, 900, 1200, q, GUESS, 3.5);
+  const real = { lr: centeringPct(L / 630 * 100, R / 630 * 100), tb: centeringPct(T / 880 * 100, B / 880 * 100) };
+  const lr = r ? centeringPct(r.frame.iL, r.frame.iR) : 0, tb = r ? centeringPct(r.frame.iT, r.frame.iB) : 0;
+  check("texto en el borde y raya de toploader: error < 0,5 puntos", !!r && Math.max(Math.abs(lr - real.lr), Math.abs(tb - real.tb)) < 0.5, `real ${real.lr.toFixed(1)}/${real.tb.toFixed(1)} medido ${lr.toFixed(1)}/${tb.toFixed(1)}`);
+}
+
 if (!ok) { console.log("\nHAY FALLAS"); Deno.exit(1); }
 console.log("\nTodo bien");

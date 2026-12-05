@@ -533,6 +533,8 @@ function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0) {
     const n0 = -OW - 2, n1 = g0 + tl + OW + 2;
     const N = Math.ceil((n1 - n0) / st);
     const lines = [];
+    // perfiles de las 40 líneas (primero todos: el canto se decide mirando el lado entero)
+    const perfiles = [];
     for (let j = 0; j < 40; j++) {
       const t = S.span * (0.14 + 0.72 * j / 39);
       const prof = [];
@@ -543,7 +545,7 @@ function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0) {
         for (const tt of subs) { const [x, y] = S.at(n0 + k * st, tt); const c = bil(x, y); o[0] += c[0]; o[1] += c[1]; o[2] += c[2]; }
         prof.push([o[0] / 5, o[1] / 5, o[2] / 5]);
       }
-      if (prof.length <= N) continue;
+      if (prof.length <= N) { perfiles.push(null); continue; }
       // fuerza del salto en cada posición: diferencia entre la media de antes y la de después
       const g = new Float32Array(prof.length);
       for (let k = half; k < prof.length - half; k++) {
@@ -551,6 +553,44 @@ function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0) {
         for (let q = 1; q <= half; q++) { const A = prof[k - q], B = prof[k + q]; a0 += A[0]; a1 += A[1]; a2 += A[2]; b0 += B[0]; b1 += B[1]; b2 += B[2]; }
         g[k] = (Math.abs(a0 - b0) + Math.abs(a1 - b1) + Math.abs(a2 - b2)) / half;
       }
+      perfiles.push({ t, prof, g });
+    }
+    const kOf = n => Math.round((n - n0) / st);
+    // saltos fuertes cerca del recorte en cada línea (posibles cantos), sin las rayas finas
+    const cantos = perfiles.map(P => {
+      if (!P) return [];
+      const { prof, g } = P;
+      const lo = Math.max(half + 1, kOf(-OW)), hi = Math.min(prof.length - half - 2, kOf(OW));
+      let mxo = 0; for (let k = lo; k <= hi; k++) mxo = Math.max(mxo, g[k]);
+      // una raya fina (el canto brillante de un toploader junto a la carta: oscuro, raya, oscuro) no es
+      // el canto: a sus dos lados hay el mismo color
+      const prom = (a, b) => { const o3 = [0, 0, 0]; let n = 0; for (let i = Math.max(0, a); i <= Math.min(prof.length - 1, b); i++) { o3[0] += prof[i][0]; o3[1] += prof[i][1]; o3[2] += prof[i][2]; n++; } return n ? o3.map(x => x / n) : null; };
+      const ra = Math.round(2 / st), rb = Math.round(5 / st);
+      const raya = k => { const A = prom(k - rb, k - ra), B = prom(k + ra, k + rb); return A && B && Math.abs(A[0] - B[0]) + Math.abs(A[1] - B[1]) + Math.abs(A[2] - B[2]) < g[k] * 0.3; };
+      const out = [];
+      if (mxo >= 30) for (let k = lo; k <= hi; k++) {
+        if (g[k] < mxo * 0.5 || g[k] < g[k - 1] || g[k] < g[k + 1] || raya(k)) continue;
+        const a = g[k - 1], b = g[k], c = g[k + 1], den = a - 2 * b + c;
+        out.push(n0 + (k + (den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / den)) : 0)) * st);
+      }
+      return out;
+    });
+    // el canto de la carta es recto: la posición que se repite en más líneas (otra cosa que cruza
+    // en diagonal, como el borde de un toploader, cambia de una línea a otra)
+    let canto = null;
+    {
+      const todos = cantos.flat(), conAlgo = cantos.filter(c => c.length).length;
+      let mejor = 0;
+      for (const v of todos) {
+        const n = cantos.filter(c => c.some(u => Math.abs(u - v) <= 1.5)).length;
+        if (n > mejor || (n === mejor && v < canto)) { mejor = n; canto = v; }
+      }
+      if (mejor < Math.max(6, conAlgo * 0.4)) canto = null;
+    }
+    for (let j = 0; j < 40; j++) {
+      const P = perfiles[j];
+      if (!P) continue;
+      const { t, prof, g } = P;
       const peak = (lo, hi, pref) => {
         let bi = -1, bv = 0, ni = -1, nv = 0;
         for (let k = Math.max(half + 1, lo); k <= Math.min(prof.length - half - 2, hi); k++) {
@@ -564,21 +604,12 @@ function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0) {
         const off = den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / den)) : 0;
         return n0 + (bi + off) * st;
       };
-      const kOf = n => Math.round((n - n0) / st);
-      // canto: el salto fuerte MÁS EXTERNO de la ventana (más adentro están el borde interior y el dibujo;
-      // la sombra sobre la mesa es un salto suave y no cuenta)
+      // canto: el de la mayoría si esta línea lo ve; si no, el salto fuerte MÁS EXTERNO (más adentro
+      // están el borde interior y el dibujo; la sombra sobre la mesa es un salto suave y no cuenta)
       let op = null;
-      {
-        const lo = Math.max(half + 1, kOf(-OW)), hi = Math.min(prof.length - half - 2, kOf(OW));
-        let mxo = 0; for (let k = lo; k <= hi; k++) mxo = Math.max(mxo, g[k]);
-        if (mxo >= 30) for (let k = lo; k <= hi; k++) {
-          if (g[k] < mxo * 0.5 || g[k] < g[k - 1] || g[k] < g[k + 1]) continue;
-          const a = g[k - 1], b = g[k], c = g[k + 1], den = a - 2 * b + c;
-          op = n0 + (k + (den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / den)) : 0)) * st;
-          break;
-        }
-      }
-      const outer = op ?? 0;                                       // sin canto visible: el recorte es el canto
+      if (canto != null) { for (const u of cantos[j]) if (Math.abs(u - canto) <= 2.5 && (op == null || Math.abs(u - canto) < Math.abs(op - canto))) op = u; }
+      else if (cantos[j].length) op = cantos[j][0];
+      const outer = op ?? canto ?? 0;                              // sin canto visible: el de las demás líneas o el recorte
       if (op != null) edgePts[key].push(S.at(op, t));
       else {                                                       // foto recortada justo al canto: el borde de la foto es el canto
         const [ex, ey] = S.at(0, t);
@@ -593,9 +624,21 @@ function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0) {
         if (g[k] < mx * 0.15 || g[k] < 14 || g[k] < g[k - 1] || g[k] < g[k + 1]) continue;
         const a = g[k - 1], b = g[k], c = g[k + 1], den = a - 2 * b + c;
         const off = den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / den)) : 0;
-        cands.push(n0 + (k + off) * st - outer);
+        cands.push([n0 + (k + off) * st - outer, k]);
       }
-      if (cands.length) lines.push(cands);
+      // una línea fina de texto sobre el borde (el © de abajo, el número) no es el fin del borde:
+      // unos px más allá de la línea vuelve el color del borde; más allá del borde de verdad sigue el dibujo.
+      const medio = (a, b) => { const o3 = [0, 0, 0]; let n = 0; for (let i = Math.max(0, a); i <= Math.min(prof.length - 1, b); i++) { o3[0] += prof[i][0]; o3[1] += prof[i][1]; o3[2] += prof[i][2]; n++; } return n ? o3.map(x => x / n) : null; };
+      const colBorde = medio(kOf(outer + 1.5), kOf(outer + 4));
+      const pareceBorde = ([w]) => {
+        if (!colBorde) return false;
+        let si = 0, n = 0;
+        for (let k = kOf(outer + w + 3); k <= kOf(outer + w + 10) && k < prof.length; k++) { const c = prof[k]; n++; if (Math.abs(c[0] - colBorde[0]) + Math.abs(c[1] - colBorde[1]) + Math.abs(c[2] - colBorde[2]) < 40) si++; }
+        return n > 0 && si / n > 0.5;
+      };
+      const reales = cands.filter(c => !pareceBorde(c));
+      const usar = (reales.length ? reales : cands).map(c => c[0]);
+      if (usar.length) lines.push(usar);
     }
     if (lines.length < 10) continue;
     // el borde de color es una franja pareja: el borde interior es el PRIMER salto que aparece en
@@ -1145,9 +1188,21 @@ function snapSides(d, sw, sh, pts, win) {
         gr.push(g); if (g > mx) mx = g;
       }
       if (mx < 40) continue;
-      // el más de afuera entre los fuertes, con su máximo local
-      let o = gr.length - 1; while (o > 0 && gr[o] < mx * 0.6) o--;
-      while (o > 0 && gr[o - 1] >= gr[o]) o--;
+      // el más de afuera entre los fuertes, con su máximo local; pero si es una raya fina (el canto
+      // brillante de un toploader o de una funda: oscuro, raya clara, oscuro) se sigue hacia adentro
+      const esEscalon = q => {
+        const p = q + g2, r = Math.max(3, g2 * 3), m = (a, b) => { const o3 = [0, 0, 0]; let n = 0; for (let i = a; i <= b; i++) { const v = prof[i]; if (!v) continue; o3[0] += v[0]; o3[1] += v[1]; o3[2] += v[2]; n++; } return n ? o3.map(x => x / n) : null; };
+        const ad = m(Math.max(0, p - 2 * r), p - r), af = m(p + r, Math.min(prof.length - 1, p + 2 * r));
+        if (!ad || !af) return true;
+        return Math.abs(ad[0] - af[0]) + Math.abs(ad[1] - af[1]) + Math.abs(ad[2] - af[2]) >= gr[q] * 0.15;
+      };
+      let o = -1;
+      for (let q = gr.length - 2; q > 0; q--) {
+        if (gr[q] < mx * 0.6 || gr[q] < gr[q - 1] || gr[q] < gr[q + 1]) continue;
+        if (o < 0) o = q;                      // por si ninguno sirve: el de más afuera, como antes
+        if (esEscalon(q)) { o = q; break; }
+      }
+      if (o < 0) { o = gr.length - 1; while (o > 0 && gr[o] < mx * 0.6) o--; while (o > 0 && gr[o - 1] >= gr[o]) o--; }
       // posición con fracción (parábola)
       let off = o;
       if (o > 0 && o < gr.length - 1) { const a = gr[o - 1], b = gr[o], c = gr[o + 1], den = a - 2 * b + c; if (den < 0) off += 0.5 * (a - c) / den; }
