@@ -440,3 +440,18 @@ Arreglo (app.js):
 - No se puede cargar una segunda foto mientras se procesa la primera.
 
 Probado en el navegador: un archivo roto da el aviso y no se traba; la misma foto del iPhone (3024×4032) subida dos veces seguidas se procesa las dos veces con el mismo marco. No pude probarlo en un iPhone real.
+
+## 24. v=30 — Grosor de las franjas medido con el dibujo oficial
+
+**Pedido:** "No mide bien el grosor de las franjas de las cartas, quiero que midas correctamente cada carta" (captura del Pikachu ex MEP 107: el marco se salía a la mesa arriba y cortaba la carta abajo).
+
+**Qué pasaba:** en el Pikachu el recorte se comía ~3 % de la carta por abajo (terminaba en el "107" y no en "©2026"), y en cartas de arte completo/plateadas el canto del borde se confunde con el dibujo. Resultado: arriba/abajo medidos 1,79/1,41 % cuando lo real ronda 2,9/2,9 %.
+
+**Solución (core.js `artShift`, `artFit`; app.js `autoFrame`, `loadRef`):**
+- La imagen oficial (TCGdex) se mide con un margen oscuro alrededor → `frameFino` (grosor de cada franja en la oficial).
+- El dibujo impreso mide siempre lo mismo; al imprimir solo se corre. `artFit` compara el dibujo de la foto con el oficial (correlación de detalles, de grueso a fino, con subpíxel) y da corrimiento (dx, dy) y escala (sx, sy).
+- Si la escala no es 1 (±0,8 %), el recorte se comió o agarró de más un canto: se prueban las 4 correcciones y se queda la que tiene el canto más nítido.
+- Franja = franja oficial ± corrimiento. El canto visible solo afina si los dos lados del par coinciden (la suma de las franjas se mantiene).
+- Sin imagen oficial (o parecido < 0,45) se usa la medición anterior.
+
+**Resultados:** Pikachu real: ahora la carta entera queda dentro (se ve "©2026"), franjas 3,73/4,44/2,93/2,83 % (46/54 y 51/49). Cartas simuladas con impresión corrida y recorte cortado: corrimiento recuperado con error ≤ 0,5 px y escala exacta. Kecleon y dorso sin cambios. Prueba nueva: `pruebas/prueba_dibujo.ts`.

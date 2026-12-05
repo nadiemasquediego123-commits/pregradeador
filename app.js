@@ -423,6 +423,7 @@ if (typeof document !== 'undefined') {
     const res = analyze(base, pxFrame(frame), ref, mesa);
     c.sides[s] = { res, quality: qualityCheck(base, ref), frame, frameAuto: !!(auto && auto.fino),
       frameSeguro: !!(auto && auto.fino && auto.seguro), frameDudosos: auto && auto.dudosos || [], mesa,
+      dibujo: auto && auto.dibujo ? { dx: +auto.dibujo.dx.toFixed(2), dy: +auto.dibujo.dy.toFixed(2), sx: auto.dibujo.sx, sy: auto.dibujo.sy, score: +auto.dibujo.score.toFixed(3) } : null,
       marks: defectMap(base, res, pxFrame(frame), ref, mesa), thumb: miniatura(base) };
     baseMem[c.id + ':' + s] = base;
     save();
@@ -434,6 +435,60 @@ if (typeof document !== 'undefined') {
   // primera idea falla, se usa como guía dónde está el borde interior en la imagen oficial de esa carta
   // (con más tolerancia, porque cada impresión está corrida distinto) y, en último caso, el típico.
   function autoFrame(c, s, data, sw, sh, quad, base) {
+    // Con la imagen oficial: el dibujo mide siempre lo mismo y al imprimirse solo se corre. Cuánto se
+    // corrió respecto a la oficial dice el grosor de cada franja, aunque el borde se confunda con el
+    // dibujo (arte completo, plateadas, holo). El canto visible solo afina si coincide.
+    const ro = s === 'front' ? refOf(c) : null;
+    if (ro && ro.frameFino && ro.base) {
+      const warpDe = q => new Uint8ClampedArray(warpImage(data, sw, sh, q));
+      const m0 = measureCentering(data, sw, sh, quad, ro.frameFino, 3.5);
+      let q2 = m0 && m0.pts ? m0.pts : quad, b2 = q2 === quad ? base : warpDe(q2);
+      let fit = artFit(b2, ro.base);
+      if (fit.score >= 0.4) {
+        // si el dibujo se ve más grande o más chico que el oficial, el recorte se comió un canto o
+        // agarró de más: se corrige por el lado cuyo canto se ve mejor
+        const malX = Math.abs(fit.sx - 1) >= 0.008, malY = Math.abs(fit.sy - 1) >= 0.008;
+        if (malX || malY) {
+          const Hm = homography([[0, 0], [W, 0], [W, H], [0, H]], q2);
+          const aFoto = (u, v) => { const k = Hm[6] * u + Hm[7] * v + 1; return [(Hm[0] * u + Hm[1] * v + Hm[2]) / k, (Hm[3] * u + Hm[4] * v + Hm[5]) / k]; };
+          const xs = malX ? [[0, fit.sx * W], [W - fit.sx * W, W]] : [[0, W]];
+          const ys = malY ? [[0, fit.sy * H], [H - fit.sy * H, H]] : [[0, H]];
+          let mejor = null;
+          for (const [x0, x1] of xs) for (const [y0, y1] of ys) {
+            const p = [aFoto(x0, y0), aFoto(x1, y0), aFoto(x1, y1), aFoto(x0, y1)];
+            if (!p.every(([x, y]) => x >= 0 && y >= 0 && x < sw && y < sh)) continue;
+            const e = edgeContrast(data, sw, sh, p), v = e.score + e.mean / 200;
+            if (!mejor || v > mejor.v) mejor = { p, v };
+          }
+          if (mejor) {
+            const m1 = measureCentering(data, sw, sh, mejor.p, ro.frameFino, 3.5);
+            q2 = m1 && m1.pts ? m1.pts : mejor.p; b2 = warpDe(q2);
+            fit = artFit(b2, ro.base);
+          }
+        }
+      }
+      if (fit.score >= 0.45) {
+        // corrimiento de la impresión respecto al canto, en px de la oficial
+        const ox = (W / 2 * (1 - fit.sx) + fit.dx) / fit.sx, oy = (H / 2 * (1 - fit.sy) + fit.dy) / fit.sy;
+        const rf = ro.frameFino;
+        const imp = { iL: rf.iL + ox / W * 100, iR: rf.iR - ox / W * 100, iT: rf.iT + oy / H * 100, iB: rf.iB - oy / H * 100 };
+        if (Object.values(imp).every(v => v > 0.3 && v < 20)) {
+          const m = measureCentering(data, sw, sh, q2, imp, 0.8);
+          // el canto visible solo afina el corrimiento si los dos lados de cada par están de acuerdo
+          // (así la suma de las dos franjas sigue siendo la del dibujo oficial)
+          const frame = {};
+          for (const [a, b] of [['iL', 'iR'], ['iT', 'iB']]) {
+            let d = 0;
+            if (m) {
+              const da = m.frame[a] - imp[a], db = imp[b] - m.frame[b];
+              if (Math.abs(da) <= 0.35 && Math.abs(db) <= 0.35 && Math.abs(da - db) <= 0.25) d = (da + db) / 2;
+            }
+            frame[a] = +(imp[a] + d).toFixed(2); frame[b] = +(imp[b] - d).toFixed(2);
+          }
+          return { frame, fino: true, seguro: fit.score >= 0.6, dudosos: [], pts: q2, dibujo: fit };
+        }
+      }
+    }
     const tries = [];
     const g = detectFrame(base);
     if (g) tries.push([g, 2]);
@@ -888,7 +943,14 @@ if (typeof document !== 'undefined') {
       const data = g.getImageData(0, 0, cnv.width, cnv.height).data;
       const box = [[0, 0], [cnv.width, 0], [cnv.width, cnv.height], [0, cnv.height]];
       const rb = new Uint8ClampedArray(warpImage(data, cnv.width, cnv.height, box));
-      refMem[k] = { base: rb, sig: quadSignature(data, cnv.width, cnv.height, box), frame: detectFrame(rb) };
+      // borde interior de la oficial, medido como en una foto: con un margen oscuro alrededor (pegado
+      // al borde de la imagen la medición del canto falla)
+      const P = 40, cm = document.createElement('canvas'); cm.width = cnv.width + 2 * P; cm.height = cnv.height + 2 * P;
+      const gm = cm.getContext('2d', { willReadFrequently: true }); gm.fillStyle = '#111'; gm.fillRect(0, 0, cm.width, cm.height); gm.drawImage(im, P, P);
+      const mo = measureCentering(gm.getImageData(0, 0, cm.width, cm.height).data, cm.width, cm.height,
+        [[P, P], [P + cnv.width, P], [P + cnv.width, P + cnv.height], [P, P + cnv.height]], FRAME_FALLBACK, 3.5);
+      const fino = mo && Object.values(mo.frame).every(v => v > 0.8 && v < 20) ? mo.frame : null;
+      refMem[k] = { base: rb, sig: quadSignature(data, cnv.width, cnv.height, box), frame: fino || detectFrame(rb), frameFino: fino };
     } catch (e) { refMem[k] = null; fin(); return; }
     // si el frente ya estaba escaneado, se vuelve a medir con la oficial
     for (const cc of cards) if (cc.ident && cc.ident.id === k && !fotoFrente[cc.id]) reanalyze(cc, 'front');
@@ -1478,7 +1540,7 @@ if (typeof document !== 'undefined') {
     openSide(side);
   };
   // solo en desarrollo (servido en local): acceso para el banco de pruebas
-  if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) window.__dbgApp = { identEstado, fotoFrente, leerNombre: (...a) => leerNombre(...a), leerNumero: (...a) => leerNumero(...a), goStep: n => goStep(n), startScan: () => startScan(), get pts() { return pts; }, get fz() { return fz; }, get cur() { return cur(); } };
+  if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) window.__dbgApp = { identEstado, fotoFrente, leerNombre: (...a) => leerNombre(...a), leerNumero: (...a) => leerNumero(...a), goStep: n => goStep(n), startScan: () => startScan(), get pts() { return pts; }, get fz() { return fz; }, get cur() { return cur(); }, refOf: c => refOf(c) };
   $('verFoto').onclick = () => { if (fz.width && pts.length === 4) { marcoVisto = null; showFrozen(); } };
   $('siguiente').onclick = () => goStep(side === 'front' ? 3 : 4);
   $('saltarDorso').onclick = () => goStep(4);

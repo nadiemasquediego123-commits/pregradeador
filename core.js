@@ -226,6 +226,102 @@ function matchReference(d, sw, sh, pts, refSig, bg) {
   return { pts: q, sim: best.sim, flipped: best.flip, grew: best.f > 0 };
 }
 
+// ---------- Centrado por el dibujo ----------
+// El dibujo de una carta mide siempre lo mismo: al imprimirse solo se corre. Comparando la carta
+// enderezada con su imagen oficial (las dos de W×H) se encuentra cuánto se corrió (dx, dy en px
+// normalizados, + = hacia la derecha / abajo). Sirve aunque el borde se confunda con el dibujo
+// (cartas de arte completo, plateadas, holo). Se compara el detalle (luminancia menos su promedio
+// local), así no importan la luz ni el brillo de la foto.
+const artMemo = { a: null, m: {} };
+function artShift(a, b, maxS = 26, grueso = false) {
+  const mapa = (src, s) => {
+    if (src === a) { if (artMemo.a !== a) { artMemo.a = a; artMemo.m = {}; } if (artMemo.m[s]) return artMemo.m[s]; return (artMemo.m[s] = mapa0(src, s)); }
+    return mapa0(src, s);
+  };
+  const mapa0 = (src, s) => {
+    const w = Math.floor(W / s), h = Math.floor(H / s), v = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let t = 0;
+      for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) t += lum(src, ((y * s + j) * W + x * s + i) * 4);
+      v[y * w + x] = t / (s * s);
+    }
+    // promedio local (caja de radio r) con imagen integral, y se resta
+    const r = Math.max(2, Math.round(10 / s)), I = new Float64Array((w + 1) * (h + 1));
+    for (let y = 0; y < h; y++) { let fila = 0; for (let x = 0; x < w; x++) { fila += v[y * w + x]; I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + fila; } }
+    const o = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+      const m = (I[y1 * (w + 1) + x1] - I[y0 * (w + 1) + x1] - I[y1 * (w + 1) + x0] + I[y0 * (w + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+      o[y * w + x] = v[y * w + x] - m;
+    }
+    return { w, h, v: o };
+  };
+  const ncc = (A, B, dx, dy) => {
+    const { w, h } = B, x0 = Math.round(w * 0.12), x1 = Math.round(w * 0.88), y0 = Math.round(h * 0.1), y1 = Math.round(h * 0.9);
+    let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, n = 0;
+    for (let y = y0; y < y1; y++) {
+      const ya = y + dy; if (ya < 0 || ya >= h) continue;
+      for (let x = x0; x < x1; x++) {
+        const xa = x + dx; if (xa < 0 || xa >= w) continue;
+        const p = A.v[ya * w + xa], q = B.v[y * w + x];
+        sa += p; sb += q; saa += p * p; sbb += q * q; sab += p * q; n++;
+      }
+    }
+    if (n < 100) return -1;
+    const cov = sab / n - (sa / n) * (sb / n), va = saa / n - (sa / n) ** 2, vb = sbb / n - (sb / n) ** 2;
+    return va > 1e-6 && vb > 1e-6 ? cov / Math.sqrt(va * vb) : -1;
+  };
+  // grueso (1/4), medio (1/2) y fino (1/1), cada uno alrededor del anterior
+  let cx = 0, cy = 0, best = -2, grid = null;
+  for (const [s, rango] of grueso ? [[4, Math.ceil(maxS / 4)]] : [[4, Math.ceil(maxS / 4)], [2, 2], [1, 2]]) {
+    const A = mapa(a, s), B = mapa(b, s);
+    const bx = s === 4 ? 0 : Math.round(cx / s), by = s === 4 ? 0 : Math.round(cy / s);
+    best = -2; let mx = bx, my = by; grid = {};
+    for (let dy = by - rango; dy <= by + rango; dy++) for (let dx = bx - rango; dx <= bx + rango; dx++) {
+      const c = ncc(A, B, dx, dy); grid[dx + ',' + dy] = c;
+      if (c > best) { best = c; mx = dx; my = dy; }
+    }
+    cx = mx * s; cy = my * s;
+  }
+  // fracción de píxel con una parábola en cada eje
+  const sub = (m, z, p) => { const den = m - 2 * z + p; return den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (m - p) / den)) : 0; };
+  const g = (dx, dy) => grid[dx + ',' + dy];
+  const fx = g(cx - 1, cy) != null && g(cx + 1, cy) != null ? sub(g(cx - 1, cy), best, g(cx + 1, cy)) : 0;
+  const fy = g(cx, cy - 1) != null && g(cx, cy + 1) != null ? sub(g(cx, cy - 1), best, g(cx, cy + 1)) : 0;
+  return { dx: cx + fx, dy: cy + fy, score: best };
+}
+
+// Lo mismo, pero además con el tamaño: si el dibujo de la foto se ve más grande o más chico que el
+// oficial, el recorte de la carta está mal (se comió un canto o agarró de más). Devuelve la escala
+// (sx, sy) y el corrimiento (dx, dy) que llevan la oficial a la foto: x_foto = sx·(x − W/2) + W/2 + dx.
+function artFit(a, b) {
+  const escalar = (sx, sy) => {
+    if (sx === 1 && sy === 1) return b;
+    const o = new Uint8ClampedArray(b.length);
+    for (let y = 0; y < H; y++) {
+      const v = Math.round((y - H / 2) / sy + H / 2);
+      for (let x = 0; x < W; x++) {
+        const u = Math.round((x - W / 2) / sx + W / 2), k = (y * W + x) * 4;
+        if (u < 0 || v < 0 || u >= W || v >= H) { o[k + 3] = 255; continue; }
+        const j = (v * W + u) * 4; o[k] = b[j]; o[k + 1] = b[j + 1]; o[k + 2] = b[j + 2]; o[k + 3] = 255;
+      }
+    }
+    return o;
+  };
+  // la escala se busca en grueso (rápido); al final se afina el corrimiento con la escala elegida
+  let sx = 1, sy = 1, best = artShift(a, b, 26, true);
+  const prueba = (tx, ty) => { const r = artShift(a, escalar(tx, ty), 26, true); if (r.score > best.score + 0.01) { best = r; sx = tx; sy = ty; } };
+  const pasos = [0.97, 0.98, 0.99, 1.01, 1.02, 1.03, 1.04, 0.96];
+  for (const t of pasos) prueba(1, t);
+  const sy0 = sy;
+  for (const t of pasos) prueba(t, sy0);
+  // afinar a medio punto
+  for (const d of [-0.005, 0.005]) { prueba(sx, sy + d); }
+  for (const d of [-0.005, 0.005]) { prueba(sx + d, sy); }
+  const fin = artShift(a, escalar(sx, sy));
+  return { sx, sy, dx: fin.dx, dy: fin.dy, score: fin.score };
+}
+
 // ---------- Medición ----------
 
 const lum = (d, i) => 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
@@ -2223,5 +2319,5 @@ function recomendacion(p, b, k) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
+  module.exports = { artFit, artShift, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
 }
