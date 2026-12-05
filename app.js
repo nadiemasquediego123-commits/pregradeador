@@ -440,6 +440,21 @@ if (typeof document !== 'undefined') {
     // dibujo (arte completo, plateadas, holo). El canto visible solo afina si coincide.
     const ro = s === 'front' ? refOf(c) : null;
     if (ro && ro.frameFino && ro.base) {
+      // 1) calcar el dibujo oficial por zonas (corrige recortes torcidos o comidos) y buscar el canto
+      const reg = artRegister(base, ro.base, data, sw, sh, quad);
+      if (reg && reg.n >= 10 && reg.score >= 0.5) {
+        const k = cantoPorDibujo(data, sw, sh, reg.aFoto);
+        const rf = ro.frameFino;
+        const frame = { iL: rf.iL - k.x.e / W * 100, iR: rf.iR + k.x.e / W * 100, iT: rf.iT - k.y.e / H * 100, iB: rf.iB + k.y.e / H * 100 };
+        const bien = k.x.fuerza >= 12 && k.y.fuerza >= 12 && Object.values(frame).every(v => v > 0.3 && v < 20);
+        if (bien) {
+          for (const kk in frame) frame[kk] = +frame[kk].toFixed(2);
+          const pts = [[k.x.e, k.y.e], [W + k.x.e, k.y.e], [W + k.x.e, H + k.y.e], [k.x.e, H + k.y.e]].map(([u, v]) => reg.aFoto(u, v));
+          const seguro = reg.score >= 0.55 && k.x.claro >= 8 && k.y.claro >= 8;
+          return { frame, fino: true, seguro, dudosos: [], pts, dibujo: { dx: -k.x.e, dy: -k.y.e, sx: 1, sy: 1, score: reg.score, zonas: reg.n } };
+        }
+      }
+      // 2) si no se pudo calcar: comparar el dibujo entero (corrimiento y tamaño)
       const warpDe = q => new Uint8ClampedArray(warpImage(data, sw, sh, q));
       const m0 = measureCentering(data, sw, sh, quad, ro.frameFino, 3.5);
       let q2 = m0 && m0.pts ? m0.pts : quad, b2 = q2 === quad ? base : warpDe(q2);
@@ -735,9 +750,34 @@ if (typeof document !== 'undefined') {
         identEstado[c.id] = { st: 'ok', top, numLeido: n.number ? n.number + (n.total ? '/' + n.total : '') : null };
         if (top[0].deCabeza) girarFrente(c);
         fijarCarta(c, top[0].ident, false);
-      } else identEstado[c.id] = top.length && top[0].sim >= 0.4 ? { st: 'dudas', top } : { st: 'nada', leido: t };
+      } else {
+        // con dudas: se calca el dibujo de cada candidata sobre la foto; si el dibujo de una coincide
+        // zona por zona, es esa (el parecido general falla en fotos chicas o borrosas)
+        const calcada = await calcarCandidatas(foto, top);
+        if (c.identManual) return;
+        if (calcada) {
+          identEstado[c.id] = { st: 'ok', top: [calcada, ...top.filter(x => x !== calcada)], numLeido: n.number ? n.number + (n.total ? '/' + n.total : '') : null };
+          if (calcada.deCabeza) girarFrente(c);
+          fijarCarta(c, calcada.ident, false);
+        } else identEstado[c.id] = top.length && top[0].sim >= 0.4 ? { st: 'dudas', top } : { st: 'nada', leido: t };
+      }
     } catch (e) { identEstado[c.id] = { st: 'nada' }; }
     pintarIdent();
+  }
+  async function calcarCandidatas(foto, top) {
+    const res = [];
+    for (const t of top.slice(0, 3)) {
+      if (!t.sim || t.sim < 0.3) continue;
+      await loadRef({ ident: t.ident });
+      const r = refMem[t.ident.id]; if (!r || r === 'cargando' || !r.base) continue;
+      const q = t.deCabeza ? [foto.pts[2], foto.pts[3], foto.pts[0], foto.pts[1]] : foto.pts;
+      const a = new Uint8ClampedArray(warpImage(foto.data, foto.w, foto.h, q));
+      const reg = artRegister(a, r.base, foto.data, foto.w, foto.h, q);
+      res.push({ t, n: reg ? reg.n : 0, score: reg ? reg.score : 0 });
+    }
+    res.sort((a, b) => b.n - a.n);
+    const [m, s] = res;
+    return m && m.n >= 14 && m.score >= 0.55 && (!s || m.n >= s.n + 6) ? m.t : null;
   }
   function identDe(c, st) {
     return { id: c.id, name: c.name, number: c.localId, printedTotal: st && st.cardCount ? st.cardCount.official : null,

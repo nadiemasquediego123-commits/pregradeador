@@ -322,6 +322,154 @@ function artFit(a, b) {
   return { sx, sy, dx: fin.dx, dy: fin.dy, score: fin.score };
 }
 
+// Calca el dibujo oficial sobre la foto por zonas: cada pedazo del dibujo se busca en la carta
+// enderezada y con todos se arma la homografía oficial → foto. Corrige cualquier error del recorte
+// (girado, torcido, un canto comido) y deja el dibujo exactamente encima del oficial.
+// a: carta enderezada con "quad" (W×H). Devuelve { Hm (oficial → foto), n, total, score } o null.
+function artRegister(a, b, data, sw, sh, quad) {
+  // mapas de detalle (luminancia menos su promedio local) a 1/4 y a tamaño completo
+  const detalle = (src, s) => {
+    const w = Math.floor(W / s), h = Math.floor(H / s), v = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let t = 0;
+      for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) t += lum(src, ((y * s + j) * W + x * s + i) * 4);
+      v[y * w + x] = t / (s * s);
+    }
+    const r = Math.max(2, Math.round(8 / s)), I = new Float64Array((w + 1) * (h + 1));
+    for (let y = 0; y < h; y++) { let f = 0; for (let x = 0; x < w; x++) { f += v[y * w + x]; I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + f; } }
+    const o = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+      o[y * w + x] = v[y * w + x] - (I[y1 * (w + 1) + x1] - I[y0 * (w + 1) + x1] - I[y1 * (w + 1) + x0] + I[y0 * (w + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+    }
+    return { w, h, v: o };
+  };
+  const A4 = detalle(a, 4), B4 = detalle(b, 4), A1 = detalle(a, 1), B1 = detalle(b, 1);
+  // NCC del pedazo [x0,x1)×[y0,y1) de B contra A corrido (dx, dy)
+  const ncc = (A, B, x0, x1, y0, y1, dx, dy) => {
+    let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, n = 0;
+    for (let y = y0; y < y1; y++) {
+      const ya = y + dy; if (ya < 0 || ya >= A.h) continue;
+      for (let x = x0; x < x1; x++) {
+        const xa = x + dx; if (xa < 0 || xa >= A.w) continue;
+        const p = A.v[ya * A.w + xa], q = B.v[y * B.w + x];
+        sa += p; sb += q; saa += p * p; sbb += q * q; sab += p * q; n++;
+      }
+    }
+    if (n < (x1 - x0) * (y1 - y0) * 0.6) return -1;
+    const cov = sab / n - (sa / n) * (sb / n), va = saa / n - (sa / n) ** 2, vb = sbb / n - (sb / n) ** 2;
+    return va > 1e-3 && vb > 4 ? cov / Math.sqrt(va * vb) : -1;
+  };
+  const pares = [];   // [x oficial, y oficial, x enderezada, y enderezada, parecido]
+  const cols = 5, filas = 6, pw = 104, ph = 112;
+  for (let fy = 0; fy < filas; fy++) for (let fx = 0; fx < cols; fx++) {
+    const cx = W * (0.1 + 0.8 * fx / (cols - 1)), cy = H * (0.08 + 0.84 * fy / (filas - 1));
+    const x0 = Math.round(cx - pw / 2), y0 = Math.round(cy - ph / 2);
+    // grueso: ±14 celdas de 4 px (±56 px)
+    let best = -2, bx = 0, by = 0;
+    const gx0 = Math.round(x0 / 4), gy0 = Math.round(y0 / 4), gw = pw / 4, gh = ph / 4;
+    for (let dy = -14; dy <= 14; dy++) for (let dx = -14; dx <= 14; dx++) {
+      const c = ncc(A4, B4, gx0, gx0 + gw, gy0, gy0 + gh, dx, dy);
+      if (c > best) { best = c; bx = dx; by = dy; }
+    }
+    if (best < 0.3) continue;
+    // fino: ±5 px alrededor, con fracción de píxel
+    let fb = -2, mx = bx * 4, my = by * 4; const grid = {};
+    for (let dy = by * 4 - 5; dy <= by * 4 + 5; dy++) for (let dx = bx * 4 - 5; dx <= bx * 4 + 5; dx++) {
+      const c = ncc(A1, B1, x0, x0 + pw, y0, y0 + ph, dx, dy); grid[dx + ',' + dy] = c;
+      if (c > fb) { fb = c; mx = dx; my = dy; }
+    }
+    if (fb < 0.45) continue;
+    const sub = (m, z, p) => { if (m == null || p == null) return 0; const den = m - 2 * z + p; return den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (m - p) / den)) : 0; };
+    const sx = mx + sub(grid[(mx - 1) + ',' + my], fb, grid[(mx + 1) + ',' + my]);
+    const sy = my + sub(grid[mx + ',' + (my - 1)], fb, grid[mx + ',' + (my + 1)]);
+    pares.push([cx, cy, cx + sx, cy + sy, fb]);
+  }
+  const total = cols * filas;
+  if (pares.length < 8) return null;
+  // homografía por mínimos cuadrados (oficial → enderezada)
+  const ajustar = ps => {
+    const M = Array.from({ length: 8 }, () => new Array(8).fill(0)), v = new Array(8).fill(0);
+    for (const [u, w, x, y] of ps) {
+      for (const [fila, t] of [[[u, w, 1, 0, 0, 0, -u * x, -w * x], x], [[0, 0, 0, u, w, 1, -u * y, -w * y], y]]) {
+        for (let i = 0; i < 8; i++) { v[i] += fila[i] * t; for (let j = 0; j < 8; j++) M[i][j] += fila[i] * fila[j]; }
+      }
+    }
+    return solve(M, v);
+  };
+  const aplicar = (h, u, w) => { const k = h[6] * u + h[7] * w + 1; return [(h[0] * u + h[1] * w + h[2]) / k, (h[3] * u + h[4] * w + h[5]) / k]; };
+  const resid = (h, p) => { const [x, y] = aplicar(h, p[0], p[1]); return Math.hypot(x - p[2], y - p[3]); };
+  // RANSAC simple: de 4 pedazos al azar (pero repetible) la homografía con más pedazos de acuerdo
+  let s = 9973; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  let mejores = null;
+  for (let it = 0; it < 300; it++) {
+    const idx = new Set(); while (idx.size < 4) idx.add(Math.floor(rnd() * pares.length));
+    const q = [...idx].map(i => pares[i]);
+    let h; try { h = homography(q.map(p => [p[0], p[1]]), q.map(p => [p[2], p[3]])); } catch { continue; }
+    if (!h.every(Number.isFinite)) continue;
+    const dentro = pares.filter(p => resid(h, p) < 2.5);
+    if (!mejores || dentro.length > mejores.length) mejores = dentro;
+  }
+  if (!mejores || mejores.length < 8) return null;
+  let h = ajustar(mejores);
+  const finales = pares.filter(p => resid(h, p) < 2);
+  if (finales.length >= 8) h = ajustar(finales);
+  const Hq = homography([[0, 0], [W, 0], [W, H], [0, H]], quad);
+  // oficial → foto = (enderezada → foto) ∘ (oficial → enderezada)
+  const aFoto = (u, w) => { const [x, y] = aplicar(h, u, w); return aplicar(Hq, x, y); };
+  const usados = finales.length >= 8 ? finales : mejores;
+  return { aFoto, n: usados.length, total, score: usados.reduce((t, p) => t + p[4], 0) / usados.length };
+}
+
+// Con el dibujo ya calcado, busca dónde se cortó la carta: el canto está a un corrimiento (ex, ey)
+// del de la imagen oficial, igual en los dos lados del par (la carta mide siempre lo mismo). Se
+// busca el corrimiento donde los dos cantos de cada par tienen a la vez el salto de color más fuerte.
+function cantoPorDibujo(data, sw, sh, aFoto, maxX = 24, maxY = 28) {
+  const color = (x, y) => {
+    if (x < 0 || y < 0 || x >= sw - 1 || y >= sh - 1) return null;
+    const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = (y0 * sw + x0) * 4, j = i + sw * 4, o = [];
+    for (let c = 0; c < 3; c++) o.push((data[i + c] * (1 - fx) + data[i + 4 + c] * fx) * (1 - fy) + (data[j + c] * (1 - fx) + data[j + 4 + c] * fx) * fy);
+    return o;
+  };
+  const muestra = (u, v) => { const [x, y] = aFoto(u, v); return color(x, y); };
+  const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  // salto en un canto vertical (u fijo) o horizontal (v fijo): afuera vs adentro, mediana a lo largo
+  const salto = (vertical, pos, haciaAfuera) => {
+    const vals = [];
+    for (let k = 0; k < 24; k++) {
+      const t = (vertical ? H : W) * (0.12 + 0.76 * k / 23);
+      const pt = d => vertical ? muestra(pos + haciaAfuera * d, t) : muestra(t, pos + haciaAfuera * d);
+      const af = [pt(1.5), pt(3)], ad = [pt(-1.5), pt(-3)];
+      if (af.some(c => !c) || ad.some(c => !c)) continue;
+      const m = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2];
+      vals.push(dist(m(af[0], af[1]), m(ad[0], ad[1])));
+    }
+    if (vals.length < 8) return 0;
+    vals.sort((p, q) => p - q);
+    return vals[Math.floor(vals.length * 0.4)];
+  };
+  const buscar = (vertical, lado, max) => {
+    const curva = [];
+    for (let e = -max; e <= max; e += 0.5) {
+      const a = salto(vertical, e, -1), b = salto(vertical, lado + e, 1);
+      curva.push([e, Math.min(a, b), a + b]);
+    }
+    // gana el corrimiento con los dos cantos fuertes a la vez
+    const val = c => c[1] + c[2] * 0.25;
+    let im = 0;
+    curva.forEach((c, i) => { if (val(c) > val(curva[im])) im = i; });
+    const m = curva[im];
+    // un canto nítido da una meseta (varios corrimientos igual de buenos): se toma su centro
+    let i0 = im, i1 = im;
+    while (i0 > 0 && val(curva[i0 - 1]) >= val(m) * 0.97) i0--;
+    while (i1 < curva.length - 1 && val(curva[i1 + 1]) >= val(m) * 0.97) i1++;
+    const e = (curva[i0][0] + curva[i1][0]) / 2;
+    const resto = curva.filter(c => Math.abs(c[0] - e) > 3.5).map(c => c[1]).sort((p, q) => q - p);
+    return { e, fuerza: m[1], claro: m[1] - (resto[0] || 0) };
+  };
+  return { x: buscar(true, W, maxX), y: buscar(false, H, maxY) };
+}
+
 // ---------- Medición ----------
 
 const lum = (d, i) => 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
@@ -2319,5 +2467,5 @@ function recomendacion(p, b, k) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { artFit, artShift, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
+  module.exports = { artFit, artShift, artRegister, cantoPorDibujo, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
 }

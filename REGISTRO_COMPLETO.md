@@ -455,3 +455,17 @@ Probado en el navegador: un archivo roto da el aviso y no se traba; la misma fot
 - Sin imagen oficial (o parecido < 0,45) se usa la medición anterior.
 
 **Resultados:** Pikachu real: ahora la carta entera queda dentro (se ve "©2026"), franjas 3,73/4,44/2,93/2,83 % (46/54 y 51/49). Cartas simuladas con impresión corrida y recorte cortado: corrimiento recuperado con error ≤ 0,5 px y escala exacta. Kecleon y dorso sin cambios. Prueba nueva: `pruebas/prueba_dibujo.ts`.
+
+## 25. v=31 — Calcar el dibujo oficial por zonas (fotos grandes del iPhone)
+
+**Pedido:** captura del Pikachu ex MEP 107 desde el iPhone: centrado 57/43, la carta cortada abajo (sin la línea "©2026") y 6 "detalles" (blanqueado arriba, esquina, etc.). "¿Crees que está bien?" → No lo estaba.
+
+**Qué pasaba:** con la foto a más resolución (como la manda el iPhone) el recorte quedaba **torcido** (una esquina de abajo ~3 % adentro). v=30 solo sabía corregir corrimiento y tamaño del dibujo, no torceduras: la comparación no enganchaba (parecido 0,34) y se volvía a la medición por cantos, que fallaba (37/63 arriba/abajo). Con la foto chica, en cambio, la carta quedaba "con dudas" (no se confirmaba cuál era) y sin imagen oficial salía 64/36.
+
+**Solución (core.js `artRegister`, `cantoPorDibujo`; app.js `autoFrame`, `calcarCandidatas`):**
+- `artRegister`: el dibujo oficial se parte en 30 zonas (5×6); cada una se busca en la carta enderezada (grueso ±56 px y fino con fracción de píxel); con las que coinciden se arma la homografía oficial → foto (RANSAC + mínimos cuadrados). Corrige recortes girados, torcidos o con un canto comido.
+- `cantoPorDibujo`: con el dibujo calcado, el canto está a un corrimiento (ex, ey) del de la oficial, igual en los dos lados del par (la carta mide siempre lo mismo). Se busca el corrimiento con los dos cantos fuertes a la vez y se toma el centro de la meseta. Una funda o la mesa no engañan: no pueden coincidir en los dos lados a la vez.
+- Franja = franja oficial − corrimiento; el recorte final es el canto real de la carta (la carta queda entera y derecha).
+- Reconocimiento con dudas: se calca cada una de las 3 primeras candidatas; si una coincide zona por zona (≥14 zonas, claramente más que la segunda), es esa.
+
+**Resultados:** Pikachu real en 5 tamaños/compresiones (0,7×, 1×, 1× JPEG, 2×, 3×): 50/50 ±1 y 45–47/55–53 en todos (antes: de 37/63 a 64/36). Cartas simuladas con impresión corrida, recorte cortado y torcido: canto con error ≤ 1,5 px de 838. Kecleon y dorso sin cambios. Pruebas nuevas en `pruebas/prueba_dibujo.ts`.
