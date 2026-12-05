@@ -390,7 +390,7 @@ const PSA_REQ = {
 // BGS: Black Label 10 (4 subgrados en 10), Pristine/Gold 10 (3 en 10 y 1 en 9.5), BGS 9.
 const BGS_REQ = {
   black:    { frente: 50, trasero: 55, sub: 10 },   // 50/50 frontal, 55/45 trasero (tabla proporcionada por el usuario, fuente no oficial verificada)
-  pristine: { frente: 55, trasero: 55, sub: 9.5 },  // 3 subgrados en 10 y 1 en 9.5
+  pristine: { frente: 50, trasero: 55, sub: 9.5 },  // frente 50/50 y dorso 55/45 (tabla proporcionada); 3 subgrados en 10 y 1 en 9.5 (regla previa, sin verificar)
   nueve:    { frente: 60, trasero: 65, sub: 9 },
 };
 
