@@ -21,7 +21,7 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; }
 body {
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: "Nunito", ui-rounded, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   background: var(--bg); color: var(--ink); font-size: 16px; line-height: 1.4;
   padding-bottom: calc(84px + env(safe-area-inset-bottom));
 }
@@ -95,7 +95,6 @@ input.plain { width: 100%; font: inherit; padding: 13px 14px; border-radius: 14p
 .shutter span { display: block; width: 100%; height: 100%; border-radius: 50%; background: conic-gradient(var(--ok) var(--p, 0%), transparent 0); opacity: .9; }
 .guide { position: absolute; border: 2px dashed rgba(255,255,255,.45); border-radius: 4.8% / 3.4%; pointer-events: none; }
 .cam.live { min-height: 0; }
-.cam .msg { position: absolute; left: 12px; right: 12px; top: 12px; background: rgba(20,16,35,.75); color: #fff; padding: 10px 12px; border-radius: 12px; font-size: 14px; text-align: center; }
 .cam .empty { color: #cfc8e8; text-align: center; padding: 24px; }
 .shutter { width: 76px; height: 76px; border-radius: 50%; padding: 0; background: #fff; border: 6px solid var(--brand); margin: 14px auto 4px; display: block; box-shadow: var(--shadow); }
 .shutter:disabled { border-color: #ccc; }
@@ -245,3 +244,56 @@ details.guia summary::-webkit-details-marker { display: none; }
 .ident { display: flex; align-items: center; gap: 12px; background: var(--card, #fff); border-radius: 16px; padding: 10px 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
 .ident img { width: 52px; border-radius: 4px; flex: none; }
 .ident > div { flex: 1; min-width: 0; line-height: 1.35; }
+
+/* ---------- Más suave y amigable ---------- */
+:root { --radius: 22px; --shadow: 0 8px 28px rgba(60, 40, 140, .09); }
+h1, h2, h3, .verdict, .ring .num, .co .g { font-weight: 800; letter-spacing: -.2px; }
+button, .btn { transition: transform .15s ease, box-shadow .2s ease, background-color .2s ease, opacity .2s; border-radius: 16px; }
+button:not(.ghost):not(.chipb):not(.pick):hover { box-shadow: 0 6px 18px rgba(109,74,255,.22); }
+button:active { transform: scale(.96); }
+.hero { position: relative; overflow: hidden; }
+.hero::after { content: ""; position: absolute; right: -40px; top: -40px; width: 160px; height: 160px; border-radius: 50%; background: rgba(255,255,255,.14); }
+.hola { font-size: 17px; font-weight: 800; margin: 0 0 6px; opacity: 1 !important; }
+.wave { display: inline-block; transform-origin: 70% 70%; animation: ola 2.4s ease-in-out 0.4s 2; }
+@keyframes ola { 0%, 60%, 100% { transform: rotate(0); } 10%, 30% { transform: rotate(16deg); } 20%, 40% { transform: rotate(-8deg); } }
+
+/* aparición suave al cambiar de pantalla o de paso */
+.entra { animation: entra .35s cubic-bezier(.2,.8,.2,1); }
+@keyframes entra { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.note { animation: entra .3s ease both; }
+.steps div::before { transition: background-color .4s ease; }
+.steps div.now::before { background: linear-gradient(90deg, var(--brand), var(--brand-2)); }
+
+/* mensaje de la cámara: debajo de la imagen, no encima */
+.cam-msg { margin: 10px auto 0; width: fit-content; max-width: 100%; background: var(--card); color: var(--ink); padding: 10px 16px; border-radius: 99px; font-size: 15px; font-weight: 700; text-align: center; box-shadow: var(--shadow); }
+.cam-msg.pop { animation: pop .3s ease; }
+@keyframes pop { 0% { transform: scale(.92); opacity: .4; } 100% { transform: none; opacity: 1; } }
+.cam { box-shadow: var(--shadow); }
+.shutter { transition: transform .2s ease; }
+.shutter:not(:disabled):hover { transform: scale(1.05); }
+
+/* carta reconocida */
+.ident { animation: pop .35s ease; }
+.buscando .lupa { display: inline-block; animation: lupa 1.2s ease-in-out infinite; }
+@keyframes lupa { 0%, 100% { transform: translate(0, 0) rotate(0); } 25% { transform: translate(3px, -2px) rotate(8deg); } 75% { transform: translate(-3px, 2px) rotate(-8deg); } }
+
+/* aviso flotante */
+.toast { animation: toast .45s cubic-bezier(.2,1.4,.4,1); font-size: 15px; padding: 12px 20px; }
+@keyframes toast { from { transform: translate(-50%, -30px); opacity: 0; } to { transform: translate(-50%, 0); opacity: 1; } }
+
+/* resultado */
+.saludo-res { font-weight: 800; font-size: 17px; margin: 0 4px 10px; }
+.co { transition: transform .2s ease; }
+.co:hover { transform: translateY(-2px); }
+.bar .fill { transition: width .8s cubic-bezier(.2,.8,.2,1); }
+.pick { transition: transform .15s ease, border-color .2s; }
+.pick:active { transform: scale(.96); }
+.item { transition: transform .15s ease; }
+.item:active { transform: scale(.98); }
+
+/* confeti */
+.confeti { position: fixed; inset: 0; pointer-events: none; z-index: 40; overflow: hidden; }
+.confeti i { position: absolute; top: -12px; width: 9px; height: 14px; border-radius: 3px; animation: cae 1.8s cubic-bezier(.25,.6,.4,1) forwards; }
+@keyframes cae { to { transform: translate(var(--x), 105vh) rotate(var(--r)); opacity: .2; } }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

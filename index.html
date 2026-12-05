@@ -7,7 +7,10 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Pre-gradeador">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="estilo.css?v=20">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;600;700;800;900&display=swap">
+<link rel="stylesheet" href="estilo.css?v=21">
 <title>Pre-gradeador</title>
 </head>
 <body>
@@ -22,19 +25,20 @@
   <!-- ============ INICIO ============ -->
   <section id="v-inicio">
     <div class="box hero">
+      <p class="hola" id="hola">¡Hola, Diego! <span class="wave">👋</span></p>
       <h2>¿Tu carta puede ser un 10?</h2>
-      <p>Toma una foto del frente y otra del dorso. Yo reconozco la carta, mido el centrado y te digo cómo está y si vale la pena mandarla a PSA, BGS o CGC.</p>
+      <p>Tú solo saca una foto del frente y otra del dorso. Yo reconozco la carta, mido el centrado y te cuento cómo está y si vale la pena mandarla a PSA, BGS o CGC.</p>
       <button class="white" id="empezar" style="margin-top:14px">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
-        Revisar una carta
+        ¡Vamos a revisar una carta!
       </button>
     </div>
 
     <div class="box">
       <h3 style="margin-bottom:12px">Cómo funciona</h3>
       <div class="how">
-        <div><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg></div><span>Foto nítida del frente</span></div>
-        <div><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></div><span>Foto del dorso</span></div>
+        <div><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></div><span>Foto nítida del frente</span></div>
+        <div><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/></svg></div><span>Foto del dorso</span></div>
         <div><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/></svg></div><span>Recibe tu nota y consejo</span></div>
       </div>
     </div>
@@ -54,7 +58,7 @@
     </details>
 
     <div class="box" id="recientesBox">
-      <div class="row" style="align-items:center;margin-bottom:10px"><h3>Tus últimas cartas</h3><button class="ghost" id="verTodas" style="flex:none">Ver todas</button></div>
+      <div class="row" style="align-items:center;margin-bottom:10px"><h3>Tus últimas cartas ✨</h3><button class="ghost" id="verTodas" style="flex:none">Ver todas</button></div>
       <div class="list" id="recientes"></div>
     </div>
 
@@ -106,12 +110,12 @@
         <canvas id="ov"></canvas>
         <div class="guide" id="guia"></div>
         <div class="empty" id="camVacia" hidden>No se pudo abrir la cámara.<br>Usa “Subir una foto”.</div>
-        <div class="msg" id="camMsg">Encuadra la carta</div>
       </div>
+      <div class="cam-msg" id="camMsg">Encuadra la carta</div>
 
       <div id="modoCaptura">
         <button class="shutter" id="capture" aria-label="Tomar foto ahora" disabled><span></span></button>
-        <p class="tiny" style="text-align:center;margin:0">Se toma sola cuando la carta está quieta. También puedes tocar el botón.</p>
+        <p class="tiny" style="text-align:center;margin:0">Se toma sola cuando la carta está quieta 📸 También puedes tocar el botón.</p>
         <label class="file-btn" for="file">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>
           Subir una foto de la carta
@@ -179,7 +183,7 @@
   <button id="tabCartas"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="12" height="16" rx="2"/><path d="M7 3h11a2 2 0 0 1 2 2v13"/></svg>Mis cartas</button>
 </nav>
 
-<script src="core.js?v=20"></script>
-<script src="app.js?v=20"></script>
+<script src="core.js?v=21"></script>
+<script src="app.js?v=21"></script>
 </body>
 </html>

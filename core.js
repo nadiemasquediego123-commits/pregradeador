@@ -120,6 +120,10 @@ function quadSignature(src, sw, sh, pts) {
   for (let i = 0; i < v.length; i++) v[i] = (v[i] - m) / sd;
   return v;
 }
+// Huella del dorso estándar de las cartas (30×42 tonos normalizados ×30, sin la imagen): el dorso es
+// igual en todas, así que sirve de referencia para recortarlo aunque su borde azul se pierda en la mesa.
+const BACK_SIG = Float32Array.from('-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-33,-33,-32,-33,-31,-24,-29,-27,-22,-25,-21,-19,-19,-18,-20,-20,-19,-22,-22,-22,-23,-23,-22,-21,-21,-20,-20,-26,-32,-32,-37,-33,-31,-35,-7,-12,-20,-6,2,5,14,18,22,20,17,18,15,14,15,14,14,16,19,20,23,22,22,-7,-32,-32,-33,-33,-34,-30,3,-19,-13,5,-1,11,18,18,22,21,5,-11,20,23,28,29,29,27,25,24,25,32,37,5,-32,-32,-33,-39,-33,-27,-1,-16,-3,4,7,18,5,0,17,13,-8,9,29,29,13,8,14,18,26,33,34,38,37,3,-32,-32,-36,-45,-27,-4,7,7,-5,-1,-3,3,6,-7,-1,-14,-2,4,-12,-2,-7,13,6,3,-2,2,16,32,42,6,-32,-32,-39,-33,16,40,36,25,24,-6,-7,-2,28,35,4,20,-4,17,-15,40,20,22,8,-12,-2,32,-17,8,12,5,-32,-32,-38,-37,-8,20,38,-20,13,-9,10,1,36,21,-6,29,12,-1,-17,31,40,27,7,24,2,36,4,22,17,2,-32,-32,-38,-41,-31,-18,41,15,-11,21,4,12,25,22,19,-1,28,17,-6,21,10,0,28,1,16,12,31,5,29,-4,-32,-32,-38,-39,-28,-19,20,14,-27,34,36,12,27,-18,-11,12,-7,-6,-17,-9,-24,1,12,22,7,4,39,1,23,-4,-32,-32,-37,-42,-24,-2,-12,28,-21,-20,-8,-20,-13,19,23,-13,-16,20,16,6,-20,-14,-22,-23,-8,-4,23,-1,15,-4,-32,-32,-38,-43,-29,8,-28,1,-12,33,32,40,37,44,38,23,2,7,12,-1,-11,-17,-29,-26,-31,-25,-14,8,0,-12,-32,-32,-38,-40,-32,-1,-20,-5,4,32,47,49,53,47,35,29,25,20,-4,-23,-35,-34,-36,-35,-37,-39,-33,-28,-17,-21,-32,-32,-37,-37,-34,-9,-14,1,6,50,58,51,55,53,44,28,21,25,34,26,-4,-24,-21,-23,-30,-35,-36,-37,-37,-30,-32,-32,-36,-41,-30,-4,-21,6,33,62,52,58,42,-3,-27,-27,-24,-15,-7,7,33,19,-18,-25,-29,-28,-31,-35,-36,-32,-32,-32,-35,-39,-2,-19,-20,31,58,56,59,34,-16,-27,-30,-31,-28,-17,16,6,-4,31,22,-21,-26,-28,-30,-32,-34,-33,-32,-32,-35,-27,15,-8,-1,55,61,63,45,14,-23,-7,50,20,-28,-23,-4,2,-12,-5,43,17,-20,-21,-25,-34,-34,-32,-32,-32,-36,-8,29,20,11,58,58,61,11,-8,-40,-1,-34,18,-18,-25,-20,-16,-16,-16,9,52,6,-28,-32,-33,-32,-33,-32,-32,-35,-9,39,35,22,58,55,48,5,18,41,51,-13,-46,71,62,39,11,-14,-17,-17,46,24,-7,-36,-34,-32,-33,-32,-32,-36,-23,32,36,33,60,60,31,40,9,18,16,-30,-36,17,28,42,52,68,29,-18,35,50,7,-17,-43,-40,-35,-32,-32,-37,-42,20,20,38,59,67,46,55,30,-44,-54,-46,9,27,37,47,56,40,39,37,26,59,33,-5,-18,-44,-37,-32,-32,-38,-46,-9,-7,19,54,67,56,51,50,25,12,19,24,34,43,55,57,57,52,12,27,60,46,14,8,-40,-37,-32,-32,-37,-44,-35,-12,-1,43,64,52,47,60,36,22,25,29,37,53,75,69,58,49,19,34,59,46,37,24,-16,-37,-32,-32,-38,-44,-38,-30,-12,19,57,53,40,34,26,21,25,29,37,51,70,64,60,51,20,45,61,35,36,36,-6,-36,-32,-32,-37,-44,-36,-33,-37,3,40,57,35,28,20,19,23,26,35,46,55,60,59,46,19,54,59,26,28,24,-4,-35,-32,-32,-35,-41,-35,-33,-39,-36,5,50,47,25,17,15,19,24,34,44,52,56,51,24,42,58,58,12,8,4,-13,-37,-32,-32,-31,-40,-34,-33,-35,-34,-38,-7,37,39,14,7,13,19,29,38,43,43,24,35,54,48,55,-23,-19,2,-38,-35,-32,-32,-28,-36,-37,-34,-35,-32,-40,-42,-23,20,35,13,2,6,16,20,18,19,41,53,58,57,21,-37,-16,-25,-41,-34,-32,-32,-23,-33,-40,-35,-33,-34,-32,-41,-39,-31,-8,25,28,25,23,28,43,49,45,56,55,34,-6,-32,-11,-37,-37,-34,-32,-32,-16,-25,-36,-36,-35,-32,-33,-34,-36,-38,-37,-29,-23,-8,23,32,43,47,56,50,42,4,-2,-28,-1,-34,-36,-34,-32,-32,-8,4,5,-21,-32,-36,-33,-35,-35,-20,-29,-28,-13,1,19,34,50,47,40,43,21,-22,-14,-31,-2,-33,-36,-35,-32,-32,-3,19,-10,20,-2,-18,-30,-23,-31,-22,11,10,10,-16,-5,40,27,-2,-18,-8,-27,-22,34,-23,-7,-34,-35,-35,-32,-32,1,29,-1,40,6,2,13,3,6,-26,-8,-15,4,-8,9,-14,-15,32,2,40,28,-24,17,15,-25,-33,-37,-36,-32,-32,5,35,4,38,5,17,10,32,-5,0,21,-11,3,5,-2,27,15,25,17,1,26,-9,16,36,-19,-32,-39,-35,-32,-32,0,21,19,8,31,1,21,4,21,40,33,-15,17,12,27,-12,16,35,3,12,3,9,-12,39,7,-20,-39,-36,-32,-32,9,7,20,-14,36,-7,-1,0,30,23,40,-19,16,2,16,8,40,26,-6,-8,-8,25,7,40,40,16,-32,-36,-32,-32,8,51,30,16,8,-7,9,22,19,0,9,-10,4,6,-4,6,5,13,1,-8,13,-6,20,22,5,-19,-38,-35,-32,-32,8,48,51,47,44,41,41,36,10,16,24,24,7,1,12,21,-6,10,14,14,17,-5,-19,-8,-43,-41,-39,-35,-32,-32,6,41,39,42,40,38,37,38,32,33,40,44,-4,1,29,30,25,25,15,6,-3,-23,-14,-18,-41,-40,-36,-35,-32,-32,3,45,40,34,36,34,32,35,40,38,29,23,18,22,28,25,20,9,-8,-1,-20,-27,-4,-34,-39,-39,-33,-35,-32,-32,-26,-16,-14,-15,-14,-13,-15,-18,-20,-19,-17,-17,-19,-19,-19,-20,-23,-25,-27,-26,-30,-31,-25,-34,-34,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32'.split(','), v => v / 30);
+
 function sigSim(a, b, flip) {
   let s = 0; const n = a.length;
   for (let i = 0; i < n; i++) s += a[i] * b[flip ? n - 1 - i : i];
@@ -147,6 +151,29 @@ function expandQuad(pts, dist) {
 
 // Con la imagen oficial: prueba el contorno encontrado y versiones un poco más grandes (por si agarró el
 // borde de adentro) y las dos orientaciones; se queda con la que más se parece a la carta de verdad.
+// Ajusta el recorte moviendo esquinas y lados de a poco hasta que la foto calce mejor con la imagen de
+// referencia (sirve cuando el borde casi no se ve contra la mesa y el detector tomó el interior, torcido).
+function fitToReference(d, sw, sh, pts, refSig, flip) {
+  const hgt = Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]);
+  const inside = q => q.every(([x, y]) => x >= -1 && y >= -1 && x <= sw && y <= sh);
+  const val = q => sigSim(quadSignature(d, sw, sh, q), refSig, flip);
+  let q = pts.map(p => [p[0], p[1]]), cur = val(q);
+  for (const f of [0.04, 0.02, 0.01, 0.005, 0.0025]) {
+    const st = f * hgt;
+    for (let it = 0; it < 8; it++) {
+      let mejor = null, mv = cur;
+      const probar = t => { if (!t || !inside(t) || !cardShape(t).ok) return; const v = val(t); if (v > mv + 1e-4) { mv = v; mejor = t; } };
+      for (let k = 0; k < 4; k++) {
+        for (const [dx, dy] of [[st, 0], [-st, 0], [0, st], [0, -st]]) { const t = q.map(p => [p[0], p[1]]); t[k][0] += dx; t[k][1] += dy; probar(t); }
+        for (const sg of [1, -1]) { const dist = [0, 0, 0, 0]; dist[k] = sg * st; probar(expandQuad(q, dist)); }
+      }
+      if (!mejor) break;
+      q = mejor; cur = mv;
+    }
+  }
+  return { pts: q, sim: cur };
+}
+
 function matchReference(d, sw, sh, pts, refSig, bg) {
   const hgt = Math.max(Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]), Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]));
   const inside = q => q.every(([x, y]) => x >= -1 && y >= -1 && x <= sw && y <= sh);
@@ -173,6 +200,27 @@ function matchReference(d, sw, sh, pts, refSig, bg) {
   if (best.f > 0 && best.sim < simBase + 0.03) {        // agrandar solo si mejora claramente
     const f0 = sigSim(base, refSig, false) >= sigSim(base, refSig, true);
     best = { q: pts, sim: simBase, flip: !f0, f: 0 };
+  }
+  // si no calza del todo (borde invisible: tomó el interior y quedó torcido), se ajusta fino
+  if (best.sim < 0.93 && best.sim > 0.45) {
+    // varios puntos de partida (el actual y agrandados): el ajuste fino puede quedarse en un óptimo local
+    let fit = null;
+    for (const [q0, f] of [[best.q, 0], [pts, 0], [pts, 0.05], [pts, 0.09]]) {
+      const st = f ? expandQuad(q0, f * hgt) : q0;
+      if (!st || !inside(st) || !cardShape(st).ok) continue;
+      const r = fitToReference(d, sw, sh, st, refSig, best.flip);
+      if (!fit || r.sim > fit.sim) fit = r;
+    }
+    // solo si agranda el recorte (tomó el interior); si solo lo corre, es que la carta está descentrada
+    if (fit && fit.sim > best.sim + 0.02 && quadArea(fit.pts) > quadArea(pts) * 1.06) {
+      best = { ...best, q: fit.pts, sim: fit.sim, f: best.f || 0.001 };
+      // el ajuste por dibujo tiende a "centrar" la carta: si el canto real se ve, se engancha a él
+      const r = refineQuad(d, sw, sh, fit.pts, bg);
+      if (r && inside(r) && cardShape(r).ok && quadArea(r) > quadArea(fit.pts) * 0.97) {
+        const sr = sigSim(quadSignature(d, sw, sh, r), refSig, best.flip);
+        if (sr >= fit.sim - 0.03) best = { ...best, q: r, sim: sr };
+      }
+    }
   }
   const q = best.flip ? [best.q[2], best.q[3], best.q[0], best.q[1]] : best.q;
   return { pts: q, sim: best.sim, flipped: best.flip, grew: best.f > 0 };
@@ -488,7 +536,13 @@ function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0) {
     for (let j = 0; j < 40; j++) {
       const t = S.span * (0.14 + 0.72 * j / 39);
       const prof = [];
-      for (let k = 0; k <= N; k++) { const [x, y] = S.at(n0 + k * st, t); const c = bil(x, y); if (!c) break; prof.push(c); }
+      // cada perfil promedia 5 líneas vecinas a lo largo del borde: baja el ruido de la foto sin correr el salto
+      const subs = [-2, -1, 0, 1, 2].map(o => t + o * S.span * 0.004);
+      for (let k = 0; k <= N; k++) {
+        const o = [0, 0, 0];
+        for (const tt of subs) { const [x, y] = S.at(n0 + k * st, tt); const c = bil(x, y); o[0] += c[0]; o[1] += c[1]; o[2] += c[2]; }
+        prof.push([o[0] / 5, o[1] / 5, o[2] / 5]);
+      }
       if (prof.length <= N) continue;
       // fuerza del salto en cada posición: diferencia entre la media de antes y la de después
       const g = new Float32Array(prof.length);
@@ -535,34 +589,42 @@ function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0) {
       const lo = kOf(outer + Math.max(3, g0 - tl)), hi = Math.min(g.length - half - 2, kOf(outer + g0 + tl));
       let mx = 0; for (let k = Math.max(half + 1, lo); k <= hi; k++) mx = Math.max(mx, g[k]);
       const cands = [];
-      if (mx >= 30) for (let k = Math.max(half + 1, lo); k <= hi; k++) {
-        if (g[k] < mx * 0.15 || g[k] < 30 || g[k] < g[k - 1] || g[k] < g[k + 1]) continue;
+      if (mx >= 14) for (let k = Math.max(half + 1, lo); k <= hi; k++) {
+        if (g[k] < mx * 0.15 || g[k] < 14 || g[k] < g[k - 1] || g[k] < g[k + 1]) continue;
         const a = g[k - 1], b = g[k], c = g[k + 1], den = a - 2 * b + c;
         const off = den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / den)) : 0;
         cands.push(n0 + (k + off) * st - outer);
       }
       if (cands.length) lines.push(cands);
     }
-    if (lines.length < 14) continue;
+    if (lines.length < 10) continue;
     // el borde de color es una franja pareja: el borde interior es el PRIMER salto que aparece en
     // la mayoría de las líneas (los saltos más adentro son del dibujo, aunque se repitan más)
-    const need = Math.max(12, lines.length * 0.5);
-    const clus = [];
-    for (const v of lines.flat()) {
-      let sup = 0, sum = 0;
-      for (const L of lines) { let bd = 1e9, bv = 0; for (const u of L) if (Math.abs(u - v) < bd) { bd = Math.abs(u - v); bv = u; } if (bd <= 0.8) { sup++; sum += bv; } }
-      if (sup >= need) clus.push({ sup, mean: sum / sup });
+    // primero exigente (±0,8 px, mitad de las líneas); si el borde interior es suave o irregular
+    // (p. ej. el remolino del dorso), se acepta algo más de dispersión (±1,4 px, 40 % de las líneas)
+    let best = null, TOL = 0.8;
+    for (const [tolC, frac] of [[0.8, 0.5], [1.4, 0.4]]) {
+      const need = Math.max(8, lines.length * frac);
+      const clus = [];
+      for (const v of lines.flat()) {
+        let sup = 0, sum = 0;
+        for (const L of lines) { let bd = 1e9, bv = 0; for (const u of L) if (Math.abs(u - v) < bd) { bd = Math.abs(u - v); bv = u; } if (bd <= tolC) { sup++; sum += bv; } }
+        if (sup >= need) clus.push({ sup, mean: sum / sup });
+      }
+      if (!clus.length) continue;
+      const first = Math.min(...clus.map(c => c.mean));
+      // dentro de ese primer grupo, el valor con más apoyo
+      best = clus.filter(c => c.mean <= first + tolC).sort((x, y) => y.sup - x.sup)[0];
+      TOL = tolC;
+      break;
     }
-    if (!clus.length) continue;
-    const first = Math.min(...clus.map(c => c.mean));
-    // dentro de ese primer grupo (±0,8), el valor con más apoyo
-    const best = clus.filter(c => c.mean <= first + 0.8).sort((a, b) => b.sup - a.sup)[0];
+    if (!best) continue;
     // promedio afinado con las líneas que apoyan
     const ws = [];
-    for (const L of lines) { let bd = 1e9, bv = 0; for (const u of L) if (Math.abs(u - best.mean) < bd) { bd = Math.abs(u - best.mean); bv = u; } if (bd <= 0.8) ws.push(bv); }
+    for (const L of lines) { let bd = 1e9, bv = 0; for (const u of L) if (Math.abs(u - best.mean) < bd) { bd = Math.abs(u - best.mean); bv = u; } if (bd <= TOL) ws.push(bv); }
     const m0 = md(ws), mad = md(ws.map(w => Math.abs(w - m0))) + 0.05;
     const keep = ws.filter(w => Math.abs(w - m0) <= 3 * mad);
-    widths[key] = keep.reduce((a, b) => a + b, 0) / keep.length;
+    widths[key] = keep.reduce((x, y) => x + y, 0) / keep.length;
     spread[key] = mad;
     support[key] = best.sup / lines.length;
   }
@@ -1770,5 +1832,5 @@ function recomendacion(p, b, k) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
+  module.exports = { BACK_SIG, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
 }

@@ -305,3 +305,20 @@ Resultados (fotos simuladas):
 - prueba_reconocer.ts nueva.
 
 Límites: necesita internet (TCGdex y el lector la primera vez, ~unos MB); solo cartas en inglés; no probado con cámara real (con foto de teléfono el texto se ve 2–3 veces más nítido que en estas pruebas).
+
+## 15. v=21 — Dorso bien escaneado, mensaje bajo la cámara y trato más cercano
+
+Pedido: el texto "Encuadra/centra…" tapaba la imagen de la cámara; el dorso (logo Pokémon, Pokébola) se escaneaba mal y torcido; que la app lo llame "Diego"; interfaz más suave y amigable.
+
+Cambios:
+- `#camMsg` salió de encima del video: ahora es una pastilla debajo de la cámara (`.cam-msg`) con una animación corta al cambiar.
+- Dorso: `BACK_SIG` (firma numérica 30×42 del dorso estándar; la imagen NO se publica, solo los números). `fitToReference` mueve esquinas y lados buscando el máximo parecido con la firma. `matchReference` usa ese ajuste solo si agranda el recorte (>6 % del área detectada, el caso típico: el detector tomaba el óvalo azul interior en vez del borde) y luego lo pega al borde real con `refineQuad`. En vivo también se usa (≈4 ms por cuadro), así el marco verde ya no "se inclina".
+- `measureCentering`: cada línea promedia 5 sub-líneas vecinas, umbrales más bajos (14) y una segunda pasada tolerante, para medir el borde interior azul-sobre-azul del dorso.
+- Interfaz: saludo según la hora con el nombre (localStorage `pregrade_nombre`, por defecto "Diego"), fuente Nunito, transiciones de entrada, botones con rebote suave, confeti cuando la carta sale "para enviar", textos más cálidos ("¡Ahora el dorso! 🔄", "¡Quedó genial!", "Diego, esto es lo que vi en tu carta 👇"). Respeta "reducir movimiento".
+
+Resultados (dorso simulado, verdad 50,2/50,2 y 71,7/62,8):
+- Mesa negra, blanca y madera: centrado exacto (≤0,5 puntos), recorte con 0,1 % de error.
+- Mesa azul marino con poca luz: recorte bien (0,2–2,2 %), centrado marcado como dudoso y la app pide fondo con más contraste.
+- Flujo completo con cámara simulada: dorso 50,2/50,2, sin errores en consola. Todas las pruebas Deno pasan.
+
+Límites: no probado con cámara real; sobre fondos azul oscuro el dorso se confunde con la mesa.

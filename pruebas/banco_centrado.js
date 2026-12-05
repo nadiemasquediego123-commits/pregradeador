@@ -6,7 +6,7 @@ const Bc=document.createElement('canvas'); Bc.width=W0; Bc.height=H0; const b=Bc
 window.__photo=async function(im,bg,deg,o={}){
   let s=o.seed||7; const rnd=()=>((s=(s*16807)%2147483647)/2147483647);
   if(bg==='blanco'){const g=a.createLinearGradient(0,0,W0,H0); g.addColorStop(0,'#f2f1ee'); g.addColorStop(1,'#d9d6d0'); a.fillStyle=g;}
-  else if(bg==='negro'){a.fillStyle='#0d0d10';} else if(bg==='madera'){a.fillStyle='#7a4e2c';} else a.fillStyle='#3a3a42';
+  else if(bg==='negro'){a.fillStyle='#0d0d10';} else if(bg==='madera'){a.fillStyle='#7a4e2c';} else a.fillStyle=bg.startsWith('#')?bg:'#3a3a42';
   a.fillRect(0,0,W0,H0);
   for(let i=0;i<6000;i++){a.fillStyle=`rgba(${bg==='negro'?'255,255,255':'0,0,0'},${rnd()*0.06})`;a.fillRect(rnd()*W0,rnd()*H0,3,3);}
   const ang=deg*Math.PI/180, ca=Math.abs(Math.cos(ang)), sa=Math.abs(Math.sin(ang));
