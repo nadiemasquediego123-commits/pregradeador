@@ -285,3 +285,23 @@ Resultados (fotos simuladas: 5 cartas, mesas negra/blanca/madera/gris, giros 0°
 - prueba_centrado.ts nueva (girada, perspectiva, recorte corrido 6 px, plateada, foto recortada al canto, aviso en mesa blanca). Banco del navegador: pruebas/banco_centrado.js.
 
 Límite: sigue sin probarse con la cámara real del teléfono.
+
+## 14. La app reconoce la carta sola, sin ajuste manual, y con guía de foto (2026-12-05)
+
+Pedido: "yo envío una foto y tú lees, identificas la carta y lo procesas"; arrastrar las marcas verdes era incómodo (no se veía el trayecto); una guía de cómo tomar la foto.
+
+Cambios:
+- Sin ajuste manual: se quitaron las esquinas y el marco arrastrables y los deslizadores. Las líneas verdes quedan solo para mostrar dónde se midió.
+- "Revisar una carta" abre directo la foto del frente (el buscador queda solo de respaldo: "¿No es? Cambiar").
+- Reconocimiento (`reconocer` en app.js): OCR del nombre con Tesseract.js 5.1.1 (jsDelivr, corre en el teléfono; se precarga al abrir la cámara) → cartas de TCGdex con ese nombre (y comienzo/final de la palabra por si se leyó mal) → compara la foto con la imagen oficial de cada una (`quadSignature`/`sigSim`, 10 a la vez) → la más parecida. Si no queda clara (reimpresiones), lee el número de abajo y desempata; si aún hay dudas muestra las 6 mejores para tocar la correcta. Si está de cabeza, la gira.
+- Al reconocerla baja la imagen oficial y rehace el frente (recorte, centrado, blanqueado, reflejo). Si la primera pasada tenía un aviso falso (p. ej. reflejo en dibujo blanco) y con la oficial queda limpio, avanza solo al dorso.
+- core.js: `warpRegion` (pedazo de la carta enderezado en alta resolución para leer texto) y `parseCardText` (nombre, número y total; "149/128", "4/102", "TG30").
+- Guía "📸 Cómo tomar una buena foto" en el inicio y sobre la cámara (abierta la primera vez): sin funda, fondo oscuro mate, luz pareja sin flash, teléfono paralelo, carta entera con margen, nítida (que se lea el número), derecha.
+
+Resultados (fotos simuladas):
+- Pikachu ex 149 (30th Celebration): reconocida en 3,2 s subiendo foto; con cámara simulada avanza sola al dorso. Entre 184 Pikachus: 0,97 de parecido contra 0,40 de la siguiente.
+- Charizard 4/102 Base Set (entre sus reimpresiones): correcta. Charizard ex 199/165 (151): correcta. Pikachu 160/159 Crown Zenith: correcta en 4,4 s.
+- Lt. Surge's Strategy (misma imagen en dos expansiones, número ilegible a esa resolución): muestra las opciones con la correcta.
+- prueba_reconocer.ts nueva.
+
+Límites: necesita internet (TCGdex y el lector la primera vez, ~unos MB); solo cartas en inglés; no probado con cámara real (con foto de teléfono el texto se ve 2–3 veces más nítido que en estas pruebas).

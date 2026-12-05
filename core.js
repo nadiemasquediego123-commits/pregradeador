@@ -63,6 +63,42 @@ function warpImage(src, sw, sh, pts) {
   return out;
 }
 
+// Un pedazo de la carta (fracciones 0–1 del ancho/alto) enderezado a buena resolución, para leer texto.
+function warpRegion(src, sw, sh, pts, box, outW) {
+  const [u0, v0, u1, v1] = box;
+  const h = homography([[0, 0], [W, 0], [W, H], [0, H]], pts);
+  const ow = Math.round(outW), oh = Math.max(1, Math.round(outW * (v1 - v0) * H / ((u1 - u0) * W)));
+  const out = new Uint8ClampedArray(ow * oh * 4);
+  for (let j = 0; j < oh; j++) for (let i = 0; i < ow; i++) {
+    const u = (u0 + (u1 - u0) * (i + 0.5) / ow) * W, v = (v0 + (v1 - v0) * (j + 0.5) / oh) * H;
+    const d = h[6] * u + h[7] * v + 1;
+    let x = (h[0] * u + h[1] * v + h[2]) / d - 0.5, y = (h[3] * u + h[4] * v + h[5]) / d - 0.5;
+    const o = (j * ow + i) * 4; out[o + 3] = 255;
+    x = Math.max(0, Math.min(sw - 1.001, x)); y = Math.max(0, Math.min(sh - 1.001, y));
+    const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0;
+    const i00 = (y0 * sw + x0) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4;
+    for (let c = 0; c < 3; c++) out[o + c] = (src[i00 + c] * (1 - fx) + src[i10 + c] * fx) * (1 - fy) + (src[i01 + c] * (1 - fx) + src[i11 + c] * fx) * fy;
+  }
+  return { data: out, w: ow, h: oh };
+}
+
+// Texto leído de la carta → palabras del nombre, número y total ("149/165", "TG05/TG30", "SWSH020").
+const NOT_NAME = new Set(['basic', 'stage', 'stage1', 'stage2', 'hp', 'pv', 'ps', 'evolves', 'from', 'put', 'on', 'the', 'pokemon', 'pokémon', 'trainer', 'item', 'supporter', 'energy', 'tool', 'stadium', 'ability', 'lv', 'level', 'tera', 'mega', 'and', 'of', 'ex', 'gx', 'v', 'vmax', 'vstar', 'break', 'prime', 'legend']);
+function parseCardText(nameText, numText) {
+  const words = [];
+  for (const w of String(nameText || '').replace(/[^A-Za-zÀ-ÿ'’.\- ]/g, ' ').split(/\s+/)) {
+    const k = w.replace(/^[^A-Za-zÀ-ÿ]+|[^A-Za-zÀ-ÿ]+$/g, '');
+    if (k.length >= 3 && !NOT_NAME.has(k.toLowerCase()) && /[a-zà-ÿ]/.test(k)) words.push(k);
+  }
+  const t = String(numText || '').replace(/[oO]/g, '0').replace(/[|lI]/g, '1').replace(/\s+/g, ' ');
+  let number = null, total = null;
+  const m = t.match(/([A-Z]{0,3}\d{1,3}[a-z]?)\s*\/\s*([A-Z]{0,3}\d{2,3})/);
+  if (m) { number = m[1]; total = m[2]; }
+  else { const p = t.match(/(?:^|[^A-Z])([A-Z]{2,4}) ?-? ?(\d{2,3})(?!\d)/); if (p) number = p[1] + p[2]; }
+  const strip = n => n && /^\d+$/.test(n) ? String(+n) : n;
+  return { words, number: strip(number), total: strip(total) };
+}
+
 // ---------- Comparar con la imagen oficial ----------
 // Firma: luminancia de la carta reducida a 30x42, normalizada (media 0, desviación 1).
 const SIG_W = 30, SIG_H = 42;
@@ -1734,5 +1770,5 @@ function recomendacion(p, b, k) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
+  module.exports = { warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
 }

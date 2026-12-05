@@ -233,3 +233,15 @@ svg.chart .ax { font-size: 10px; fill: var(--soft); }
   .wrap { max-width: 980px; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
 }
+
+/* Guía para tomar la foto */
+details.guia summary { cursor: pointer; font-weight: 650; color: var(--brand); list-style: none; padding: 4px 0; }
+details.guia summary::-webkit-details-marker { display: none; }
+#guiaFoto { margin-top: 8px; }
+.guia-lista { margin: 8px 0 0 18px; padding: 0; display: grid; gap: 6px; font-size: 14px; line-height: 1.4; }
+
+/* Carta reconocida */
+#identBox { margin-bottom: 12px; }
+.ident { display: flex; align-items: center; gap: 12px; background: var(--card, #fff); border-radius: 16px; padding: 10px 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.ident img { width: 52px; border-radius: 4px; flex: none; }
+.ident > div { flex: 1; min-width: 0; line-height: 1.35; }

@@ -62,10 +62,12 @@ if (typeof document !== 'undefined') {
       d.className = s < n ? 'done' : s === n ? 'now' : '';
     });
     $('paso1').hidden = n !== 1;
+    if (n !== 1) volverA = n;
     $('pasoFoto').hidden = !(n === 2 || n === 3);
     $('paso4').hidden = n !== 4;
     if (n === 2 || n === 3) openSide(n === 2 ? 'front' : 'back');
     else stopCam();
+    pintarIdent();
     if (n === 1) setTimeout(() => $('buscar').focus(), 50);
     if (n === 4) renderResult();
     window.scrollTo(0, 0);
@@ -83,7 +85,7 @@ if (typeof document !== 'undefined') {
     const c = makeCard(`Carta ${cards.length + 1}`);
     cards.push(c); curId = c.id; save();
     $('buscar').value = ''; setSug('');
-    go('escanear'); goStep(1);
+    go('escanear'); goStep(2);
   }
 
   function openCard(id) {
@@ -127,6 +129,8 @@ if (typeof document !== 'undefined') {
       ? 'Pon la carta sobre una mesa oscura y apunta. La foto se toma sola.'
       : 'Dale la vuelta a la carta y apunta igual. La foto se toma sola.';
     $('saltarDorso').hidden = front;
+    $('guiaFoto').open = front && !localStorage.getItem('pregrade_guia_vista');
+    if (front && !c.ident) { lector().catch(() => {}); dexSets().catch(() => {}); }   // se adelanta la carga del lector
     loadRef(c);
     if (fzSide !== s || fzCard !== c.id) { fz.width = 0; pts = []; frozen = false; }
     const ent = c.sides[s];
@@ -256,10 +260,14 @@ if (typeof document !== 'undefined') {
     frozen = true;
     processSide();
     const c = cur(), ent = c && c.sides[side];
+    if (side === 'front' && c && !c.identManual) reconocer(c);
     const limpio = found && ent && !ent.quality.issues.length && ent.frameAuto && ent.frameSeguro;
+    // si algo quedó dudoso, puede ser por no conocer aún la carta: al reconocerla se revisa y sigue sola
+    esperaAvance = found && fromScan !== false && !limpio && side === 'front' && c ? c.id : null;
     if (limpio && fromScan !== false) {
       showReview();
       toast(side === 'front' ? '✓ Frente escaneado' : '✓ Dorso escaneado');
+      localStorage.setItem('pregrade_guia_vista', '1');
       autoNext = setTimeout(() => { if (step === (side === 'front' ? 2 : 3)) goStep(side === 'front' ? 3 : 4); }, 1300);
       return;
     }
@@ -303,53 +311,37 @@ if (typeof document !== 'undefined') {
     ctx.strokeStyle = '#22c55e'; ctx.lineWidth = Math.max(2, cv.width / 300); ctx.beginPath();
     pts.forEach(([x, y], i) => { const p = toView(x, y); i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); });
     ctx.closePath(); ctx.stroke();
-    const r = Math.max(12, cv.width / 45);
-    ctx.fillStyle = '#ef4444'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
-    pts.forEach(([x, y]) => { const p = toView(x, y); ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); });
   }
-  function cvPoint(e) { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; }
 
-  cv.addEventListener('pointerdown', e => {
-    camMsg('');
-    if (!frozen || pts.length !== 4) return;
-    const [x, y] = cvPoint(e);
-    let best = -1, bd = Infinity;
-    pts.forEach((q, i) => { const v = toView(q[0], q[1]); const d = Math.hypot(v[0] - x, v[1] - y); if (d < bd) { bd = d; best = i; } });
-    if (bd <= Math.max(60, cv.width / 12)) { drag = best; cv.setPointerCapture(e.pointerId); e.preventDefault(); }
-  });
-  cv.addEventListener('pointermove', e => {
-    if (drag < 0) return;
-    const [x, y] = cvPoint(e);
-    pts[drag] = toFz(x, y);
-    showFrozen();
-  });
-  cv.addEventListener('pointerup', () => { if (drag < 0) return; drag = -1; manual = true; processSide(); manual = false; renderQuality(); });
-  cv.addEventListener('pointercancel', () => { drag = -1; });
-
-  let manual = false;                                 // esquinas movidas a mano: no se tocan
+  const fotoFrente = {};   // id de la carta -> { data, w, h, pts, mesa } (solo memoria, para rehacer el frente)
   function processSide() {
     const c = cur();
     if (!c || pts.length !== 4 || !fz.width) return;
     const data = fctx.getImageData(0, 0, fz.width, fz.height).data;
-    let base = new Uint8ClampedArray(warpImage(data, fz.width, fz.height, pts));
-    // Centrado automático: estimación rápida y luego medición fina sobre la foto original.
-    const auto = autoFrame(c, side, data, fz.width, fz.height, pts, base);
-    // la medición fina encuentra el canto real en cada línea: si el recorte estaba corrido, se corrige solo
-    if (auto && auto.pts && auto.pts !== pts && !manual) {
-      pts = auto.pts.map(p => [p[0], p[1]]);
-      base = new Uint8ClampedArray(warpImage(data, fz.width, fz.height, pts));
-      if (fz.width) showFrozen();
+    pts = procesar(c, side, data, fz.width, fz.height, pts, mesaColor);
+    if (side === 'front') fotoFrente[c.id] = { data, w: fz.width, h: fz.height, pts, mesa: mesaColor };
+    if (fz.width) showFrozen();
+    drawWarp();
+  }
+
+  // Endereza, mide el centrado (corrigiendo el recorte si hace falta) y analiza. Devuelve el recorte final.
+  function procesar(c, s, data, w, h, quad, mesa) {
+    let base = new Uint8ClampedArray(warpImage(data, w, h, quad));
+    const auto = autoFrame(c, s, data, w, h, quad, base);
+    if (auto && auto.pts && auto.pts !== quad) {
+      quad = auto.pts.map(p => [p[0], p[1]]);
+      base = new Uint8ClampedArray(warpImage(data, w, h, quad));
     }
-    const ref = refBaseFor(c, side, base), mesa = mesaColor;
+    const ref = refBaseFor(c, s, base);
     const frame = auto ? auto.frame : { ...FRAME_FALLBACK };
-    writeSliders(frame);
+    if (s === side) writeSliders(frame);
     const res = analyze(base, pxFrame(frame), ref, mesa);
-    c.sides[side] = { res, quality: qualityCheck(base, ref), frame, frameAuto: !!(auto && auto.fino),
+    c.sides[s] = { res, quality: qualityCheck(base, ref), frame, frameAuto: !!(auto && auto.fino),
       frameSeguro: !!(auto && auto.fino && auto.seguro), frameDudosos: auto && auto.dudosos || [], mesa,
       marks: defectMap(base, res, pxFrame(frame), ref, mesa), thumb: miniatura(base) };
-    baseMem[c.id + ':' + side] = base;
+    baseMem[c.id + ':' + s] = base;
     save();
-    drawWarp();
+    return quad;
   }
 
   // Borde interior (centrado) sin intervención: 1) detectFrame en la copia enderezada da una primera
@@ -381,26 +373,18 @@ if (typeof document !== 'undefined') {
     return mini.toDataURL('image/jpeg', 0.72);
   }
 
-  function frameHandles() {
-    const f = pxFrame(readSliders());
-    return { L: [f.l, H / 2], R: [W - f.r, H / 2], T: [W / 2, f.t], B: [W / 2, H - f.b] };
-  }
-
   function drawWarp() {
     const c = cur();
     const base = c && baseMem[c.id + ':' + side];
     if (!base) { wctx.clearRect(0, 0, W, H); return; }
     wctx.putImageData(new ImageData(base, W, H), 0, 0);
     const f = pxFrame(readSliders());
-    wctx.strokeStyle = '#22c55e'; wctx.lineWidth = 3;
+    // solo informativo: dónde medí el borde interior (no se arrastra)
+    wctx.strokeStyle = 'rgba(34,197,94,.9)'; wctx.lineWidth = 2;
     wctx.strokeRect(f.l, f.t, W - f.l - f.r, H - f.t - f.b);
-    wctx.fillStyle = '#22c55e'; wctx.strokeStyle = '#111'; wctx.lineWidth = 3;
-    Object.values(frameHandles()).forEach(([x, y]) => { wctx.beginPath(); wctx.arc(x, y, 14, 0, Math.PI * 2); wctx.fill(); wctx.stroke(); });
     const ent = c.sides[side];
     if (ent) $('centTxt').innerHTML = `Centrado: izquierda-derecha <strong>${ratio(ent.res.lr)}</strong> · arriba-abajo <strong>${ratio(ent.res.tb)}</strong>`;
   }
-
-  function wcPoint(e) { const r = wc.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; }
 
   function setFrame(f, persist) {
     writeSliders(f);
@@ -413,29 +397,196 @@ if (typeof document !== 'undefined') {
     if (persist) save();
   }
 
-  wc.addEventListener('pointerdown', e => {
-    const c = cur();
-    if (!c || !c.sides[side]) return;
-    const [x, y] = wcPoint(e);
-    const hs = frameHandles();
-    let best = null, bd = Infinity;
-    for (const k of Object.keys(hs)) { const d = Math.hypot(hs[k][0] - x, hs[k][1] - y); if (d < bd) { bd = d; best = k; } }
-    if (bd <= 60) { fdrag = best; wc.setPointerCapture(e.pointerId); e.preventDefault(); }
-  });
-  wc.addEventListener('pointermove', e => {
-    if (!fdrag) return;
-    const [x, y] = wcPoint(e);
-    const f = readSliders();
-    if (fdrag === 'L') f.iL = clamp(x / W * 100, 0, 20);
-    if (fdrag === 'R') f.iR = clamp((W - x) / W * 100, 0, 20);
-    if (fdrag === 'T') f.iT = clamp(y / H * 100, 0, 20);
-    if (fdrag === 'B') f.iB = clamp((H - y) / H * 100, 0, 25);
-    setFrame(f, false);
-  });
-  wc.addEventListener('pointerup', () => { if (!fdrag) return; fdrag = null; save(); });
-  ['iL', 'iR', 'iT', 'iB'].forEach(id => {
-    $(id).addEventListener('input', () => setFrame(readSliders(), true));
-  });
+  // ----- Reconocer la carta desde la foto -----
+  // 1) Lee el nombre y el número con OCR (Tesseract, en el teléfono). 2) Pide a TCGdex las cartas con
+  // ese nombre y/o ese número. 3) Compara la foto con la imagen oficial de cada una y se queda con la más
+  // parecida. Si hay dudas, muestra las mejores para tocar la correcta. La foto no sale del teléfono.
+
+  const TESS = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+  let volverA = 2, tessWorker = null, esperaAvance = null;
+  const identEstado = {};   // id de la carta -> { st: 'buscando'|'ok'|'dudas'|'nada'|'nombre', top? }
+  function cargarScript(src) {
+    return new Promise((ok, no) => { const el = document.createElement('script'); el.src = src; el.onload = ok; el.onerror = no; document.head.appendChild(el); });
+  }
+  function lector() {
+    if (!tessWorker) {
+      tessWorker = (async () => { if (!window.Tesseract) await cargarScript(TESS); return Tesseract.createWorker('eng'); })();
+      tessWorker.catch(() => { tessWorker = null; });
+    }
+    return tessWorker;
+  }
+  // gris con contraste estirado: el OCR lee mejor
+  function grisContraste(r) {
+    const d = r.data, n = r.w * r.h, g = new Float32Array(n);
+    for (let i = 0; i < n; i++) g[i] = 0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2];
+    const srt = Float32Array.from(g).sort(), lo = srt[(n * 0.02) | 0], hi = srt[(n * 0.98) | 0];
+    for (let i = 0; i < n; i++) { const v = clamp((g[i] - lo) / (hi - lo + 1) * 255, 0, 255); d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; }
+    return r;
+  }
+  // Lee una zona de la carta (fracciones) con un modo de Tesseract: 7 = una línea, 6 = bloque.
+  async function leerZona(data, w, h, quad, box, psm, ancho = 900) {
+    const wk = await lector();
+    const r = grisContraste(warpRegion(data, w, h, quad, box, ancho));
+    const cvs = document.createElement('canvas'); cvs.width = r.w; cvs.height = r.h;
+    cvs.getContext('2d').putImageData(new ImageData(r.data, r.w, r.h), 0, 0);
+    await wk.setParameters({ tessedit_pageseg_mode: psm });
+    return (await wk.recognize(cvs)).data.text || '';
+  }
+  async function leerNombre(data, w, h, quad) {
+    let t = await leerZona(data, w, h, quad, [0.05, 0.025, 0.7, 0.1], '7');
+    if (!parseCardText(t, '').words.length) t += ' ' + await leerZona(data, w, h, quad, [0.03, 0.02, 0.8, 0.115], '6');
+    return t;
+  }
+  async function leerNumero(data, w, h, quad) {
+    return [await leerZona(data, w, h, quad, [0, 0.925, 0.42, 0.995], '6', 1000), await leerZona(data, w, h, quad, [0.58, 0.925, 1, 0.995], '6', 1000)].join(' ');
+  }
+  async function firmaDe(url) {
+    const im = new Image(); im.crossOrigin = 'anonymous'; im.src = url; await im.decode();
+    const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
+    return quadSignature(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height, [[0, 0], [c.width, 0], [c.width, c.height], [0, c.height]]);
+  }
+  const bigr = t => { const a = String(t).toLowerCase().replace(/[^a-z0-9]/g, ''), o = new Set(); for (let i = 0; i < a.length - 1; i++) o.add(a.slice(i, i + 2)); return o; };
+  function parecidoNombre(nombre, palabras) {
+    let best = 0;
+    for (const w of nombre.split(/\s+/)) for (const p of palabras) {
+      const A = bigr(w), B = bigr(p); if (!A.size || !B.size) continue;
+      let k = 0; for (const x of A) if (B.has(x)) k++;
+      best = Math.max(best, 2 * k / (A.size + B.size));
+    }
+    return best;
+  }
+  async function candidatos(t) {
+    const sets = await dexSets().catch(() => ({}));
+    const setDe = c => sets[c.id.slice(0, c.id.lastIndexOf('-'))] || {};
+    const pedidos = [];
+    if (t.number) pedidos.push(fetchJSON(`${TCGDEX}/cards?localId=${encodeURIComponent(t.number)}`, 2).then(l => l.map(c => ({ ...c, porNumero: true }))));
+    const pal = [...new Set(t.words.map(w => w.toLowerCase()))].sort((a, b) => b.length - a.length).slice(0, 3);
+    for (const w of pal) {
+      pedidos.push(fetchJSON(`${TCGDEX}/cards?name=${encodeURIComponent(w)}`, 2));
+      // OCR con letras mal leídas ("Charizad"): también el comienzo y el final de la palabra
+      if (w.length >= 6) { pedidos.push(fetchJSON(`${TCGDEX}/cards?name=${encodeURIComponent(w.slice(0, 4))}`, 2)); pedidos.push(fetchJSON(`${TCGDEX}/cards?name=${encodeURIComponent(w.slice(-4))}`, 2)); }
+    }
+    const todos = new Map();
+    for (const r of await Promise.allSettled(pedidos)) if (r.status === 'fulfilled') for (const c of r.value || []) {
+      if (!c.image || c.image.includes('/tcgp/')) continue;            // cartas del juego de celular: no
+      const prev = todos.get(c.id); todos.set(c.id, { ...c, porNumero: c.porNumero || (prev && prev.porNumero) });
+    }
+    const lista = [...todos.values()].map(c => {
+      const st = setDe(c), tot = st.cardCount ? st.cardCount.official : null;
+      let pr = parecidoNombre(c.name, t.words);
+      if (t.number && sameNumber(c.localId, t.number)) pr += 1;
+      if (t.total && tot && sameNumber(String(tot), t.total)) pr += 0.5;
+      return { c, st, pr };
+    }).sort((a, b) => b.pr - a.pr);
+    return lista.slice(0, 220);
+  }
+  // Compara la foto con la imagen oficial de cada candidata (10 a la vez).
+  async function compararImagenes(firma, lista, t) {
+    const res = []; let i = 0;
+    const trabajo = async () => {
+      while (i < lista.length) {
+        const it = lista[i++];
+        try {
+          const s = await firmaDe(it.c.image + '/low.webp');
+          const a = sigSim(firma, s, false), b = sigSim(firma, s, true);
+          res.push({ ...it, sim: Math.max(a, b), deCabeza: b > a });
+        } catch (e) { /* imagen que no carga */ }
+      }
+    };
+    await Promise.all(Array.from({ length: 10 }, trabajo));
+    // a igual imagen (reimpresiones), gana la que tiene el número leído
+    res.forEach(r => { r.punt = r.sim + (t.number && sameNumber(r.c.localId, t.number) ? 0.03 : 0) + (r.c.porNumero ? 0.01 : 0); });
+    return res.sort((a, b) => b.punt - a.punt);
+  }
+  const claro = res => res[0] && res[0].sim >= 0.78 && (!res[1] || res[0].punt - res[1].punt >= 0.025);
+
+  async function reconocer(c) {
+    const foto = fotoFrente[c.id];
+    if (!foto) return;
+    identEstado[c.id] = { st: 'buscando' }; pintarIdent();
+    try {
+      const { data, w, h } = foto;
+      let quad = foto.pts;
+      const firma = quadSignature(data, w, h, quad);
+      // 1) el nombre (letras grandes): casi siempre basta con eso y la comparación de imágenes
+      let t = parseCardText(await leerNombre(data, w, h, quad), '');
+      if (!t.words.length) {                                   // ¿de cabeza? se lee girada
+        const g = [quad[2], quad[3], quad[0], quad[1]];
+        const t2 = parseCardText(await leerNombre(data, w, h, g), '');
+        if (t2.words.length) { t = t2; quad = g; }
+      }
+      let res = t.words.length ? await compararImagenes(firma, await candidatos(t), t) : [];
+      // 2) si no quedó clara (reimpresiones, nombre mal leído): el número de abajo
+      if (!claro(res)) {
+        const n = parseCardText('', await leerNumero(data, w, h, quad));
+        if (n.number) {
+          t = { ...t, number: n.number, total: n.total };
+          const ya = new Set(res.map(r => r.c.id));
+          const extra = (await candidatos({ words: [], number: n.number, total: n.total })).filter(x => !ya.has(x.c.id));
+          res = [...res, ...await compararImagenes(firma, extra, t)];
+          res.forEach(r => { r.punt = r.sim + (sameNumber(r.c.localId, n.number) ? 0.03 : 0); });
+          res.sort((a, b) => b.punt - a.punt);
+        }
+      }
+      if (c.identManual) return;                                 // el usuario ya eligió otra
+      const top = res.slice(0, 6).map(r => ({ ident: identDe(r.c, r.st), sim: r.sim, deCabeza: r.deCabeza }));
+      if (claro(res)) {
+        identEstado[c.id] = { st: 'ok', top };
+        if (top[0].deCabeza) girarFrente(c);
+        fijarCarta(c, top[0].ident, false);
+      } else identEstado[c.id] = top.length && top[0].sim >= 0.55 ? { st: 'dudas', top } : { st: 'nada', leido: t };
+    } catch (e) { identEstado[c.id] = { st: 'nada' }; }
+    pintarIdent();
+  }
+  function identDe(c, st) {
+    return { id: c.id, name: c.name, number: c.localId, printedTotal: st && st.cardCount ? st.cardCount.official : null,
+      setName: (st && st.name) || c.id.slice(0, c.id.lastIndexOf('-')), rarity: '', image: c.image + '/low.webp' };
+  }
+  // Fija la carta, baja su imagen oficial y vuelve a procesar el frente con ella (recorte, centrado, blanqueado).
+  function fijarCarta(c, id, aMano) {
+    c.ident = id; c.nombre = identText(id); c.identManual = !!aMano;
+    if (aMano) identEstado[c.id] = { st: 'ok', top: [{ ident: id }] };
+    save(); pintarIdent();
+    Promise.resolve(loadRef(c)).then(() => rehacerFrente(c));
+  }
+  function rehacerFrente(c) {
+    const foto = fotoFrente[c.id], ref = refOf(c);
+    if (!foto || !ref) return;
+    const m = matchReference(foto.data, foto.w, foto.h, foto.pts, ref.sig, foto.mesa || [30, 30, 30]);
+    if (m && m.sim > 0.3) foto.pts = m.pts;
+    foto.pts = procesar(c, 'front', foto.data, foto.w, foto.h, foto.pts, foto.mesa);
+    if (c.id === curId) {
+      if (side === 'front' && fzCard === c.id && fzSide === 'front') { pts = foto.pts; if (!$('modoRevision').hidden) { showFrozen(); drawWarp(); renderQuality(); } }
+      const ent = c.sides.front;
+      if (esperaAvance === c.id && step === 2 && side === 'front' && ent && !ent.quality.issues.length && ent.frameAuto && ent.frameSeguro) {
+        esperaAvance = null;
+        toast('✓ Frente escaneado'); localStorage.setItem('pregrade_guia_vista', '1');
+        clearTimeout(autoNext);
+        autoNext = setTimeout(() => { if (step === 2) goStep(3); }, 1300);
+      }
+      if (step === 4) renderResult();
+    }
+  }
+  function girarFrente(c) {
+    const foto = fotoFrente[c.id]; if (!foto) return;
+    foto.pts = [foto.pts[2], foto.pts[3], foto.pts[0], foto.pts[1]];
+  }
+  function pintarIdent() {
+    const box = $('identBox'), c = cur();
+    if (!box) return;
+    const e = c && identEstado[c.id];
+    box.hidden = !(c && step >= 2 && (e || c.ident));
+    if (box.hidden) return;
+    const cambiar = `<button class="ghost" id="identOtra" style="flex:none">¿No es? Cambiar</button>`;
+    if (e && e.st === 'buscando') box.innerHTML = `<div class="note info"><span>🔎</span><div><strong>Reconociendo tu carta…</strong><br>Leo el nombre y el número, y la comparo con las imágenes oficiales.</div></div>`;
+    else if (c.ident && (!e || e.st === 'ok')) box.innerHTML = `<div class="ident">${c.ident.image ? `<img src="${esc(c.ident.image)}" alt="">` : ''}<div><span class="soft tiny">Tu carta es</span><br><strong>${esc(c.ident.name)}</strong><br><span class="soft">#${esc(c.ident.number)}${c.ident.printedTotal ? '/' + esc(c.ident.printedTotal) : ''} · ${esc(c.ident.setName)}</span></div>${cambiar}</div>`;
+    else if (e && e.st === 'dudas') box.innerHTML = `<div class="note mid"><span>🤔</span><div><strong>¿Cuál de estas es tu carta?</strong> Toca la tuya.</div></div><div class="picks" style="margin-top:8px">${e.top.map((t, i) => `<button class="pick" data-k="${i}"><img src="${esc(t.ident.image)}" alt="" loading="lazy"><strong>${esc(t.ident.name)}</strong><span>${esc(t.ident.setName)}</span><span class="num">#${esc(t.ident.number)}</span></button>`).join('')}</div><button class="ghost" id="identOtra" style="display:block;margin:8px auto 0">No está: buscar por nombre</button>`;
+    else if (e && e.st === 'nombre') box.innerHTML = `<div class="ident"><div><span class="soft tiny">Carta</span><br><strong>${esc(c.nombre)}</strong></div>${cambiar}</div>`;
+    else box.innerHTML = `<div class="note mid"><span>🔎</span><div><strong>No pude reconocer la carta.</strong> Si la foto se ve nítida y con el nombre arriba, escribe su nombre y la busco.</div></div><button class="light" id="identOtra" style="margin-top:8px">Buscar por nombre</button>`;
+    if ($('identOtra')) $('identOtra').onclick = () => { volverA = step; goStep(1); };
+    box.querySelectorAll('.pick[data-k]').forEach(el => el.onclick = () => { const t = e.top[+el.dataset.k]; identEstado[c.id] = { st: 'ok', top: [t] }; fijarCarta(c, t.ident, true); });
+  }
 
   // ----- Buscador de cartas (nombres → impresiones con número) -----
 
@@ -545,19 +696,16 @@ if (typeof document !== 'undefined') {
 
   function chooseCard(id) {
     const c = cur();
-    c.ident = id;
-    c.nombre = identText(id);
-    loadRef(c);
+    fijarCarta(c, id, true);
     found = []; setSug(''); $('buscar').value = '';
-    save();
-    goStep(2);
+    goStep(volverA || 2);
   }
 
   function useName(n) {
     const c = cur();
-    if (n && n.trim()) c.nombre = n.trim();
-    save();
-    goStep(2);
+    if (n && n.trim()) { c.nombre = n.trim(); c.identManual = true; c.ident = null; identEstado[c.id] = { st: 'nombre' }; }
+    save(); pintarIdent();
+    goStep(volverA || 2);
   }
 
   $('buscar').addEventListener('input', e => {
@@ -580,8 +728,9 @@ if (typeof document !== 'undefined') {
   async function loadRef(c) {
     const id = c && c.ident; if (!id || !id.id) return;
     const k = id.id;
-    if (refMem[k] !== undefined) return;
+    if (refMem[k] !== undefined) return refProm[k];
     refMem[k] = 'cargando';
+    let fin; refProm[k] = new Promise(r => { fin = r; });
     try {
       const det = await dexDetail(id);
       if (!det || !det.image) throw new Error('sin imagen');
@@ -593,10 +742,12 @@ if (typeof document !== 'undefined') {
       const box = [[0, 0], [cnv.width, 0], [cnv.width, cnv.height], [0, cnv.height]];
       const rb = new Uint8ClampedArray(warpImage(data, cnv.width, cnv.height, box));
       refMem[k] = { base: rb, sig: quadSignature(data, cnv.width, cnv.height, box), frame: detectFrame(rb) };
-    } catch (e) { refMem[k] = null; return; }
+    } catch (e) { refMem[k] = null; fin(); return; }
     // si el frente ya estaba escaneado, se vuelve a medir con la oficial
-    for (const cc of cards) if (cc.ident && cc.ident.id === k) reanalyze(cc, 'front');
+    for (const cc of cards) if (cc.ident && cc.ident.id === k && !fotoFrente[cc.id]) reanalyze(cc, 'front');
+    fin();
   }
+  const refProm = {};
   function reanalyze(c, s) {
     const base = baseMem[c.id + ':' + s], ent = c.sides[s];
     if (!base || !ent) return;
@@ -1125,7 +1276,7 @@ if (typeof document !== 'undefined') {
   $('tabInicio').onclick = () => go('inicio');
   $('tabCartas').onclick = () => go('cartas');
   $('verTodas').onclick = () => go('cartas');
-  $('atras').onclick = () => { if (step > 1 && step < 4) goStep(step - 1); else go('inicio'); };
+  $('atras').onclick = () => { if (step === 1) goStep(volverA || 2); else if (step === 3) goStep(2); else go('inicio'); };
   $('capture').onclick = () => captureFrame(false);
   $('detect').onclick = () => { if (fz.width) { autoDetect(null, false); } };
   $('girar').onclick = () => {
