@@ -477,13 +477,35 @@ if (typeof document !== 'undefined') {
       const t = dur ? Math.min(1, (now - t0) / dur) : 1, e = 1 - Math.pow(1 - t, 3);
       const r = desde.map((v, i) => v + (hasta[i] - v) * e);
       wctx.putImageData(img, 0, 0);
+      // el borde que se mide (entre el canto y el verde), apenas teñido para que se vea qué se compara
+      wctx.save(); wctx.globalAlpha = 0.22 * e; wctx.fillStyle = '#facc15'; wctx.beginPath();
+      wctx.rect(0, 0, W, H); wctx.rect(r[0], r[1], r[2] - r[0], r[3] - r[1]); wctx.fill('evenodd'); wctx.restore();
+      // canto de la carta (naranja) y fin del borde (verde)
+      wctx.strokeStyle = 'rgba(245,158,11,.95)'; wctx.lineWidth = 3; wctx.setLineDash([10, 7]);
+      wctx.beginPath(); wctx.roundRect(1.5, 1.5, W - 3, H - 3, 22); wctx.stroke(); wctx.setLineDash([]);
       wctx.strokeStyle = 'rgba(34,197,94,.95)'; wctx.lineWidth = 3;
       wctx.strokeRect(r[0], r[1], r[2] - r[0], r[3] - r[1]);
+      if (t >= 1) etiquetasBorde(f);
       if (t < 1) interiorRaf = requestAnimationFrame(paso); else interiorVisto = hasta;
     };
     if (dur) interiorRaf = requestAnimationFrame(paso); else paso(t0);
     const ent = c.sides[side];
-    if (ent) $('centTxt').innerHTML = `Centrado: izquierda-derecha <strong>${ratio(ent.res.lr)}</strong> · arriba-abajo <strong>${ratio(ent.res.tb)}</strong>`;
+    if (ent) $('centTxt').innerHTML = `Centrado: izquierda-derecha <strong>${ratio(ent.res.lr)}</strong> · arriba-abajo <strong>${ratio(ent.res.tb)}</strong>`
+      + `<span class="leyenda"><span class="ley canto"></span>canto de la carta <span class="ley fin"></span>fin del borde · comparo lo ancho del borde (amarillo) en cada lado</span>`;
+  }
+
+  // Cuánto borde tiene cada lado, en %, escrito sobre el propio borde (cada par suma 100).
+  function etiquetasBorde(f) {
+    const pct = (a, b) => Math.round(a / (a + b) * 100);
+    const lab = [[pct(f.l, f.r), f.l / 2, H / 2], [pct(f.r, f.l), W - f.r / 2, H / 2], [pct(f.t, f.b), W / 2, f.t / 2], [pct(f.b, f.t), W / 2, H - f.b / 2]];
+    wctx.save(); wctx.font = '700 22px Nunito, system-ui, sans-serif'; wctx.textAlign = 'center'; wctx.textBaseline = 'middle';
+    for (const [v, x, y] of lab) {
+      const tx = v + '%', w = wctx.measureText(tx).width + 14;
+      const cx = Math.min(W - w / 2 - 2, Math.max(w / 2 + 2, x)), cy = Math.min(H - 16, Math.max(16, y));
+      wctx.fillStyle = 'rgba(17,24,39,.82)'; wctx.beginPath(); wctx.roundRect(cx - w / 2, cy - 15, w, 30, 15); wctx.fill();
+      wctx.fillStyle = '#fff'; wctx.fillText(tx, cx, cy + 1);
+    }
+    wctx.restore();
   }
 
   function setFrame(f, persist) {

@@ -410,3 +410,15 @@ Resultados:
 - Banco de centrado (16 cartas × 9 fotos simuladas): 103 de 135 dentro de 0,5 puntos (antes 61). Empeora la carta muy pequeña en la foto (35 %): ahí la definición no alcanza para separar el texto del borde.
 - Banco de detección: 152 de 168 (antes 149).
 - Prueba nueva en `prueba_centrado.ts` (texto en el borde + raya de toploader): falla con la versión anterior (56/66) y pasa con la nueva (50/53,8).
+
+## 22. v=28 — Que se entienda qué mide el cuadro verde
+
+Diego pensó que el cuadro verde "no agarra toda la carta". En realidad el verde marca **dónde termina el borde** (donde empieza el dibujo), y el centrado compara lo ancho de ese borde en cada lado. La carta entera sí estaba encontrada (canto incluido).
+
+Cambios en la carta enderezada (`dibujarMarcoInterior`):
+- El **canto de la carta** se dibuja en naranja discontinuo.
+- El **borde medido** (entre el canto y el verde) queda teñido de amarillo.
+- Sobre cada borde aparece su **porcentaje** (izquierda/derecha y arriba/abajo suman 100).
+- Debajo, una leyenda: canto de la carta · fin del borde · "comparo lo ancho del borde (amarillo) en cada lado".
+
+Probado en la app (vista de teléfono) con el dorso de Diego: 50 % / 50 % a los lados, 46 % arriba y 54 % abajo.
