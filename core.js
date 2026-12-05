@@ -1212,13 +1212,17 @@ function bestCardQuad(d, sw, sh, q) {
     // de las que cambian bien de color, la más grande (la carta, no su dibujo); entre las casi iguales,
     // la de salto de color más nítido (la que cae justo en el canto)
     const top = Math.max(...alts.map(a => a.score));
-    const buenas = alts.filter(a => a.score >= top * 0.85);
+    let buenas = alts.filter(a => a.score >= top * 0.85);
+    // si hay alguna con forma de carta, se descartan las estiradas (borde de la mesa o de una funda blanda)
+    const conForma = buenas.filter(a => cardShape(a.pts).ratioErr <= 0.03);
+    if (conForma.length) buenas = conForma;
     let best = null;
     for (const a of buenas) if (!best || a.area > best.area * 1.04 || (a.area > best.area * 0.96 && a.score > best.score)) best = a;
     let fine = snapSides(d, sw, sh, best.pts, 0.035);
     if (fine) fine = snapSides(d, sw, sh, fine, 0.012) || fine;
     let alt = { pts: best.pts, score: best.score, mean: best.mean, how: 'rectas' };
-    if (fine && cardShape(fine).ok) { const e = edgeContrast(d, sw, sh, fine); if (e.score >= best.score - 0.05) alt = { pts: fine, score: e.score, mean: e.mean, how: 'rectas' }; }
+    // el afinado no puede deformarla (saltar del canto al borde del dibujo de un solo lado)
+    if (fine && cardShape(fine).ok && cardShape(fine).ratioErr <= Math.max(0.04, cardShape(best.pts).ratioErr + 0.015)) { const e = edgeContrast(d, sw, sh, fine); if (e.score >= best.score - 0.05) alt = { pts: fine, score: e.score, mean: e.mean, how: 'rectas' }; }
     // el contorno puede haber agarrado algo pegado a la carta (objeto, sombra): gana el canto más nítido
     if (!pick || alt.score > pick.score + 0.1) pick = alt;
     // ¿funda rígida? por dentro de lo elegido hay otra carta con un anillo del color de la mesa

@@ -117,4 +117,15 @@ for (const [nombre, sw, sh, quad, opt] of casos) {
   const e = b.pts ? err(b.pts, quad) : 999;
   ok(e < 900 * 0.01, `funda rígida: la carta y no la funda, error ${e.toFixed(1)} px (${b.how})`);
 }
+// v=25 (foto real del dorso): carta sobre una mesa clara, con el canto de la mesa poco más abajo
+// (debajo, ropa oscura). El marco iba al canto de la mesa y la carta salía estirada.
+{
+  const quad = carta(600, 700, 900, 0);
+  const bajo = Math.max(...quad.map(p => p[1])) + 90;
+  const d = foto(1200, 1600, quad, { fondo: (x, y) => y > bajo - x * 0.03 ? [30, 30, 40] : [190, 150, 105] });
+  // en la foto real el contorno no la encontró: se prueba el camino de los bordes rectos
+  const b = m.bestCardQuad(d, 1200, 1600, null);
+  const e = b.pts ? err(b.pts, quad) : 999;
+  ok(e < 900 * 0.01, `canto de la mesa justo debajo: la carta y no la mesa, error ${e.toFixed(1)} px (${b.how})`);
+}
 if (fallos) { console.log(fallos + " FALLOS"); Deno.exit(1); } else console.log("TODAS LAS PRUEBAS PASARON");

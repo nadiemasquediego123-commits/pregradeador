@@ -376,3 +376,13 @@ Causas y arreglos:
 - Reconocimiento con funda u holo: el parecido baja (0,54 con la oficial). Ahora también se acepta como clara si supera a la segunda por ≥0,15, y las opciones se muestran desde 0,40. Con la foto del usuario aparece primera en "varias muy parecidas" (0,54 contra 0,45 de Pikachu V-UNION).
 
 La captura del usuario se guardó solo en `.local_test/` (no se publica).
+
+## 19. v=25 — Dorso real: el marco se iba al canto de la mesa
+
+Diego mandó una foto real del dorso (carta en funda blanda sobre una mesa de madera, encima de un peluche y de un toploader con otra carta; debajo de la mesa, ropa oscura). El marco tomaba bien arriba, izquierda y derecha, pero abajo se iba al **canto de la mesa** (~100 px más abajo). La carta salía estirada (6,8 %), la imagen oficial del dorso la "agrandaba" todavía más y el centrado y los defectos salían mal.
+
+Cambios en `bestCardQuad` (core.js):
+- Entre los candidatos por bordes rectos con buen contraste, si hay alguno con **forma de carta** (`ratioErr ≤ 0,03`), se descartan los estirados antes de elegir el más grande.
+- El afinado de lados (`snapSides`) ya no se acepta si deforma la carta (por ejemplo, saltar de un lado del canto al borde del dibujo).
+
+Resultado en la foto real: esquinas en el canto (revisadas a ojo), parecido con el dorso oficial 0,94, centrado 49,8/50,2 y 46/54, medición segura. La foto anterior (Pikachu MEP 107) queda igual. Banco de 168 fotos simuladas: 152 bien (antes 150), solo empeora un caso que ya fallaba. Prueba nueva en prueba_escaneo_dificil.ts (canto de mesa justo debajo). Foto guardada solo en `.local_test/real2.jpg` (no se publica).
