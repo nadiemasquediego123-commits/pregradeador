@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1020">
+<title>Radar del 10 · Pre-gradeador (prototipo creativo)</title>
+<style>
+:root{--bg:#0b1020;--panel:#151b34;--panel2:#1c2444;--ink:#eef1ff;--mut:#9aa4cf;--gold:#f5c84b;--ok:#35d49a;--warn:#ffb340;--bad:#ff5a6e;--line:#2a3360}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+body{margin:0;background:radial-gradient(120% 60% at 50% -10%,#26307a 0,#0b1020 60%) fixed;color:var(--ink);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:12px 12px 48px}
+.wrap{max-width:460px;margin:0 auto}
+h1{font-size:13px;letter-spacing:.18em;text-transform:uppercase;color:var(--gold);margin:2px 0 10px;display:flex;align-items:center;gap:8px}
+h1 i{display:inline-block;width:10px;height:10px;background:var(--gold);transform:rotate(45deg);box-shadow:0 0 10px var(--gold)}
+h2{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--mut);margin:0 0 10px;font-weight:700}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px}
+.seg button{background:var(--panel);border:1px solid var(--line);color:var(--mut);border-radius:12px;padding:9px 4px;font:600 12px/1.2 inherit;cursor:pointer;min-height:48px}
+.seg button b{display:block;font-size:15px;color:var(--ink)}
+.seg button[aria-pressed=true]{border-color:var(--gold);background:linear-gradient(160deg,#2b2f66,#1b2150);color:var(--gold);box-shadow:0 0 0 1px var(--gold) inset}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px}
+/* hero */
+.hero{position:relative;overflow:hidden;background:linear-gradient(160deg,#222a63,#141a3a 70%)}
+.hero:before{content:"";position:absolute;inset:-40%;background:conic-gradient(from 0deg,transparent,rgba(245,200,75,.10),transparent 30%,rgba(120,200,255,.10),transparent 60%);animation:spin 14s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.hero>*{position:relative}
+.hrow{display:flex;gap:14px;align-items:center}
+.score{flex:none;width:112px;height:112px;border-radius:50%;display:grid;place-items:center;text-align:center;background:radial-gradient(circle,#10162f 58%,transparent 59%),conic-gradient(var(--c) calc(var(--p)*1%),#2a3360 0);}
+.score b{font-size:34px;line-height:1;display:block}
+.score small{font-size:10px;color:var(--mut);letter-spacing:.1em;text-transform:uppercase}
+.hero h3{margin:0 0 4px;font-size:19px;line-height:1.15}
+.hero p{margin:0;color:var(--mut);font-size:13px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.chip{border-radius:99px;padding:4px 10px;font-size:12px;font-weight:700;border:1px solid var(--line);background:#10162f}
+.chip.g{color:var(--gold);border-color:#6b5a1f}.chip.b{color:var(--bad);border-color:#6b2a34}
+/* culprit list */
+.why{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
+.why li{display:flex;gap:10px;align-items:flex-start;background:#10162f;border-left:4px solid var(--bad);border-radius:10px;padding:9px 10px;font-size:13.5px}
+.why li.fine{border-color:var(--ok)}
+.why li b{color:#fff}
+.why .ic{flex:none;font-size:18px;line-height:1.1}
+/* card stage */
+.stage{display:grid;place-items:center;padding:6px 0 4px}
+.cardwrap{width:min(66vw,250px);filter:drop-shadow(0 12px 18px rgba(0,0,0,.55));perspective:700px}
+.cardwrap svg{width:100%;height:auto;display:block;border-radius:6%}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 10px}
+.tabs button{flex:1 1 auto;background:#10162f;border:1px solid var(--line);color:var(--mut);padding:8px 6px;border-radius:99px;font:600 12px inherit;cursor:pointer;min-height:36px}
+.tabs button[aria-pressed=true]{background:var(--gold);color:#241c00;border-color:var(--gold)}
+.flip{display:flex;gap:6px;justify-content:center;margin-bottom:6px}
+.flip button{background:#10162f;border:1px solid var(--line);color:var(--mut);padding:7px 18px;border-radius:99px;font:700 13px inherit;cursor:pointer}
+.flip button[aria-pressed=true]{color:var(--ink);border-color:var(--gold)}
+.ov{opacity:0;transition:opacity .25s}
+.m-centrado .ov-centrado,.m-esquinas .ov-esquinas,.m-bordes .ov-bordes,.m-superficie .ov-superficie{opacity:1}
+.pulse{animation:pl 1.2s ease-in-out infinite}
+@keyframes pl{50%{opacity:.35}}
+.legend{font-size:12px;color:var(--mut);text-align:center;min-height:2.6em;margin:2px 4px 0}
+/* meters */
+.meter{margin:4px 0 22px}
+.mhead{display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px}
+.mhead b{font-size:15px}
+.track{position:relative;height:14px;border-radius:7px;background:linear-gradient(90deg,var(--ok) 0 var(--z1),#9bd94a var(--z1) var(--z2),var(--warn) var(--z2) var(--z3),var(--bad) var(--z3));}
+.tick{position:absolute;top:-3px;width:2px;height:20px;background:#fff9}
+.tick span{position:absolute;top:22px;left:50%;transform:translateX(-50%);font-size:10px;color:var(--mut);white-space:nowrap;text-align:center;line-height:1.15}
+.mark{position:absolute;top:-9px;width:0;height:0;transform:translateX(-50%);border-left:8px solid transparent;border-right:8px solid transparent;border-top:12px solid #fff;filter:drop-shadow(0 1px 2px #000)}
+/* chain bars */
+.bar{display:grid;grid-template-columns:86px 1fr 38px;align-items:center;gap:8px;margin:7px 0;font-size:13px}
+.seg10{display:grid;grid-template-columns:repeat(10,1fr);gap:2px;position:relative}
+.seg10 i{height:14px;border-radius:3px;background:#262e5a}
+.seg10 i.on{background:var(--ok)}.seg10 i.mid{background:var(--warn)}.seg10 i.low{background:var(--bad)}
+.seg10 i.half{background:linear-gradient(90deg,var(--c) 50%,#262e5a 50%)}
+.bar.weak{background:#2b1620;border-radius:10px;margin:7px -6px;padding:4px 6px;box-shadow:0 0 0 1px var(--bad) inset}
+.bar b{text-align:right}
+.fren{font-size:9px;background:var(--bad);color:#fff;border-radius:4px;padding:1px 4px;margin-left:4px;vertical-align:middle;letter-spacing:.06em}
+/* slabs */
+.slab{border-radius:14px;overflow:hidden;border:1px solid var(--line);margin-bottom:12px;background:#10162f}
+.slabh{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:linear-gradient(90deg,#27306b,#1a2150);border-bottom:2px solid var(--gold)}
+.slabh .co{font-weight:800;letter-spacing:.14em;font-size:13px;color:var(--gold)}
+.slabh .res{font-weight:800;font-size:17px;text-align:right;line-height:1.1}
+.slabh .res small{display:block;font-size:10px;color:var(--mut);font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.vr{display:grid;grid-template-columns:30px 1fr;gap:8px;padding:9px 12px;border-top:1px solid #222a55;align-items:start}
+.vr .st{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:14px}
+.vr.ok .st{background:var(--ok);color:#04271b}.vr.no .st{background:#3a2030;color:var(--bad);border:1px solid var(--bad)}
+.vr b{font-size:14px}.vr small{display:block;color:var(--mut);font-size:12.5px}
+.vr.best{background:linear-gradient(90deg,rgba(53,212,154,.14),transparent)}
+.vr .tag{font-size:10px;background:var(--ok);color:#04271b;border-radius:4px;padding:1px 5px;margin-left:6px;font-weight:800;vertical-align:middle}
+.sub4{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:10px 12px}
+.sub4 div{text-align:center;background:#151b34;border-radius:10px;padding:6px 2px;font-size:10px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+.sub4 div b{display:block;font-size:19px;color:var(--ink);letter-spacing:0}
+.sub4 div.w{box-shadow:0 0 0 1px var(--bad) inset;background:#2b1620}
+.sub4 div.w b{color:var(--bad)}
+.note{font-size:11.5px;color:var(--mut);line-height:1.45}
+.note b{color:var(--warn)}
+@media (prefers-reduced-motion:reduce){.hero:before,.pulse{animation:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1><i></i>Radar del 10</h1>
+<div class="seg" id="sel" role="group" aria-label="Carta de ejemplo"></div>
+<div id="app"></div>
+<p class="note"><b>Estimación orientativa.</b> Las cifras salen de youtubers y coleccionistas, no de textos oficiales de PSA ni de Beckett; verifícalas en sus webs. Una foto no ve la superficie con luz rasante, así que “posible” significa que la foto no lo descarta. Prototipo con datos de ejemplo.</p>
+</div>
+<script>
+const CARDS=[
+ {id:'a',tag:'Casi perfecta',nombre:'Aurelia Cristalina',hue:[270,320],set:'Cristal · 087/150',
+  f:{lr:52,tb:51,dir:'l'},b:{lr:58,tb:55,dir:'r'},corners:[0,0,0,0],edges:{t:0,r:0,b:0,l:0},surf:0},
+ {id:'b',tag:'Centrado 58/42',nombre:'Marea Estelar',hue:[190,230],set:'Agua · 042/150',
+  f:{lr:58,tb:53,dir:'l'},b:{lr:64,tb:56,dir:'l'},corners:[0,0,0,0],edges:{t:0,r:0,b:0,l:0},surf:0},
+ {id:'c',tag:'Esquina blanqueada',nombre:'Brasa Ancestral',hue:[10,40],set:'Fuego · 113/150',
+  f:{lr:53,tb:52,dir:'r'},b:{lr:56,tb:52,dir:'l'},corners:[0,2,0,0],edges:{t:1,r:1,b:0,l:0},surf:0}
+];
+const CN=['superior izquierda','superior derecha','inferior derecha','inferior izquierda'];
+const FACT=[['centrado','Centrado','◫'],['esquinas','Esquinas','◤'],['bordes','Bordes','▭'],['superficie','Superficie','✦']];
+const worst=s=>Math.max(s.lr,s.tb);
+const sevMax=c=>Math.max(...c.corners);
+const eMax=c=>Math.max(...Object.values(c.edges));
+function calc(c){
+ const f=worst(c.f),b=worst(c.b);
+ const cs=f<=50&&b<=55?10:f<=55&&b<=60?9.5:f<=60&&b<=65?9:f<=65?8.5:8;
+ const sc=[10,9,8.5,8][sevMax(c)],se=[10,9.5,9,8][eMax(c)],su=[10,9.5,9,8][c.surf];
+ const subs=[cs,sc,se,su];
+ const psaC=f<=55&&b<=75?10:f<=60&&b<=90?9:f<=65?8:f<=70?7:f<=75?6:f<=80?5:4;
+ const n=(sevMax(c)>0)+(eMax(c)>0)+(c.surf>0);
+ const ms=Math.max(sevMax(c),eMax(c),c.surf);
+ let psaD=n===0?10:n===1?9:n===2?8:7; if(ms>=2)psaD=Math.min(psaD,8); if(ms>=3)psaD=Math.min(psaD,7);
+ const psa=Math.min(psaC,psaD);
+ const mn=Math.min(...subs),mean=subs.reduce((a,x)=>a+x,0)/4;
+ const bl=subs.every(x=>x===10);
+ const rest=subs.slice(1);
+ const pr=cs===10&&rest.filter(x=>x===10).length>=2&&Math.min(...rest)>=9.5;
+ const b95=cs>=9.5&&subs.filter(x=>x>=9.5).length>=3&&mn>=9;
+ const bgs=bl?'Black Label 10':pr?'Pristine 10':b95?'9.5':mn+.5>=9?'9':'8.5 o menos';
+ const ap=Math.min(10,mn+.4*(mean-mn));
+ return{f,b,cs,subs,psaC,psaD,psa,mn,bl,pr,b95,bgs,ap,n,ms};
+}
+function weakIdx(r){let i=0;r.subs.forEach((x,k)=>{if(x<r.subs[i])i=k});return i}
+function whyList(c,r){
+ const L=[];
+ if(r.f>55)L.push(['◫','Centrado del frente',`<b>${r.f}/${100-r.f}</b>: PSA 10 pide 55/45 o mejor. Te pasas ${r.f-55} puntos y eso lo decide el corte de fábrica, no se arregla.`]);
+ else if(r.f>50)L.push(['◫','Centrado del frente',`<b>${r.f}/${100-r.f}</b> vale para PSA 10 (hasta 55/45), pero BGS Black Label y Pristine piden 50/50 casi exacto.`]);
+ if(r.b>75)L.push(['◫','Centrado del dorso',`<b>${r.b}/${100-r.b}</b>: PSA 10 tolera hasta 75/25.`]);
+ else if(r.b>55)L.push(['◫','Centrado del dorso',`<b>${r.b}/${100-r.b}</b> es válido para PSA 10 (75/25), pero BGS Black Label pide 55/45.`]);
+ if(sevMax(c)>0){const i=c.corners.indexOf(sevMax(c));L.push(['◤','Esquina '+CN[i],sevMax(c)>=2?'<b>Blanqueado visible</b>. PSA 10 pide cuatro esquinas afiladas: con este defecto el techo baja a 8 en PSA y 8.5 en la subnota de BGS.':'Roce mínimo: PSA 9 lo admite como único defecto.'])}
+ if(eMax(c)>0)L.push(['▭','Bordes',`<b>Puntitos de blanqueado</b> junto a la esquina. Sin blanqueado no hay 10; BGS lo mira hasta con 40 aumentos.`]);
+ if(c.surf>0)L.push(['✦','Superficie','Marcas en la superficie.']);
+ return L;
+}
+function verdicts(c,r){
+ const fr=r.f,ba=r.b,sub=r.subs;
+ const R=[];
+ const p=(n,ok,why)=>({n,ok,why});
+ const f10=[];
+ if(fr>55)f10.push(`frente ${fr}/${100-fr} (máx. 55/45)`);
+ if(ba>75)f10.push(`dorso ${ba}/${100-ba} (máx. 75/25)`);
+ if(sevMax(c)>0)f10.push('esquina '+CN[c.corners.indexOf(sevMax(c))]+(sevMax(c)>=2?' blanqueada':' tocada'));
+ if(eMax(c)>0)f10.push('bordes con blanqueado');
+ if(c.surf>0)f10.push('marcas en superficie');
+ const psa=[
+  p('PSA 10',r.psa>=10,f10.length?'Falla: '+f10.join('; '):'Centrado y defectos dentro de lo exigido. La superficie hay que mirarla con luz rasante.'),
+  p('PSA 9',r.psa>=9,r.psa>=9?(r.psaC===9?'Entra por el frente hasta 60/40 y dorso hasta 90/10.':'Admite como mucho un defecto menor.'):`Falla: ${fr>60?'frente pasa de 60/40':'más de un defecto menor o un defecto visible'}`),
+  p('PSA 8',r.psa>=8,r.psa>=8?'Pocos defectos menores o desgaste leve de esquina.':'Falla: demasiados defectos o centrado peor que 65/35.')
+ ];
+ const bg=[
+  p('BGS Black Label 10',r.bl,r.bl?'Las cuatro subnotas en 10.':`Falla: ${sub[0]<10?`centrado ${fr}/${100-fr} (pide 50/50 y dorso 55/45)`:'una subnota no llega a 10'}`),
+  p('BGS Pristine 10',r.pr,r.pr?'Tres subnotas en 10 y una en 9.5.':`Falla: ${sub[0]<10?`el centrado debe ser 50/50 (tienes ${fr}/${100-fr})`:'faltan subnotas en 10'}`),
+  p('BGS 9.5',r.b95,r.b95?'Tres subnotas en 9.5 o más y la cuarta en 9 o más.':`Falla: ${sub[0]<9.5?`centrado ${fr}/${100-fr} (BGS 9.5 pide 55/45 o mejor)`:sub.filter(x=>x<9.5).length>1?'más de una subnota por debajo de 9.5':'una subnota está por debajo de 9'}`),
+  p('BGS 9',r.mn+.5>=9||r.b95||r.pr||r.bl,'Nota final como mucho un punto sobre la subnota más baja.')
+ ];
+ const mark=a=>{const i=a.findIndex(x=>x.ok);if(i>=0)a[i].best=true;return a};
+ return{psa:mark(psa),bg:mark(bg)};
+}
+/* ---------- SVG ---------- */
+function cardSVG(c,r,side,mode){
+ const W=250,H=350,T=28,s=side==='f'?c.f:c.b;
+ const mx=T*s.lr/100,mn=T-mx,mx2=T*s.tb/100,mn2=T-mx2;
+ const L=s.dir==='l'?mx:mn,Rr=T-L,Tp=s.dir==='l'?mx2:mn2,Bt=T-Tp;
+ const x=L,y=Tp,w=W-L-Rr,h=H-Tp-Bt;
+ const h1=c.hue[0],h2=c.hue[1];
+ const uid='g'+c.id+side;
+ let art='';
+ if(side==='f'){
+  art=`<defs><linearGradient id="${uid}a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${h1} 80% 62%)"/><stop offset="1" stop-color="hsl(${h2} 70% 28%)"/></linearGradient>
+  <linearGradient id="${uid}f" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".0"/><stop offset=".5" stop-color="#fff" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
+  <rect x="0" y="0" width="${W}" height="${H}" rx="14" fill="#f2d35b"/>
+  <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="5" fill="#fbf4dc"/>
+  <text x="${x+10}" y="${y+22}" font-size="15" font-weight="800" fill="#2a2208" font-family="system-ui">${c.nombre}</text>
+  <text x="${x+w-10}" y="${y+22}" font-size="12" font-weight="700" fill="#7a1f1f" text-anchor="end" font-family="system-ui">PS 90</text>
+  <rect x="${x+9}" y="${y+32}" width="${w-18}" height="${h*.5}" rx="4" fill="url(#${uid}a)"/>
+  <g transform="translate(${x+w/2},${y+32+h*.25})"><polygon points="0,-48 30,-10 18,44 -18,44 -30,-10" fill="#fff" fill-opacity=".85"/><polygon points="0,-48 30,-10 0,8 -30,-10" fill="#fff"/><polygon points="0,8 30,-10 18,44 0,44" fill="hsl(${h2} 60% 70%)" fill-opacity=".7"/>
+  <g fill="#fff"><circle cx="-62" cy="-30" r="3"/><circle cx="64" cy="20" r="2.4"/><circle cx="-50" cy="32" r="2"/><path d="M56 -40l3 8 8 3-8 3-3 8-3-8-8-3 8-3z"/></g></g>
+  <rect x="${x+9}" y="${y+32}" width="${w-18}" height="${h*.5}" rx="4" fill="url(#${uid}f)"/>
+  <text x="${x+10}" y="${y+h*.5+54}" font-size="9.5" fill="#4a3d10" font-family="system-ui" font-style="italic">Cristal · carta de ejemplo</text>
+  <g font-family="system-ui" font-size="10.5" fill="#2a2208"><text x="${x+12}" y="${y+h*.5+74}" font-weight="800">Destello</text><text x="${x+w-12}" y="${y+h*.5+74}" text-anchor="end" font-weight="800">40</text>
+  <text x="${x+12}" y="${y+h*.5+92}" font-weight="800">Prisma doble</text><text x="${x+w-12}" y="${y+h*.5+92}" text-anchor="end" font-weight="800">70</text></g>
+  <text x="${x+w/2}" y="${y+h-9}" font-size="8" text-anchor="middle" fill="#6b5c28" font-family="system-ui">${c.set} · ilustración ficticia</text>`;
+ }else{
+  art=`<defs><radialGradient id="${uid}r"><stop offset="0" stop-color="hsl(${h1} 70% 50%)"/><stop offset="1" stop-color="hsl(${h2} 60% 18%)"/></radialGradient></defs>
+  <rect x="0" y="0" width="${W}" height="${H}" rx="14" fill="#1b3a8c"/>
+  <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="5" fill="url(#${uid}r)" stroke="#f2d35b" stroke-width="2"/>
+  <g transform="translate(${x+w/2},${y+h/2})" fill="none" stroke="#fff" stroke-opacity=".55">
+  <circle r="26" stroke-width="3"/><circle r="52" stroke-width="2"/><circle r="80" stroke-width="1.5"/><circle r="110" stroke-width="1"/>
+  <polygon points="0,-34 34,0 0,34 -34,0" fill="#f5c84b" stroke="#fff" stroke-opacity=".9" stroke-width="2"/></g>
+  <text x="${x+w/2}" y="${y+h-14}" font-size="10" letter-spacing="3" text-anchor="middle" fill="#fff" fill-opacity=".8" font-family="system-ui">COLECCIÓN</text>`;
+ }
+ /* defectos reales dibujados */
+ let def='';
+ if(side==='f'||side==='b'){
+  const cr=[[0,0,1,1],[W,0,-1,1],[W,H,-1,-1],[0,H,1,-1]];
+  c.corners.forEach((sv,i)=>{if(sv>0&&side==='f'){const k=7*sv+3,[cx,cy,dx,dy]=cr[i];
+   def+=`<path d="M${cx} ${cy}l${dx*k} 0 ${-dx*k*.2} ${dy*k*.5} ${-dx*k*.1} ${dy*k*.5}-${dx*k*.2} ${dy*k*.2}z" fill="#fff"/>`}});
+  if(side==='b')c.corners.forEach((sv,i)=>{if(sv>0){const k=5*sv,[cx,cy,dx,dy]=cr[i];def+=`<path d="M${cx} ${cy}l${dx*k} 0 0 ${dy*k*.3}-${dx*k*.5} ${dy*k*.7}z" fill="#fff" fill-opacity=".85"/>`}});
+  const E=c.edges;
+  const dots=(n,fn)=>{let o='';for(let i=0;i<n;i++)o+=fn(i);return o};
+  if(side==='b'){
+   if(E.t)def+=dots(7,i=>`<rect x="${W-90+i*11}" y="0" width="${4+(i%3)}" height="2.5" fill="#fff"/>`);
+   if(E.r)def+=dots(6,i=>`<rect x="${W-2.5}" y="${8+i*10}" width="2.5" height="${4+(i%3)}" fill="#fff"/>`);
+  }
+  if(c.surf>0&&side==='f')def+=`<path d="M60 150l70 40M70 142l60 30" stroke="#fff" stroke-opacity=".6" stroke-width="1"/>`;
+ }
+ /* capas */
+ const mm=v=>(v*5/100).toFixed(1);
+ const lp=Math.round(L/T*100),rp=100-lp,tp=Math.round(Tp/T*100),bp=100-tp;
+ const ghost=side==='f'?{lr:55,tb:55}:{lr:75,tb:75};
+ const gx=T*(100-ghost.lr)/100,gy=gx;
+ const ovC=`<g class="ov ov-centrado"><rect x="${gx}" y="${gy}" width="${W-2*gx}" height="${H-2*gy}" fill="none" stroke="#35d49a" stroke-dasharray="4 3" stroke-width="1.4"/>
+  <text x="${W/2}" y="${H+13}" font-size="9" fill="#35d49a" text-anchor="middle" font-family="system-ui" font-weight="700">Marco del 10 (${side==='f'?'PSA 55/45':'PSA 75/25'})</text>
+  <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="#ff5a6e" stroke-width="1.6"/>
+  <g font-family="system-ui" font-size="9" font-weight="800" fill="#fff" stroke="#000" stroke-width=".4">
+  <text x="${L/2}" y="${H/2}" text-anchor="middle" transform="rotate(-90 ${L/2} ${H/2})">${lp}%</text>
+  <text x="${W-Rr/2}" y="${H/2}" text-anchor="middle" transform="rotate(-90 ${W-Rr/2} ${H/2})">${rp}%</text>
+  <text x="${W/2}" y="${Tp/2+3}" text-anchor="middle">${tp}%</text><text x="${W/2}" y="${H-Bt/2+3}" text-anchor="middle">${bp}%</text></g>
+  <text x="${W/2}" y="-4" font-size="10" fill="#fff" text-anchor="middle" font-family="system-ui" font-weight="800">${lp}/${rp} lados · ${tp}/${bp} arriba-abajo</text></g>`;
+ const pos=[[0,0],[W,0],[W,H],[0,H]];
+ const col=sv=>sv===0?'#35d49a':sv===1?'#ffb340':'#ff5a6e';
+ const ovE=`<g class="ov ov-esquinas">${pos.map((p,i)=>`<circle cx="${p[0]}" cy="${p[1]}" r="${22}" fill="${col(c.corners[i])}" fill-opacity=".18" stroke="${col(c.corners[i])}" stroke-width="2.5" ${c.corners[i]>=1&&mode.weak==='esquinas'?'class="pulse"':''}/>`).join('')}</g>`;
+ const eC=v=>col(v>=1?v:0);
+ const ovB=`<g class="ov ov-bordes" fill="none" stroke-width="5" stroke-linecap="round"><path d="M16 2.5H${W-16}" stroke="${eC(c.edges.t)}"/><path d="M${W-2.5} 16V${H-16}" stroke="${eC(c.edges.r)}"/><path d="M16 ${H-2.5}H${W-16}" stroke="${eC(c.edges.b)}"/><path d="M2.5 16V${H-16}" stroke="${eC(c.edges.l)}"/></g>`;
+ const ovS=`<g class="ov ov-superficie"><rect x="${x+9}" y="${y+32}" width="${w-18}" height="${h*.5}" fill="${c.surf?'#ff5a6e':'#35d49a'}" fill-opacity=".2" stroke="${c.surf?'#ff5a6e':'#35d49a'}" stroke-dasharray="4 3"/></g>`;
+ return `<svg viewBox="-6 -16 ${W+12} ${H+32}" role="img" aria-label="Carta ${side==='f'?'frente':'dorso'}">${art}${def}${ovC}${ovE}${ovB}${ovS}</svg>`;
+}
+/* ---------- UI ---------- */
+let st={card:'a',side:'f',mode:'freno'};
+const meter=(label,pct,ticks,max)=>{
+ const pos=v=>((v-50)/(max-50)*100).toFixed(1);
+ const zs=ticks.map(t=>pos(t[0]));
+ return `<div class="meter"><div class="mhead"><span>${label}</span><b>${pct}/${100-pct}</b></div>
+ <div class="track" style="--z1:${zs[1]}%;--z2:${zs[2]}%;--z3:${zs[zs.length-1]}%">${ticks.map(t=>`<div class="tick" style="left:${pos(t[0])}%"><span>${t[1]}</span></div>`).join('')}<div class="mark" style="left:${Math.min(pos(pct),99)}%"></div></div></div>`};
+function bars(c,r){
+ const w=weakIdx(r);
+ return FACT.map((f,i)=>{const v=r.subs[i];
+  const cls=v>=9.5?'on':v>=9?'mid':'low';
+  const cells=Array.from({length:10},(_,k)=>{const n=k+1;return n<=Math.floor(v)?`<i class="${cls}"></i>`:(n-v<1&&v%1?`<i class="half" style="--c:var(--${cls==='on'?'ok':cls==='mid'?'warn':'bad'})"></i>`:'<i></i>')}).join('');
+  return `<div class="bar ${i===w&&v<10?'weak':''}"><span>${f[2]} ${f[1]}${i===w&&v<10?'<span class="fren">FRENO</span>':''}</span><div class="seg10">${cells}</div><b>${v}</b></div>`}).join('');
+}
+function render(){
+ const c=CARDS.find(x=>x.id===st.card),r=calc(c),V=verdicts(c,r);
+ const wi=weakIdx(r),weak=FACT[wi][0];
+ const mode=st.mode==='freno'?weak:st.mode;
+ const why=whyList(c,r);
+ const perfecto=r.psa>=10&&r.bl;
+ const col=r.ap>=9.5?'var(--ok)':r.ap>=9?'var(--gold)':'var(--warn)';
+ const head=r.psa>=10?(r.bl?'Candidata a todo: ¡hasta Black Label!':'PSA 10 posible; BGS Black Label se escapa'):`Se queda en PSA ${r.psa}, no llega a 10`;
+ const sub=r.psa>=10?'Lo único que la separa de la perfección absoluta de BGS es una décima de centrado.':`El defecto más grave pone el techo: ${why[0]?why[0][1].toLowerCase():'detalles'}.`;
+ const tabs=[['freno','Ver el freno'],['centrado','Centrado'],['esquinas','Esquinas'],['bordes','Bordes'],['superficie','Superficie']];
+ const leg={centrado:'Verde discontinuo: el marco que necesitarías para el 10. Rojo: tu marco real.',esquinas:'Verde: esquina afilada · ámbar: roce · rojo: blanqueado visible.',bordes:'Verde: borde limpio · ámbar/rojo: blanqueado en ese borde.',superficie:'La foto cenital no ve rayones finos: usa luz rasante y mira inclinando.'}[mode];
+ const slab=(co,res,sub,rows)=>`<div class="slab"><div class="slabh"><span class="co">${co}</span><span class="res"><small>${sub}</small>${res}</span></div>${rows.map(v=>`<div class="vr ${v.ok?'ok':'no'} ${v.best?'best':''}"><span class="st">${v.ok?'✔':'✘'}</span><div><b>${v.n}${v.best?'<span class="tag">TU MEJOR OPCIÓN</span>':''}</b><small>${v.why}</small></div></div>`).join('')}</div>`;
+ const fT=[[50,'50 BGS 10'],[55,'55 PSA 10'],[60,'60 PSA 9'],[65,'65 PSA 8']],bT=[[55,'55 BGS BL'],[75,'75 PSA 10'],[90,'90 PSA 9']];
+ document.getElementById('app').innerHTML=`
+ <div class="panel hero"><div class="hrow">
+  <div class="score" style="--p:${r.ap*10};--c:${col}"><div><b>${r.ap.toFixed(1)}</b><small>nota aprox.</small></div></div>
+  <div><h3>${head}</h3><p>${sub}</p></div></div>
+  <div class="chips"><span class="chip g">PSA ${r.psa}</span><span class="chip g">BGS ${r.bgs}</span><span class="chip">rango ${Math.max(0,r.ap-.5).toFixed(1)}–${Math.min(10,r.ap+.5).toFixed(1)}</span></div>
+  <ul class="why">${why.length?why.map(x=>`<li><span class="ic">${x[0]}</span><div><b>${x[1]}.</b> ${x[2]}</div></li>`).join(''):'<li class="fine"><span class="ic">✔</span><div>Nada que le impida el 10 con lo que ve la foto.</div></li>'}</ul></div>
+
+ <div class="panel"><h2>Mira dónde se rompe</h2>
+  <div class="flip"><button data-side="f" aria-pressed="${st.side==='f'}">Frente</button><button data-side="b" aria-pressed="${st.side==='b'}">Dorso</button></div>
+  <div class="stage"><div class="cardwrap m-${mode}">${cardSVG(c,r,st.side,{weak})}</div></div>
+  <div class="tabs">${tabs.map(t=>`<button data-mode="${t[0]}" aria-pressed="${st.mode===t[0]}">${t[1]}</button>`).join('')}</div>
+  <div class="legend">${leg}</div></div>
+
+ <div class="panel"><h2>Centrado contra los umbrales</h2>
+  ${meter('Frente (lado mayor)',r.f,fT,70)}${meter('Dorso (lado mayor)',r.b,bT,95)}
+  <p class="note" style="margin-top:-4px">La flecha blanca es tu carta. Verde: dentro del 10 · ámbar/rojo: cada paso baja la nota. El centrado sale del corte de fábrica y no se puede mejorar.</p></div>
+
+ <div class="panel"><h2>La cadena: manda el eslabón más débil</h2>${bars(c,r)}
+  <p class="note">Subnotas estilo BGS (1–10). En PSA y BGS la nota final se parece mucho a la subnota más baja, no a la media.</p></div>
+
+ <h2 style="margin-top:4px">Veredicto por empresa</h2>
+ ${slab('PSA','PSA '+r.psa,'estimada',V.psa)}
+ ${slab('BGS',r.bgs,'estimada',V.bg)}
+ <div class="slab"><div class="sub4">${FACT.map((f,i)=>`<div class="${i===wi&&r.subs[i]<10?'w':''}">${f[1]}<b>${r.subs[i]}</b></div>`).join('')}</div></div>`;
+ document.querySelectorAll('[data-side]').forEach(b=>b.onclick=()=>{st.side=b.dataset.side;render()});
+ document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{st.mode=b.dataset.mode;render()});
+ document.getElementById('sel').innerHTML=CARDS.map(k=>`<button data-c="${k.id}" aria-pressed="${k.id===st.card}"><b>${k.id==='a'?'52/48':k.id==='b'?'58/42':'✦'}</b>${k.tag}</button>`).join('');
+ document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{st.card=b.dataset.c;st.mode='freno';st.side='f';render()});
+}
+render();
+</script>
+</body>
+</html>

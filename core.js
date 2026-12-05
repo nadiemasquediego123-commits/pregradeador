@@ -377,21 +377,37 @@ function sortPrintings(cards) {
 }
 
 // ---------- Requisitos por calificadora (PROVISIONALES) ----------
-// Cifras de fuentes de terceros: PSA y Beckett bloquean el acceso y no se pudieron verificar.
+// Origen: criterios/CRITERIOS.md (≈105 h de YouTube + TikTok/Instagram, 1444 afirmaciones,
+// dos auditorías). NO son textos oficiales: PSA, Beckett y CGC bloquean el acceso automático.
 // Cada calificadora tiene sus propios requisitos y NO se mezclan.
 // Porcentaje = lado mayor del centrado (50 = perfecto). Ej.: 55/45 => 55.
 
 const PSA_REQ = {
-  10: { frente: 55, trasero: 75, esquinas: 10, bordes: 10, superficie: 10 },
-  9:  { frente: 60, trasero: 90, esquinas: 9,  bordes: 9,  superficie: 9 },
-  8:  { frente: 65, trasero: 90, esquinas: 8,  bordes: 8,  superficie: 8 },
+  10: { frente: 55, trasero: 75, esquinas: 10, bordes: 10, superficie: 10 }, // consenso alto (17 canales frente, 12 dorso)
+  9:  { frente: 60, trasero: 90, esquinas: 9,  bordes: 9,  superficie: 9 },  // confianza media (dorso: baja)
+  8:  { frente: 65, trasero: 90, esquinas: 8,  bordes: 8,  superficie: 8 },  // confianza baja; 65 por prudencia (hay quien dice 70)
+};
+// PSA 9 admite como mucho UN defecto menor: si esquinas y bordes están ambos por debajo de 10,
+// se baja un punto más (consenso medio). La superficie no entra porque la foto no la confirma.
+
+// BGS: subnota de centrado + 3 subnotas. Etiquetas:
+//  Black Label 10 = 4 subnotas en 10 (consenso alto)
+//  Pristine 10 (dorada) = 3 en 10 y 1 en 9.5 (consenso medio)
+//  9.5 = 3 en 9.5 o más y la cuarta en 9 o más (consenso medio; centrado 55/60 es estimación prudente)
+//  9 = centrado 60/65 (provisional: las fuentes no dan cifra)
+// La app no mide medios puntos: una subnota "9" de la foto representa 9 o 9.5.
+const BGS_REQ = {
+  black:      { frente: 50, trasero: 55 },  // dorso con confianza baja
+  pristine:   { frente: 50, trasero: 55 },  // se mantiene 50/55 por prudencia
+  nuevecinco: { frente: 55, trasero: 60 },  // estimación prudente, sin cifra en las fuentes
+  nueve:      { frente: 60, trasero: 65 },  // provisional
 };
 
-// BGS: Black Label 10 (4 subgrados en 10), Pristine/Gold 10 (3 en 10 y 1 en 9.5), BGS 9.
-const BGS_REQ = {
-  black:    { frente: 50, trasero: 55, sub: 10 },   // 50/50 frontal, 55/45 trasero (tabla proporcionada por el usuario, fuente no oficial verificada)
-  pristine: { frente: 50, trasero: 55, sub: 9.5 },  // frente 50/50 y dorso 55/45 (tabla proporcionada); 3 subgrados en 10 y 1 en 9.5 (regla previa, sin verificar)
-  nueve:    { frente: 60, trasero: 65, sub: 9 },
+// CGC (sin subnotas). Confianza baja o baja-media.
+const CGC_REQ = {
+  pristine: { frente: 50, trasero: 55 },  // en la práctica tolera ~55 de frente; dorso sin cifra en las fuentes
+  gema:     { frente: 55, trasero: 75 },  // Gem Mint 10
+  nueve:    { frente: 60, trasero: 90 },  // igual que PSA 9 (estimación)
 };
 
 // Peor valor entre frente y dorso para un subgrado (dorso puede faltar).
@@ -417,11 +433,14 @@ function gradePSA(sides) {
       esquinas: esq >= r.esquinas,
       bordes: bor >= r.bordes,
       superficie: sup >= r.superficie,
+      // PSA 9: como mucho un defecto menor entre esquinas y bordes.
+      unDefecto: g !== 9 || esq >= 10 || bor >= 10,
     };
   };
   const rows = (g) => {
     const c = cumple(g);
-    return [
+    const extra = g === 9 ? [{ criterio: 'Defectos menores', valor: (esq < 10 && bor < 10) ? 'esquinas y bordes' : 'uno o ninguno', requisito: 'PSA 9: como mucho uno', ok: c.unDefecto }] : [];
+    return [...extra,
       { criterio: 'Centrado frontal', valor: fc.toFixed(1) + '%', requisito: `≤ ${PSA_REQ[g].frente}% (lado mayor)`, ok: c.frente },
       { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : bc.toFixed(1) + '%', requisito: `≤ ${PSA_REQ[g].trasero}%`, ok: c.trasero },
       { criterio: 'Esquinas', valor: esq + '/10', requisito: `≥ ${PSA_REQ[g].esquinas}`, ok: c.esquinas },
@@ -440,7 +459,7 @@ function gradePSA(sides) {
     confirmado,
     techo,
     filas: rows(techo === 10 ? 10 : (confirmado || 8)),
-    nota: 'Los requisitos de PSA son provisionales (fuentes de terceros). PSA no está verificado en su web oficial.',
+    nota: 'Requisitos provisionales: salen de ~105 h de videos de coleccionistas (ver criterios/CRITERIOS.md), no de la web oficial de PSA.',
   };
 }
 
@@ -456,25 +475,58 @@ function gradeBGS(sides) {
   // Pristine/Gold: tres subgrados en 10 y uno en 9 (que sería 9.5 en Beckett; la app no mide medios puntos).
   const tens = subs.filter(s => s === 10).length;
   const pristine = cent('pristine') && tens >= 2 && subs.every(s => s >= 9);
+  // BGS 9.5: centrado de 9.5 o más y, de las otras tres, al menos dos en 10 (≥ 9.5) y ninguna bajo 9.
+  const nuevecinco = cent('nuevecinco') && tens >= 2 && subs.every(s => s >= 9);
   const nueve = cent('nueve') && subs.every(s => s >= 9);
   const confirmado = nueve ? 9 : null;
-  const techo = black ? 10 : pristine ? 9.5 : confirmado;
+  const techo = black ? 10 : (pristine || nuevecinco) ? 9.5 : confirmado;
+  const etiqueta = black ? '10 Black Label' : pristine ? '10 Pristine (o 9.5)' : nuevecinco ? '9.5' : confirmado ? '9' : null;
   const filas = [
-    { criterio: 'Centrado frontal', valor: fc.toFixed(1) + '%', requisito: `Black ≤ ${BGS_REQ.black.frente}% · Pristine ≤ ${BGS_REQ.pristine.frente}% · 9 ≤ ${BGS_REQ.nueve.frente}%`, ok: fc <= BGS_REQ.nueve.frente },
-    { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : bc.toFixed(1) + '%', requisito: `Black ≤ ${BGS_REQ.black.trasero}% · Pristine ≤ ${BGS_REQ.pristine.trasero}% · 9 ≤ ${BGS_REQ.nueve.trasero}%`, ok: bc !== null && bc <= BGS_REQ.nueve.trasero },
-    { criterio: 'Esquinas (subgrado)', valor: subs[0] + '/10', requisito: 'Black: 10 · Pristine: 10 o 9.5 · 9: ≥ 9', ok: subs[0] >= 9 },
-    { criterio: 'Bordes (subgrado)', valor: subs[1] + '/10', requisito: 'Black: 10 · Pristine: 10 o 9.5 · 9: ≥ 9', ok: subs[1] >= 9 },
+    { criterio: 'Centrado frontal', valor: fc.toFixed(1) + '%', requisito: `Black/Pristine ≤ ${BGS_REQ.black.frente}% · 9.5 ≤ ${BGS_REQ.nuevecinco.frente}% · 9 ≤ ${BGS_REQ.nueve.frente}%`, ok: fc <= BGS_REQ.nueve.frente },
+    { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : bc.toFixed(1) + '%', requisito: `Black/Pristine ≤ ${BGS_REQ.black.trasero}% · 9.5 ≤ ${BGS_REQ.nuevecinco.trasero}% · 9 ≤ ${BGS_REQ.nueve.trasero}%`, ok: bc !== null && bc <= BGS_REQ.nueve.trasero },
+    { criterio: 'Esquinas (subgrado)', valor: subs[0] + '/10', requisito: 'Black: 10 · Pristine/9.5: 10 o 9.5 · 9: ≥ 9', ok: subs[0] >= 9 },
+    { criterio: 'Bordes (subgrado)', valor: subs[1] + '/10', requisito: 'Black: 10 · Pristine/9.5: 10 o 9.5 · 9: ≥ 9', ok: subs[1] >= 9 },
     { criterio: 'Superficie (subgrado)', valor: subs[2] + '/10', requisito: 'Black: 10 (solo lo confirmas tú a simple vista) · 9: ≥ 9', ok: subs[2] >= 9 },
   ];
   return {
     nombre: 'Beckett (BGS)',
     confirmado,
     techo,
+    etiqueta,
     filas,
-    nota: 'Los requisitos de Beckett son provisionales (fuentes de terceros). La regla de 9.5 no se puede medir con medios puntos: se marca como “posible 9.5” y lo revisas tú.',
+    nota: 'Requisitos provisionales (videos de coleccionistas, no la web de Beckett). La final suele quedar como mucho medio punto o un punto sobre la subnota más baja. La app no mide medios puntos: “9.5” es una posibilidad que revisas tú.',
+  };
+}
+
+function gradeCGC(sides) {
+  const f = sides.front, b = sides.back || null;
+  if (!f) return null;
+  const fc = Math.max(f.res.lr, f.res.tb);
+  const bc = b ? Math.max(b.res.lr, b.res.tb) : null;
+  const esq = worstSub(sides, 'esquinas'), bor = worstSub(sides, 'bordes'), sup = worstSub(sides, 'superficie');
+  const cent = (g) => fc <= CGC_REQ[g].frente && bc !== null && bc <= CGC_REQ[g].trasero;
+  const perfecta = esq === 10 && bor === 10;
+  const nueve = cent('nueve') && esq >= 9 && bor >= 9 && sup >= 9 && (esq >= 10 || bor >= 10);
+  const confirmado = nueve ? 9 : null;
+  const techo = cent('pristine') && perfecta ? 10 : cent('gema') && perfecta ? 10 : confirmado;
+  const etiqueta = cent('pristine') && perfecta ? '10 Pristine' : cent('gema') && perfecta ? '10 Gem Mint' : confirmado ? '9' : null;
+  const filas = [
+    { criterio: 'Centrado frontal', valor: fc.toFixed(1) + '%', requisito: `Pristine ≤ ${CGC_REQ.pristine.frente}% · Gem Mint ≤ ${CGC_REQ.gema.frente}% · 9 ≤ ${CGC_REQ.nueve.frente}%`, ok: fc <= CGC_REQ.nueve.frente },
+    { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : bc.toFixed(1) + '%', requisito: `Pristine ≤ ${CGC_REQ.pristine.trasero}% · Gem Mint ≤ ${CGC_REQ.gema.trasero}% · 9 ≤ ${CGC_REQ.nueve.trasero}%`, ok: bc !== null && bc <= CGC_REQ.nueve.trasero },
+    { criterio: 'Esquinas', valor: esq + '/10', requisito: '10: 10 · 9: ≥ 9', ok: esq >= 9 },
+    { criterio: 'Bordes', valor: bor + '/10', requisito: '10: 10 · 9: ≥ 9', ok: bor >= 9 },
+    { criterio: 'Superficie', valor: sup + '/10', requisito: '10: solo lo confirmas tú a simple vista · 9: ≥ 9', ok: sup >= 9 },
+  ];
+  return {
+    nombre: 'CGC',
+    confirmado,
+    techo,
+    etiqueta,
+    filas,
+    nota: 'Confianza baja: pocas fuentes dan cifras de CGC. Muchas devoluciones muestran que CGC tolera algo más de lo que dicen estos umbrales.',
   };
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, W, H };
+  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, W, H };
 }

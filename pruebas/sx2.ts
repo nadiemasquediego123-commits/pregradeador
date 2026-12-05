@@ -1,0 +1,1 @@
+for (const f of ["core.js", "app.js"]) { try { new Function(Deno.readTextFileSync(new URL("../" + f, import.meta.url))); console.log("OK sintaxis", f); } catch (e) { console.log("ERROR", f, e.message); } }

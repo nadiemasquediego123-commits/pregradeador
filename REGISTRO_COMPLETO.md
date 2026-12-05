@@ -1,0 +1,177 @@
+# Registro completo del trabajo (para continuar en otro chat)
+
+Este archivo describe cada paso realizado, los comandos, los resultados y los errores, en orden cronológico aproximado. Todo lo de abajo se hizo en la misma sesión de Claude Code en la computadora del usuario (Windows 11, Git Bash y PowerShell).
+
+---
+
+## 1. Proyecto de la app (pre-gradeador)
+
+### 1.1 Archivos principales
+| Archivo | Qué hace |
+|---|---|
+| `core.js` | Lógica pura: corrección de perspectiva, detección de bordes, análisis de centrado/esquinas/bordes/superficie, umbrales PSA y BGS, nota aproximada, consulta a la API de cartas. |
+| `app.js` | Interfaz (cámara, captura, arrastrar esquinas y marco, buscador, resultados, exportar). |
+| `index.html` | Versión computadora. |
+| `movil.html` | Versión celular (también instalable como app). |
+| `manifest.json` | Configuración de app instalable (arranca en `movil.html`). |
+| `README.md` | Notas de privacidad, uso y requisitos provisionales. |
+| `worker/index.js` | Worker de Cloudflare para análisis con IA (NO desplegado). |
+| `worker/wrangler.toml` | Configuración del Worker (origen permitido, sin clave). |
+| `ESTADO.md` | Resumen corto (creado antes de este registro). |
+| `REGISTRO_COMPLETO.md` | Este archivo. |
+
+### 1.2 Repositorio y publicación
+- Repositorio: `github.com/nadiemasquediego123-commits/pregradeador` (público, rama `main`).
+- GitHub Pages activo. Comprobado con HTTP 200:
+  - `https://nadiemasquediego123-commits.github.io/pregradeador/` (computadora)
+  - `https://nadiemasquediego123-commits.github.io/pregradeador/movil.html` (celular)
+- Commits relevantes (en orden):
+  - `7449179` primer commit (lote, PSA y Beckett por separado, buscador).
+  - `9ea6d25` encuadre completo, detección y esquinas arrastrables, buscador con reintentos, nota aproximada.
+  - `19a966e` Worker de IA (sin desplegar).
+  - `9cb9c25` BGS Black Label 10: frente 50/50 y dorso 55/45.
+  - `d78e44e` BGS Pristine 10: frente 50/50 (antes 55).
+- Git avisó repetidamente: "LF will be replaced by CRLF". Es solo un aviso de finales de línea, no un error.
+
+### 1.3 Umbrales de calificación (todos PROVISIONALES)
+- **PSA 10:** frente ≤55 (lado mayor del centrado), dorso ≤75; esquinas, bordes y superficie = 10.
+- **PSA 9:** frente ≤60, dorso ≤90; subnotas ≥9.
+- **PSA 8:** frente ≤65, dorso ≤90; subnotas ≥8.
+- **BGS Black Label 10:** frente ≤50, dorso ≤55; las 4 subnotas en 10. Origen: tabla que el usuario pegó, NO verificada.
+- **BGS Pristine 10:** frente ≤50, dorso ≤55; 3 subnotas en 10 y 1 en 9.5 (regla previa de terceros, NO verificada). Origen de centrado: tabla que el usuario pegó.
+- **BGS 9:** frente ≤60, dorso ≤65; subnotas ≥9.
+- **Nota aproximada (estilo CardGrader):** fórmula propia, sin calibrar: centrado 30 %, esquinas 25 %, bordes 25 %, superficie 20 %; no puede superar la peor medida + 1.5.
+- **PSA y Beckett oficiales:** las páginas devuelven HTTP 403 a cualquier acceso automático (probado con WebFetch, con subagentes web-fetch y con búsquedas). No se pudo leer su texto oficial.
+
+### 1.4 Pruebas (scripts en Deno, en la carpeta temporal de la sesión)
+Carpeta: `C:\Users\nadie\AppData\Local\Temp\claude\7776430b018cfcb9\0e68d21f-cd4a-4404-bec3-46f91b8907e0\scratchpad\`
+- `prueba.ts` (12 pruebas): perspectiva, detección, calificación básica. Pasan.
+- `prueba_calif.ts` (9 pruebas): calificación PSA/BGS. Pasan después de actualizar el caso F (Pristine ahora exige 50/50 de frente).
+- `prueba_aprox.ts` (8 pruebas): nota aproximada. Pasan.
+- `prueba_enc.ts`: detección y buscador; la parte con la API falla a ratos por HTTP 500 de pokemontcg.io.
+- `prueba_worker.ts`: validación del Worker con SDK simulado (405, 403, 400, 502 controlado, CORS, 204). Pasan.
+- `sx2.ts`: chequeo de sintaxis de `core.js` y `app.js`. Pasa.
+
+**Nota de honestidad:** en el commit `d78e44e` subí el cambio de Pristine ANTES de correr `prueba_calif.ts`. Esa prueba falló y luego la actualicé (no el código). La prueba no está en el repositorio.
+
+### 1.5 Lo que NO está probado
+- Cámara real, arrastres táctiles y detección de carta en un celular o navegador real.
+- Precisión de la nota con cartas reales. Hace falta calibrar con cartas de nota conocida (PSA/BGS).
+- Worker de IA: no desplegado, no probado contra la API real.
+
+---
+
+## 2. Investigación de gradeo en YouTube (skill de criterios)
+
+### 2.1 Herramientas instaladas
+- `yt-dlp` 2026.11.23 vía `python -m pip install --user yt-dlp`.
+- Node.js v26.14.0 y npm 11.21.3 vía `winget install --id OpenJS.NodeJS.LTS -e --silent` (el usuario autorizó instalar).
+- Playwright instalado globalmente (`npm install -g playwright`) y Chromium (`npx playwright install chromium`, versión chromium-headless-shell 1255). No se ha abierto ninguna sesión.
+- Ya existían: Python, ffmpeg, Deno.
+- No hay `yt-dlp` en PATH como comando: se usa `python -m yt_dlp`.
+
+### 2.2 Búsqueda de videos
+Consultas de búsqueda con `yt-dlp ytsearch40:` (40 resultados por consulta):
+1. "pokemon card grading PSA 10 centering"
+2. "pokemon pre-grading centering corners edges surface"
+3. "BGS 9.5 10 pokemon card grading explained"
+4. "pokemon card grading PSA 9 vs 10 why"
+5. "beckett BGS pokemon grading review"
+6. "pokemon card grading tips psa submission"
+
+Resultado: videos ≥15 min = **66 videos, 24,5 horas**. Lista guardada en `C:\Users\nadie\subs_test\lista.json` (id, canal, duración, título). Archivo de IDs: `C:\Users\nadie\subs_test\ids.txt`.
+
+Canales con más videos en la lista: Legend of Luke (7), Fredy Cards (4), Rattle Pokemon, Houndooms House, Slabnomics, Sports Card Investor, Pokemon Classics (2 cada uno), y otros con 1.
+
+### 2.3 Subtítulos
+- Comando que funcionó (autorizado por el usuario, descarga desde GitHub del componente remoto de YouTube):
+  ```
+  python -m yt_dlp --remote-components ejs:github --skip-download --write-auto-subs --sub-langs "en.*" --sub-format vtt --sleep-subtitles 3 --ignore-errors -a ../ids.txt -o "%(channel)s_%(id)s.%(ext)s"
+  ```
+  Ejecutado dentro de `C:\Users\nadie\subs_test\subs`.
+- Antes, el comando sin `--remote-components` no bajó subtítulos. El clasificador de permisos bloqueó la primera vez el comando con `--remote-components`; el usuario lo autorizó explícitamente y se ejecutó.
+- Resultado: **65 de 66 videos con subtítulos** en inglés; **117 archivos .vtt** en `C:\Users\nadie\subs_test\subs`. Horas cubiertas: **22,3 de 24,5**. El video que faltó no tiene subtítulos disponibles.
+- Errores: 429 "Too Many Requests" en 18 subtítulos en inglés y en el español (no se descarga español por ahora).
+- Advertencia repetida: "impersonation target not available". No afecta la descarga de subtítulos.
+
+### 2.4 Lo que falta para 100 horas
+- Faltan **~78 horas**. Solución: recorrer canales completos (listas de uploads), no solo búsquedas. Canales candidatos: Legend of Luke, Fredy Cards, Slabnomics, Sports Card Investor, Pokemon Classics, Rattle Pokemon, Houndooms House, Oyama's Trading, JayKetchumTCG, PSA Official, Cameron Walker, Above Average Tcg, Boston Card Hunter, Billion Beri Crew.
+- Hay que obtener las URLs de cada canal (por ejemplo `https://www.youtube.com/@NombreCanal/videos`) y repetir el proceso.
+- Pausas de 3 s entre subtítulos para evitar 429.
+
+### 2.5 TikTok e Instagram
+- Pendiente. Playwright está listo. El usuario dijo que va a usar su propia sesión; no debo manejar sus credenciales. Hay que abrir una ventana de Playwright (con Chromium) para que el usuario inicie sesión manualmente, y luego leer textos públicos de los perfiles elegidos.
+- No se ha hecho ningún acceso a TikTok ni a Instagram.
+
+### 2.6 Búsquedas web de criterios (WebSearch, no oficiales)
+- PSA 10 vs PSA 9 (centrado 55/45 y 60/40, dorso 75/25 y 90/10; diferencia: PSA 9 permite un defecto menor). Fuente principal: cardgrade.io, cardcenteringcalculator.com.
+- BGS Black Label, Pristine y Gold: requisitos por subnotas; CardGrade da 10: centrado frente 50/50 a 55/45 y dorso 50/50 a 60/40; 9.5: frente 55/45 a 60/40, dorso 60/40 a 65/35. No confirmado en Beckett.
+- Cardlines: un 9.5 con subnotas 9.5, 9.5, 9.0, 9.0 suele quedar en 9.0.
+- Ninguna búsqueda dio la lista oficial de PSA o Beckett.
+
+---
+
+## 3. Lo que el usuario pidió (en orden) y su estado
+
+| # | Pedido | Estado |
+|---|---|---|
+| 1 | App para pre-gradear cartas Pokémon, en computadora y celular, con lote de frente y dorso | Hecho (sin probar en navegador real) |
+| 2 | Captura sin recorte y arrastrar esquinas | Hecho |
+| 3 | Buscador tipo PriceCharting | Hecho (depende de la API, que a veces responde 500) |
+| 4 | Nota aproximada estilo CardGrader, con decimales | Hecho (fórmula propia, sin calibrar) |
+| 5 | IA de análisis de fotos | Worker creado, no desplegado. El usuario pidió algo gratis, así que no se desplegó. |
+| 6 | Skill de criterios de gradeo con 100 h de YouTube, TikTok e Instagram | En curso: 22,3 h de 100 h en YouTube. TikTok/IG pendiente. |
+| 7 | Workflow con Opus orquestando y Sonnet ejecutando, auditorías Opus ×2 | No iniciado. Va después de tener el material. |
+| 8 | Diseñadores (creativo, UI, UX) con prototipos por etapa | No iniciado. |
+| 9 | Aprobación del usuario en cada etapa | Pendiente (se hará al cerrar cada etapa). |
+
+---
+
+## 4. Cómo seguir (en orden)
+
+1. **Terminar subtítulos hasta ~100 h.**
+   - Obtener la URL de cada canal de la lista de la sección 2.4.
+   - Listar sus videos (`python -m yt_dlp --flat-playlist --dump-json URL`), filtrar por duración (≥15 min) y bajar subtítulos en inglés con el comando de la sección 2.3 (con pausas).
+   - Llevar la suma de horas hasta 100 (usar `lista.json` como plantilla).
+2. **Convertir los .vtt a texto** (quitar tiempos y duplicados) para que se puedan leer en un workflow.
+3. **TikTok e Instagram:** abrir Playwright con Chromium en modo visible; el usuario inicia sesión a mano; luego leer los perfiles elegidos (solo texto público).
+4. **Workflow de investigación** (con `Workflow`, autorizado una vez): Opus orquesta, Sonnet ejecuta lecturas por fuente. Salida: criterios por medida (centrado, esquinas, bordes, superficie), con la fuente de cada uno.
+5. **Auditoría Opus** y luego **segunda auditoría Opus**, sobre el documento de criterios.
+6. **Diseñadores** (creativo, UI, UX): cada uno crea un prototipo o mock-up de cómo se vería el criterio en la app. El usuario elige.
+7. **Aprobación del usuario** en cada etapa antes de avanzar.
+8. **Aplicar a la app:** actualizar umbrales en `core.js`, correr las pruebas (sección 1.4) y subir a GitHub.
+
+---
+
+## 5. Pendientes técnicos concretos
+- Desplegar el Worker de IA solo si el usuario decide pagar (hoy no).
+- Calibrar la nota aproximada con 5–10 cartas de nota real (PSA o BGS) que el usuario aporte.
+- Probar la app en un navegador real y en un celular.
+- Obtener el texto oficial de PSA y Beckett (bloqueado con 403): copia manual del usuario o capturas.
+- El error de API de pokemontcg.io (HTTP 500 a ratos): ya hay reintentos, pero si persiste conviene un respaldo.
+
+---
+
+## 6. Sesión del 4-5 de diciembre de 2026 (trabajo autónomo)
+
+### 6.1 Material reunido
+- **YouTube:** 282 transcripciones, **≈105 h**, 1,15 millones de palabras (`C:\Users\nadie\subs_test\texto\`). Se añadieron 218 videos de 20 canales (filtro: título de gradeo, 15 min a 3 h, máx. 7 h por canal). Solo falló 1 video (solo para miembros).
+- **TikTok:** 101 videos de 10 búsquedas (subtítulos automáticos + descripción), ≈114 min (`texto_tiktok\_todos_tiktok.txt`). La búsqueda pidió un captcha que resolvió el usuario.
+- **Instagram:** 166 publicaciones encontradas; se leyeron 42 y solo 7 tenían criterios (el resto era publicidad). Resumen en `subs_test\instagram\instagram_relevantes.md`.
+- Whisper/faster-whisper no se pudo usar: Windows bloquea la DLL de `av` (control de aplicaciones). No hizo falta.
+
+### 6.2 Análisis (workflow, 31 agentes, 0 errores)
+- 25 agentes Sonnet extrajeron **1444 afirmaciones** con fuente y cita → `criterios/evidencia.json`.
+- Opus sintetizó `criterios/CRITERIOS.md`; dos auditorías Opus independientes lo corrigieron (secciones "Auditoría 1" y "Auditoría 2" al final).
+- Tres diseñadores (creativo, UI, UX) hicieron prototipos: `prototipos/creativo.html`, `ui.html`, `ux.html`. Revisados en el navegador a 375 px, sin errores.
+
+### 6.3 Conclusiones para la app
+- Los umbrales actuales de PSA 10/9/8 y BGS Black Label/Pristine/9 **coinciden con la evidencia**: no se cambiaron.
+- **Añadido:** BGS 9.5 (centrado 55/60, estimación prudente), CGC (Pristine 50/55, Gem Mint 55/75, 9 60/90) y la regla de PSA 9 "como mucho un defecto menor" (esquinas y bordes ambos bajo 10 → no confirma 9).
+- BGS muestra la etiqueta (10 Black Label, 10 Pristine, 9.5, 9). TAG no se añadió (confianza baja).
+- Nada está verificado en las webs oficiales.
+
+### 6.4 Código y pruebas
+- Rama `criterios-youtube` (no se tocó `main`, que es la que publica GitHub Pages).
+- Pruebas ahora dentro del repo, en `pruebas/` (`deno run --allow-read pruebas/prueba_calif.ts`, etc.). Pasan todas: sintaxis, 12 de detección, 21 de calificación, 8 de nota aproximada.
+- Prueba en navegador real (local): la app carga sin errores y muestra los paneles PSA, BGS y CGC. Cámara real y celular siguen sin probar.

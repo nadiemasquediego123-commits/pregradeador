@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="es"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Resultados - Pre-gradeador (prototipo UI)</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#111;--c1:#1b1b1b;--c2:#242424;--ln:#333;--tx:#eee;--mu:#9a9a9a;--ok:#22c55e;--wa:#fbbf24;--ko:#ef4444;--ac:#3b82f6;--psa:#60a5fa;--bgs:#f59e0b}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.35 system-ui,sans-serif;padding:10px 10px 40px;max-width:480px;margin:0 auto}
+h1{font-size:18px;margin:4px 0 2px}h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--mu);margin:0 0 8px;font-weight:700}
+.warn{color:var(--wa);font-size:12px;margin:0 0 10px}
+.card{background:var(--c1);border-radius:14px;padding:12px;margin-bottom:10px}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px}
+.seg button,.tog button{background:var(--c2);color:var(--mu);border:1px solid var(--ln);border-radius:10px;padding:10px 4px;font-size:13px;font-weight:600;line-height:1.2}
+.seg button.on,.tog button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+.tog{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px}
+.hero{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.hero div{border-radius:12px;padding:10px;background:var(--c2)}
+.hero small{display:block;color:var(--mu);font-size:12px}
+.hero b{font-size:34px;font-weight:800;display:block;line-height:1.05;margin:2px 0}
+.hero .p{border-top:3px solid var(--psa)}.hero .b{border-top:3px solid var(--bgs)}
+.hero span{font-size:13px}
+.cardsvg{display:block;margin:0 auto;width:60%;max-width:230px;height:auto}
+.legend{display:flex;gap:10px;justify-content:center;font-size:12px;color:var(--mu);margin-top:6px;flex-wrap:wrap}
+.meas{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.m{background:var(--c2);border-radius:12px;padding:10px}
+.m small{color:var(--mu);font-size:12px;display:block}
+.m b{font-size:20px;display:block;margin:2px 0}
+.m i{font-style:normal;font-size:12px}
+.tag{display:inline-block;border-radius:999px;padding:2px 8px;font-size:12px;font-weight:700}
+.t-ok{background:#14532d;color:#86efac}.t-wa{background:#5a4208;color:#fde68a}.t-ko{background:#5f1d1d;color:#fca5a5}
+.bar{margin:6px 0 16px}
+.bar .hd{display:flex;justify-content:space-between;align-items:baseline;font-size:14px;margin-bottom:4px}
+.bar .hd b{font-size:15px}
+.track{position:relative;height:16px;border-radius:8px;overflow:hidden;background:linear-gradient(90deg,#14532d 0,#14532d 20%,#3f6212 20%,#3f6212 40%,#78350f 40%,#78350f 60%,#5f1d1d 60%)}
+.rail{position:relative;height:22px;font-size:10px;color:var(--mu)}
+.rail span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.rail span:before{content:"";position:absolute;left:50%;top:-3px;height:5px;border-left:2px solid currentColor}
+.rail.psa span{color:var(--psa)}.rail.bgs span{color:var(--bgs)}
+.pin{position:absolute;top:-3px;width:4px;height:22px;background:#fff;border-radius:2px;transform:translateX(-50%);box-shadow:0 0 0 2px #000}
+.tk{position:absolute;top:0;height:16px;border-left:2px dashed rgba(255,255,255,.55)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border-radius:999px;padding:6px 10px;font-size:13px;font-weight:600;display:flex;gap:6px;align-items:center}
+.chip:before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.c-ok{background:#14532d;color:#86efac}.c-wa{background:#5a4208;color:#fde68a}.c-ko{background:#5f1d1d;color:#fca5a5}
+.subs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}
+.sub{background:var(--c2);border-radius:10px;padding:8px 2px;text-align:center}
+.sub small{display:block;font-size:11px;color:var(--mu)}.sub b{font-size:20px}
+.sub.low{outline:2px solid var(--wa)}
+.ver{list-style:none;margin:0;padding:0}
+.ver li{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--ln)}
+.ver li:first-child{border-top:0}
+.ic{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:800;color:#000}
+.ic.y{background:var(--ok)}.ic.n{background:var(--ko)}
+.ver b{font-size:15px}.ver small{display:block;color:var(--mu);font-size:12.5px;margin-top:1px}
+.co{font-weight:800;font-size:14px;margin:12px 0 2px}.co.p{color:var(--psa)}.co.b{color:var(--bgs)}
+.note{font-size:12px;color:var(--mu);margin:8px 0 0}
+</style></head><body>
+<h1>Resultados</h1>
+<p class="warn">Estimación orientativa, no reemplaza a PSA ni a BGS. Umbrales de fuentes no oficiales.</p>
+<div class="seg" id="sel"></div>
+
+<div class="card"><div class="hero" id="hero"></div></div>
+
+<div class="card"><h2>La carta</h2>
+ <div class="tog" id="tog"><button data-s="f" class="on">Frente</button><button data-s="d">Dorso</button></div>
+ <div id="svgbox"></div>
+ <div class="legend"><span>▮ margen medido</span><span style="color:var(--ko)">● defecto</span></div>
+</div>
+
+<div class="card"><h2>Centrado (lado mayor)</h2><div class="meas" id="meas"></div><div style="margin-top:14px" id="bars"></div>
+ <p class="note">Barra: verde = nota alta, rojo = nota baja. Marcas punteadas = umbrales. Manda el eje peor centrado.</p></div>
+
+<div class="card"><h2>Esquinas, bordes y superficie</h2><div class="chips" id="chips"></div>
+ <div class="co b" style="margin-top:14px">Subnotas BGS estimadas</div><div class="subs" id="subs"></div></div>
+
+<div class="card"><h2>Veredicto por empresa</h2><div id="ver"></div>
+ <p class="note">PSA: manda la peor medida. BGS: nota final = subnota más baja + 0.5 (prudente). Fiabilidad real del pregradeo: ~50%.</p></div>
+
+<script>
+// ---- datos de ejemplo ----
+const CARDS=[
+ {n:"Casi perfecta",f:{lr:[51,49],tb:[50,50]},d:{lr:[52,48],tb:[51,49]},
+  corners:[0,0,0,0],edges:{f:0,d:0},surf:0,defs:[]},
+ {n:"Centrado 58/42",f:{lr:[58,42],tb:[52,48]},d:{lr:[60,40],tb:[54,46]},
+  corners:[0,0,0,0],edges:{f:0,d:0},surf:0,defs:[]},
+ {n:"Esquina blanqueada",f:{lr:[54,46],tb:[53,47]},d:{lr:[55,45],tb:[52,48]},
+  corners:[0,1,0,0],edges:{f:0,d:1},surf:0,defs:[]}
+];
+const CN=["sup. izq.","sup. der.","inf. der.","inf. izq."];
+const max=s=>Math.max(...s.lr,...s.tb);
+const PSAF=[[55,75,10],[60,90,9],[65,90,8],[70,90,7],[75,90,6],[80,90,5],[85,90,4]];
+function psaCen(f,d){for(const [a,b,g] of PSAF) if(f<=a&&d<=b) return g; return 3}
+function bgsCen(f,d){if(f<=50&&d<=55)return 10;if(f<=55&&d<=60)return 9.5;if(f<=60&&d<=65)return 9;return 8}
+function analyze(c){
+ const f=max(c.f),d=max(c.d),minor=[];
+ c.corners.forEach((v,i)=>v&&minor.push({t:"Esquina "+CN[i]+": blanqueado",s:"ko",k:"corner"}));
+ if(c.edges.d)minor.push({t:"Borde dorso: puntos blancos",s:"wa",k:"edge"});
+ const cen=psaCen(f,d);
+ const defG=minor.length===0?10:minor.length===1?9:minor.length<=3?8:7;
+ const psa=Math.min(cen,defG);
+ const cornerSub=c.corners.some(v=>v)?9:10, edgeSub=c.edges.d?9.5:10, surfSub=c.surf?9:10;
+ const subs=[bgsCen(f,d),cornerSub,edgeSub,surfSub];
+ const mn=Math.min(...subs), s=[...subs].sort((a,b)=>b-a);
+ const t10=subs.filter(x=>x===10).length, ge95=subs.filter(x=>x>=9.5).length;
+ let label,final=Math.min(mn+0.5,10);
+ if(t10===4){label="Black Label";final=10}
+ else if(t10===3&&mn===9.5){label="Pristine 10";final=10}
+ else if(ge95>=3&&mn>=9){label="9.5 Gem Mint (escala antigua)";final=9.5}
+ else label=String(final);
+ return {f,d,cen,defG,psa,subs,mn,final,label,minor,t10,ge95};
+}
+// ---- UI ----
+const $=id=>document.getElementById(id);
+let cur=0,side="f";
+CARDS.forEach((c,i)=>{const b=document.createElement("button");b.textContent=c.n;b.onclick=()=>{cur=i;render()};$("sel").appendChild(b)});
+document.querySelectorAll("#tog button").forEach(b=>b.onclick=()=>{side=b.dataset.s;render()});
+const tone=(v,a,b)=>v<=a?"ok":v<=b?"wa":"ko";
+
+function svgCard(c,r){
+ const W=250,H=350,B=34, s=c[side];
+ const L=B*2*s.lr[1]/100,R=B*2*s.lr[0]/100; // lado mayor a la izquierda
+ const T=B*2*s.tb[1]/100,Bo=B*2*s.tb[0]/100;
+ const x=L,y=T,w=W-L-R,h=H-T-Bo;
+ const dd=side==="f"?"#1d3b6e":"#7a1f1f";
+ let o=`<svg class="cardsvg" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
+ <rect width="${W}" height="${H}" rx="10" fill="#f4efe1"/>
+ <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${dd}"/>`;
+ if(side==="f"){o+=`<rect x="${x+8}" y="${y+8}" width="${w-16}" height="${h*0.5}" fill="#3b82f6" opacity=".55"/><circle cx="${x+w/2}" cy="${y+h*0.28}" r="${w*0.2}" fill="#fbbf24" opacity=".9"/>
+ <rect x="${x+8}" y="${y+h*0.58}" width="${w-16}" height="${h*0.36}" fill="#0f2a52"/><rect x="${x+16}" y="${y+h*0.64}" width="${w*0.5}" height="6" fill="#ddd" opacity=".7"/>`}
+ else o+=`<circle cx="${x+w/2}" cy="${y+h/2}" r="${w*0.33}" fill="#e5e7eb" opacity=".9"/><rect x="${x+w/2-w*.33}" y="${y+h/2-3}" width="${w*.66}" height="6" fill="#7a1f1f"/><circle cx="${x+w/2}" cy="${y+h/2}" r="${w*.09}" fill="#fff" stroke="#7a1f1f" stroke-width="5"/>`;
+ // margenes medidos
+ o+=`<g font-family="system-ui" font-size="11" font-weight="700" fill="#111">
+ <text x="${L/2}" y="${H/2}" text-anchor="middle">${s.lr[0]}</text>
+ <text x="${W-R/2}" y="${H/2}" text-anchor="middle">${s.lr[1]}</text></g>
+ <g stroke="#e11" stroke-width="1.5"><line x1="0" x2="${L}" y1="${H/2+8}" y2="${H/2+8}"/><line x1="${W-R}" x2="${W}" y1="${H/2+8}" y2="${H/2+8}"/>
+ <line x1="${W/2}" x2="${W/2}" y1="0" y2="${T}"/><line x1="${W/2}" x2="${W/2}" y1="${H-Bo}" y2="${H}"/></g>`;
+ // esquinas blanqueadas (frente y dorso)
+ const pos=[[6,6],[W-6,6],[W-6,H-6],[6,H-6]];
+ c.corners.forEach((v,i)=>{if(v)o+=`<circle cx="${pos[i][0]}" cy="${pos[i][1]}" r="9" fill="none" stroke="#ef4444" stroke-width="3"/><circle cx="${pos[i][0]}" cy="${pos[i][1]}" r="3" fill="#ef4444"/>`});
+ if(side==="d"&&c.edges.d)o+=`<line x1="${W/2-40}" x2="${W/2+40}" y1="${H-3}" y2="${H-3}" stroke="#ef4444" stroke-width="4" stroke-dasharray="3 4"/>`;
+ return o+"</svg>";
+}
+function bar(label,val,marks,min,maxv,cls,gradeTxt){
+ const p=v=>Math.max(0,Math.min(100,(v-min)/(maxv-min)*100));
+ const tk=marks.map(m=>`<div class="tk" style="left:${p(m[0])}%"></div>`).join("");
+ const rl=marks.map(m=>`<span style="left:${p(m[0])}%">${m[1]}</span>`).join("");
+ return `<div class="bar"><div class="hd"><span>${label}</span><b>${val}/${100-val} <span class="tag t-${gradeTxt[0]}">${gradeTxt[1]}</span></b></div>
+ <div class="track">${tk}<div class="pin" style="left:${p(val)}%"></div></div><div class="rail ${cls}">${rl}</div></div>`;
+}
+function render(){
+ const c=CARDS[cur],r=analyze(c);
+ [...$("sel").children].forEach((b,i)=>b.classList.toggle("on",i===cur));
+ document.querySelectorAll("#tog button").forEach(b=>b.classList.toggle("on",b.dataset.s===side));
+ $("hero").innerHTML=`<div class="p"><small>PSA estimado</small><b>${r.psa}</b><span>${r.psa===10?"Gem Mint":r.psa===9?"Mint":"Near Mint-Mint"}</span></div>
+ <div class="b"><small>BGS estimado</small><b>${r.final}</b><span>${r.label}</span></div>`;
+ $("svgbox").innerHTML=svgCard(c,r);
+ const f=r.f,d=r.d, ft=tone(f,55,60), dt=tone(d,75,90);
+ const w=(s)=>s==="ok"?"Bien":s==="wa"?"Justo":"Flojo";
+ $("meas").innerHTML=`<div class="m"><small>Frente</small><b>${f}/${100-f}</b><i class="tag t-${ft}">${w(ft)}</i></div>
+ <div class="m"><small>Dorso</small><b>${d}/${100-d}</b><i class="tag t-${dt}">${w(dt)}</i></div>`;
+ const g=(v,a,b)=>[tone(v,a,b),tone(v,a,b)==="ok"?"Bien":tone(v,a,b)==="wa"?"Justo":"Flojo"];
+ $("bars").innerHTML=
+  bar("Frente · PSA",f,[[55,"10"],[60,"9"],[65,"8"]],50,70,"psa",g(f,55,60))+
+  bar("Frente · BGS",f,[[50,"10"],[55,"9.5"],[60,"9"]],50,70,"bgs",g(f,50,60))+
+  bar("Dorso · PSA",d,[[75,"10"],[90,"9-4"]],50,90,"psa",g(d,75,90))+
+  bar("Dorso · BGS",d,[[55,"10"],[60,"9.5"],[65,"9"]],50,90,"bgs",g(d,55,65));
+ let ch=[];
+ c.corners.forEach((v,i)=>ch.push(v?`<span class="chip c-ko">Esquina ${CN[i]}: blanqueado</span>`:`<span class="chip c-ok">Esquina ${CN[i]}</span>`));
+ ch.push(c.edges.d?`<span class="chip c-wa">Borde dorso: puntos blancos</span>`:`<span class="chip c-ok">Bordes limpios</span>`);
+ ch.push(c.edges.f?``:`<span class="chip c-ok">Borde frente limpio</span>`);
+ ch.push(c.surf?`<span class="chip c-wa">Superficie: marcas</span>`:`<span class="chip c-ok">Superficie sin marcas</span>`);
+ $("chips").innerHTML=ch.join("");
+ const nm=["Centrado","Esquinas","Bordes","Superficie"];
+ $("subs").innerHTML=r.subs.map((v,i)=>`<div class="sub ${v===r.mn&&v<10?"low":""}"><small>${nm[i]}</small><b>${v}</b></div>`).join("");
+ const row=(ok,t,s)=>`<li><span class="ic ${ok?"y":"n"}">${ok?"✓":"✕"}</span><div><b>${t}</b><small>${s}</small></div></li>`;
+ const why10=[];
+ if(r.cen<10)why10.push(`centrado ${f}/${100-f} o dorso ${d}/${100-d} fuera de 55 y 75`);
+ if(r.minor.length)why10.push(r.minor.map(m=>m.t.toLowerCase()).join("; "));
+ const why9=[];if(r.cen<9)why9.push("centrado fuera de 60/90");if(r.minor.length>1)why9.push("más de un defecto menor");
+ const dTxt=(ok,w,okT)=>ok?okT:w.join(" · ");
+ const bl=r.t10===4,pr=r.t10===3&&r.mn===9.5;
+ const bWhy=[];if(r.subs[0]<10)bWhy.push(`centrado ${r.subs[0]} (frente ${f}>50 o dorso >55)`);if(r.subs[1]<10)bWhy.push(`esquinas ${r.subs[1]}`);if(r.subs[2]<10)bWhy.push(`bordes ${r.subs[2]}`);if(r.subs[3]<10)bWhy.push(`superficie ${r.subs[3]}`);
+ $("ver").innerHTML=`<div class="co p" style="margin-top:0">PSA</div><ul class="ver">
+ ${row(r.psa===10,"PSA 10",r.psa===10?"Sin defectos relevantes y centrado dentro de 55/75":"Falla: "+why10.join(" · "))}
+ ${row(r.psa>=9,"PSA 9",r.psa>=9?"Admite un solo defecto menor; centrado dentro de 60/90":"Falla: "+why9.join(" · "))}
+ ${row(r.psa>=8,"PSA 8",r.psa>=8?"Centrado dentro de 65/90":"Centrado o defectos por debajo")}</ul>
+ <div class="co b">BGS</div><ul class="ver">
+ ${row(bl,"Black Label",bl?"Cuatro subnotas en 10":"Falla: "+bWhy.join(" · "))}
+ ${row(bl||pr,"Pristine 10",bl||pr?"Tres 10 y un 9.5":"Necesita tres 10 y un 9.5; "+bWhy.join(" · "))}
+ ${row(r.ge95>=3&&r.mn>=9,"9.5 Gem Mint (escala antigua)",r.ge95>=3&&r.mn>=9?"Tres subnotas ≥9.5 y la cuarta ≥9":"Necesita tres ≥9.5 y la cuarta ≥9")}
+ ${row(r.mn>=8,"BGS 9",r.mn>=8?"Final ≤ subnota baja + 1":"Subnotas demasiado bajas")}</ul>`;
+}
+render();
+</script></body></html>

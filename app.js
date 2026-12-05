@@ -346,7 +346,7 @@ if (typeof document !== 'undefined') {
       <td>${esc(f.requisito)}</td>
       <td style="color:${f.ok ? '#22c55e' : '#ef4444'}"><strong>${f.ok ? 'Sí' : 'No'}</strong></td></tr>`).join('');
     const conf = g.confirmado === null ? 'Ninguna nota confirmada por la foto' : `${g.confirmado}`;
-    const techo = g.techo === null ? '—' : `${g.techo}`;
+    const techo = g.techo === null ? '—' : (g.etiqueta || `${g.techo}`);
     return `
       <p><strong>Confirmado por la foto:</strong> ${esc(conf)}<br>
          <strong>Techo posible:</strong> ${esc(techo)} <span class="muted">(si la superficie y los detalles que la foto no ve están perfectos)</span></p>
@@ -357,7 +357,7 @@ if (typeof document !== 'undefined') {
   function renderRes() {
     const c = cur();
     $('aprox').innerHTML = '';
-    if (!c) { $('gate').innerHTML = '<p>Crea una carta o elige una del buscador para empezar.</p>'; $('psa').innerHTML = ''; $('bgs').innerHTML = ''; $('defs').innerHTML = ''; return; }
+    if (!c) { $('gate').innerHTML = '<p>Crea una carta o elige una del buscador para empezar.</p>'; $('psa').innerHTML = ''; $('bgs').innerHTML = ''; if ($('cgc')) $('cgc').innerHTML = ''; $('defs').innerHTML = ''; return; }
     const ok = b => b ? '✔' : '✘';
     const lista = `<ul class="checks">
       <li>${ok(c.ident)} Carta identificada${c.ident ? ': ' + esc(identText(c.ident)) : ' (usa el buscador)'}</li>
@@ -365,12 +365,12 @@ if (typeof document !== 'undefined') {
       <li>${ok(c.sides.back)} Dorso capturado (obligatorio para PSA y Beckett)</li>
     </ul>`;
     const issues = [...(c.sides.front ? c.sides.front.quality.issues : []), ...(c.sides.back ? c.sides.back.quality.issues : [])];
-    if (!c.sides.front) { $('gate').innerHTML = `<p><strong>${esc(c.nombre)}</strong></p>${lista}`; $('psa').innerHTML = ''; $('bgs').innerHTML = ''; $('defs').innerHTML = ''; return; }
+    if (!c.sides.front) { $('gate').innerHTML = `<p><strong>${esc(c.nombre)}</strong></p>${lista}`; $('psa').innerHTML = ''; $('bgs').innerHTML = ''; if ($('cgc')) $('cgc').innerHTML = ''; $('defs').innerHTML = ''; return; }
     if (issues.length) {
       $('gate').innerHTML = `<p><strong>${esc(c.nombre)}</strong></p>${lista}
         <div class="big" style="color:#fbbf24">REPETIR FOTO</div>
         <ul>${issues.map(i => `<li>${esc(i.msg)}</li>`).join('')}</ul>`;
-      $('psa').innerHTML = ''; $('bgs').innerHTML = ''; $('defs').innerHTML = ''; return;
+      $('psa').innerHTML = ''; $('bgs').innerHTML = ''; if ($('cgc')) $('cgc').innerHTML = ''; $('defs').innerHTML = ''; return;
     }
     $('gate').innerHTML = `<p><strong>${esc(c.nombre)}</strong></p>${lista}`;
     const ap = approxScore(c.sides);
@@ -385,6 +385,7 @@ if (typeof document !== 'undefined') {
         <tr><td>Superficie</td><td>${p.superficie.toFixed(1)}</td></tr></table>`;
     $('psa').innerHTML = `<h4>PSA</h4>${gradeTable(gradePSA(c.sides))}`;
     $('bgs').innerHTML = `<h4>Beckett (BGS)</h4>${gradeTable(gradeBGS(c.sides))}`;
+    if ($('cgc')) $('cgc').innerHTML = `<h4>CGC</h4>${gradeTable(gradeCGC(c.sides))}`;
     const def = [];
     ['front', 'back'].forEach(k => {
       const s = c.sides[k];
@@ -431,15 +432,16 @@ if (typeof document !== 'undefined') {
       nombre: c.nombre, fecha: c.fecha, carta: c.ident || null,
       psa: c.sides.front ? gradePSA(c.sides) : null,
       beckett: c.sides.front ? gradeBGS(c.sides) : null,
+      cgc: c.sides.front ? gradeCGC(c.sides) : null,
     }));
     download('pregrade_lote.json', JSON.stringify(out, null, 2), 'application/json');
   };
   $('exportCsv').onclick = () => {
-    const head = ['nombre', 'fecha', 'PSA_confirmado', 'PSA_techo', 'BGS_confirmado', 'BGS_techo', 'centrado_frente_pct', 'centrado_dorso_pct'];
+    const head = ['nombre', 'fecha', 'PSA_confirmado', 'PSA_techo', 'BGS_confirmado', 'BGS_techo', 'CGC_confirmado', 'CGC_techo', 'centrado_frente_pct', 'centrado_dorso_pct'];
     const lines = cards.filter(c => c.sides.front).map(c => {
-      const p = gradePSA(c.sides), g = gradeBGS(c.sides);
+      const p = gradePSA(c.sides), g = gradeBGS(c.sides), k = gradeCGC(c.sides);
       const f = c.sides.front, b = c.sides.back;
-      return [c.nombre, c.fecha, p.confirmado ?? '', p.techo ?? '', g.confirmado ?? '', g.techo ?? '',
+      return [c.nombre, c.fecha, p.confirmado ?? '', p.techo ?? '', g.confirmado ?? '', g.techo ?? '', k.confirmado ?? '', k.techo ?? '',
         Math.max(f.res.lr, f.res.tb).toFixed(1), b ? Math.max(b.res.lr, b.res.tb).toFixed(1) : ''
       ].map(x => `"${String(x).replace(/"/g, '""')}"`).join(',');
     });
