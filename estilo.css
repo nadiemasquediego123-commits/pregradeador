@@ -99,7 +99,7 @@ input.plain { width: 100%; font: inherit; padding: 13px 14px; border-radius: 14p
 .shutter { width: 76px; height: 76px; border-radius: 50%; padding: 0; background: #fff; border: 6px solid var(--brand); margin: 14px auto 4px; display: block; box-shadow: var(--shadow); }
 .shutter:disabled { border-color: #ccc; }
 .file-btn { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--brand); font-weight: 650; padding: 12px; cursor: pointer; }
-#file { display: none; }
+#file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
 
 /* Avisos */
 .note { border-radius: 14px; padding: 12px 14px; font-size: 14px; display: flex; gap: 10px; align-items: flex-start; }

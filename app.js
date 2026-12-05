@@ -1485,22 +1485,71 @@ if (typeof document !== 'undefined') {
   $('otra').onclick = startScan;
   $('rehacerFrente').onclick = () => { const c = cur(); delete baseMem[c.id + ':front']; fz.width = 0; goStep(2); };
   $('rehacerDorso').onclick = () => { const c = cur(); delete baseMem[c.id + ':back']; fz.width = 0; goStep(3); };
-  $('file').onchange = e => {
-    const fl = e.target.files[0];
-    if (!fl || !cur()) return;
-    const im = new Image();
-    im.onload = () => {
-      stopCam();
+  // Subir desde la galería. En el iPhone: la cámara en vivo se apaga al tocar el botón (libera
+  // memoria y no se dispara sola al volver), la foto elegida se suelta del campo enseguida (si no,
+  // elegir la misma otra vez no avisa nada) y si no se puede abrir se dice y se vuelve a la cámara.
+  let eligiendoFoto = false, cargandoFoto = false;
+  const reanudarCamara = () => { if (step === 2 || step === 3) { if (!frozen && !stream && !cargandoFoto) startCam(); } };
+  $('file').closest('#modoCaptura').querySelector('label[for="file"]').addEventListener('click', () => {
+    if (cargandoFoto) return;
+    eligiendoFoto = true; stopCam(); camMsg('Elige la foto de la carta 🖼️');
+  });
+  // si se cierra la galería sin elegir nada, vuelve la cámara
+  const alVolver = () => {
+    if (!eligiendoFoto) return;
+    setTimeout(() => { if (eligiendoFoto && !cargandoFoto) { eligiendoFoto = false; camMsg(''); reanudarCamara(); } }, 1500);
+  };
+  window.addEventListener('focus', alVolver);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) alVolver(); });
+  $('file').addEventListener('cancel', () => { eligiendoFoto = false; camMsg(''); reanudarCamara(); });
+
+  function abrirImagen(fl) {
+    return new Promise((ok, no) => {
+      const url = URL.createObjectURL(fl), im = new Image();
+      const fin = () => setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const t = setTimeout(() => { im.onload = im.onerror = null; fin(); no(new Error('tarda')); }, 20000);
+      im.onload = () => { clearTimeout(t); fin(); im.width && im.height ? ok(im) : no(new Error('vacía')); };
+      im.onerror = () => { clearTimeout(t); fin(); no(new Error('formato')); };
+      im.decoding = 'async';
+      im.src = url;
+    }).catch(async err => {
+      // segundo intento por otra vía (algunos formatos los abre mejor createImageBitmap)
+      if (window.createImageBitmap) { try { return await createImageBitmap(fl, { imageOrientation: 'from-image' }); } catch (e) { } }
+      throw err;
+    });
+  }
+
+  $('file').onchange = async e => {
+    const fl = e.target.files && e.target.files[0];
+    e.target.value = '';              // soltar ya: así elegir la misma foto otra vez sí funciona
+    eligiendoFoto = false;
+    if (!fl) { reanudarCamara(); return; }
+    if (!cur() || cargandoFoto) return;
+    cargandoFoto = true;
+    stopCam();
+    camMsg('Abriendo tu foto… ⏳');
+    toast('Abriendo tu foto… ⏳');
+    try {
+      const im = await abrirImagen(fl);
+      const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
       // las fotos del teléfono (4000 px) se achican a 2000 px: el brillo holo y el ruido fino no
       // confunden la búsqueda y alcanza de sobra para medir (la carta queda de ~1500 px de alto)
-      const k = Math.min(1, 2000 / Math.max(im.width, im.height));
-      fz.width = Math.round(im.width * k); fz.height = Math.round(im.height * k);
+      const k = Math.min(1, 2000 / Math.max(iw, ih));
+      fz.width = Math.round(iw * k); fz.height = Math.round(ih * k);
       fctx.imageSmoothingEnabled = true; fctx.imageSmoothingQuality = 'high';
       fctx.drawImage(im, 0, 0, fz.width, fz.height);
+      if (im.close) im.close();
+      camMsg('Buscando la carta en tu foto… 🔎');
+      // dejar que se pinte el aviso antes del trabajo pesado
+      await new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));
       autoDetect(null, true);
-      e.target.value = '';
-    };
-    im.src = URL.createObjectURL(fl);
+    } catch (err) {
+      camMsg('');
+      toast(`${NOMBRE}, no pude abrir esa foto 😕 Prueba otra vez o elige otra.`);
+      reanudarCamara();
+    } finally {
+      cargandoFoto = false;
+    }
   };
 
   // Arranque.

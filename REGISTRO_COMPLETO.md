@@ -422,3 +422,21 @@ Cambios en la carta enderezada (`dibujarMarcoInterior`):
 - Debajo, una leyenda: canto de la carta · fin del borde · "comparo lo ancho del borde (amarillo) en cada lado".
 
 Probado en la app (vista de teléfono) con el dorso de Diego: 50 % / 50 % a los lados, 46 % arriba y 54 % abajo.
+
+## 23. v=29 — Subir fotos desde la galería sin fallar
+
+Diego contó que a veces la app no lo dejaba subir una foto, o que necesitaba 4 intentos o más. Causas en el código:
+- Si la foto no se podía abrir, no había `onerror`: no pasaba nada y no se avisaba.
+- El campo de archivo solo se vaciaba si la foto cargaba bien. Si fallaba, volver a elegir **la misma foto** no disparaba `change` en el iPhone, y por eso hacían falta varios intentos.
+- La cámara en vivo seguía encendida mientras se elegía en la galería: ocupaba memoria en el iPhone y podía tomar la foto sola al volver.
+- Mientras se procesaba la foto no aparecía ningún aviso, así que parecía que no había pasado nada.
+- `#file { display:none }`: se cambió a oculto visualmente, que es más seguro en Safari.
+
+Arreglo (app.js):
+- Al tocar "Subir una foto" se apaga la cámara. Si se cierra la galería sin elegir, la cámara vuelve sola (eventos `cancel`, `focus` y `visibilitychange`).
+- El campo se vacía en cuanto llega la foto.
+- `abrirImagen` usa `<img>` con `onerror` y un tope de 20 s; si falla, prueba con `createImageBitmap`.
+- Se muestran los avisos "Abriendo tu foto…" y "Buscando la carta en tu foto…". Si falla: "Diego, no pude abrir esa foto 😕…", y la cámara vuelve.
+- No se puede cargar una segunda foto mientras se procesa la primera.
+
+Probado en el navegador: un archivo roto da el aviso y no se traba; la misma foto del iPhone (3024×4032) subida dos veces seguidas se procesa las dos veces con el mismo marco. No pude probarlo en un iPhone real.
