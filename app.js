@@ -403,8 +403,9 @@ if (typeof document !== 'undefined') {
     const c = cur();
     if (!c || pts.length !== 4 || !fz.width) return;
     const data = fctx.getImageData(0, 0, fz.width, fz.height).data;
+    const pts0 = pts.map(p => [p[0], p[1]]);   // el recorte de la foto tal cual: todo se rehace desde aquí
     pts = procesar(c, side, data, fz.width, fz.height, pts, mesaColor);
-    if (side === 'front') fotoFrente[c.id] = { data, w: fz.width, h: fz.height, pts, mesa: mesaColor };
+    if (side === 'front') fotoFrente[c.id] = { data, w: fz.width, h: fz.height, pts, pts0, mesa: mesaColor, huella: huellaFoto(data), giro: false };
     if (fz.width) showFrozen();
     drawWarp();
   }
@@ -638,14 +639,31 @@ if (typeof document !== 'undefined') {
     if (tcgpImg[id]) return tcgpImg[id];
     let out = { low: null, high: null };
     try {
-      const det = await fetchJSON(`${TCGDEX}/cards/${encodeURIComponent(id)}`, 1);
+      const det = await fetchJSON(`${TCGDEX}/cards/${encodeURIComponent(id)}`, 2);
       const v = (det.variants_detailed || []).find(x => x.thirdParty && x.thirdParty.tcgplayer);
       if (v) { const b = 'https://tcgplayer-cdn.tcgplayer.com/product/' + v.thirdParty.tcgplayer; out = { low: b + '_200w.jpg', high: b + '_400w.jpg' }; }
-    } catch (e) { /* sin imagen */ }
+    } catch (e) { return out; }   // falló internet: no se guarda, la próxima vez se vuelve a intentar
     return (tcgpImg[id] = out);
   }
-  async function firmaDe(url) {
-    const im = new Image(); im.crossOrigin = 'anonymous'; im.src = url; await im.decode();
+  // Firma de la imagen oficial de una candidata: se guarda y, si no carga, se reintenta (antes, una
+  // imagen que tardaba dejaba la carta sin reconocer y el resultado cambiaba de una vez a otra)
+  const firmas = {};
+  function firmaDe(url) {
+    if (!firmas[url]) {
+      firmas[url] = (async () => {
+        let err;
+        for (let i = 0; i < 3; i++) {
+          try { return await firmaDe1(url); } catch (e) { err = e; await new Promise(r => setTimeout(r, 400 * (i + 1))); }
+        }
+        throw err;
+      })();
+      firmas[url].catch(() => { delete firmas[url]; });
+    }
+    return firmas[url];
+  }
+  async function firmaDe1(url) {
+    const im = new Image(); im.crossOrigin = 'anonymous'; im.src = url;
+    await Promise.race([im.decode(), new Promise((_, no) => setTimeout(() => no(new Error('lenta')), 12000))]);
     const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
     const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
     return quadSignature(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height, [[0, 0], [c.width, 0], [c.width, c.height], [0, c.height]]);
@@ -713,6 +731,24 @@ if (typeof document !== 'undefined') {
     (res[0].sim >= 0.42 && res.length >= 3 && res[0].punt - res[1].punt >= 0.15));
 
   async function reconocer(c) {
+    const foto = fotoFrente[c.id];
+    if (!foto) return;
+    // ¿esta misma foto ya se reconoció antes? entonces es esa carta, sin depender de internet ni del OCR
+    const ya = foto.huella && jget(HUELLAS, {})[foto.huella];
+    if (ya && ya.ident && !c.identManual) {
+      if (ya.giro !== !!foto.giro) girarFrente(c);
+      identEstado[c.id] = { st: 'ok', top: [{ ident: ya.ident }] };
+      fijarCarta(c, ya.ident, false);
+      pintarIdent();
+      return;
+    }
+    await reconocer1(c);
+    // si falló (una imagen que no cargó, internet lento), se intenta otra vez antes de rendirse
+    const e = identEstado[c.id];
+    if (e && e.st !== 'ok' && !c.identManual && !c.ident) await reconocer1(c);
+    if (c.id === curId && step === 4) renderResult();
+  }
+  async function reconocer1(c) {
     const foto = fotoFrente[c.id];
     if (!foto) return;
     identEstado[c.id] = { st: 'buscando' }; pintarIdent();
@@ -787,12 +823,15 @@ if (typeof document !== 'undefined') {
   function fijarCarta(c, id, aMano) {
     c.ident = id; c.nombre = identText(id); c.identManual = !!aMano;
     if (aMano) identEstado[c.id] = { st: 'ok', top: [{ ident: id }] };
+    recordarCarta(c);
     save(); pintarIdent();
     Promise.resolve(loadRef(c)).then(() => rehacerFrente(c));
   }
   function rehacerFrente(c) {
     const foto = fotoFrente[c.id], ref = refOf(c);
     if (!foto || !ref) return;
+    // siempre desde el recorte original de la foto: así la misma foto da siempre el mismo resultado
+    foto.pts = (foto.pts0 || foto.pts).map(p => [p[0], p[1]]);
     const m = matchReference(foto.data, foto.w, foto.h, foto.pts, ref.sig, foto.mesa || [30, 30, 30]);
     if (m && m.sim > 0.3) foto.pts = m.pts;
     foto.pts = procesar(c, 'front', foto.data, foto.w, foto.h, foto.pts, foto.mesa);
@@ -811,6 +850,23 @@ if (typeof document !== 'undefined') {
   function girarFrente(c) {
     const foto = fotoFrente[c.id]; if (!foto) return;
     foto.pts = [foto.pts[2], foto.pts[3], foto.pts[0], foto.pts[1]];
+    if (foto.pts0) foto.pts0 = [foto.pts0[2], foto.pts0[3], foto.pts0[0], foto.pts0[1]];
+    foto.giro = !foto.giro;
+  }
+  // Huella de la foto (mismos píxeles → misma huella) y la carta que ya se reconoció en ella: la
+  // misma foto se reconoce siempre igual, aunque internet o el OCR fallen la segunda vez.
+  function huellaFoto(d) {
+    let h = 2166136261;
+    const paso = Math.max(4, Math.floor(d.length / 200000) * 4 + 4);
+    for (let i = 0; i < d.length; i += paso) { h ^= d[i] + (d[i + 1] << 8) + (d[i + 2] << 16); h = Math.imul(h, 16777619) >>> 0; }
+    return d.length + ':' + h.toString(36);
+  }
+  const HUELLAS = 'pregrade_huellas';
+  function recordarCarta(c) {
+    const foto = fotoFrente[c.id]; if (!foto || !foto.huella || !c.ident) return;
+    const m = jget(HUELLAS, {}); m[foto.huella] = { ident: c.ident, giro: !!foto.giro, t: Date.now() };
+    const ks = Object.keys(m); if (ks.length > 300) ks.sort((a, b) => m[a].t - m[b].t).slice(0, ks.length - 300).forEach(k => delete m[k]);
+    localStorage.setItem(HUELLAS, JSON.stringify(m));
   }
   function pintarIdent() {
     const box = $('identBox'), c = cur();
@@ -1194,25 +1250,19 @@ if (typeof document !== 'undefined') {
     const q = encodeURIComponent(`${c.ident.name} ${c.ident.number} ${c.ident.setName}`);
     const ebay = extra => `https://www.ebay.com/sch/i.html?_nkw=${q}+${encodeURIComponent(extra)}&LH_Sold=1&LH_Complete=1`;
     // Los tres que importan: sin graduar, PSA 10 y BGS 10 Black Label
+    const pcUrl = `https://www.pricecharting.com/search-products?type=prices&q=${encodeURIComponent(c.ident.name + ' ' + c.ident.setName + ' ' + c.ident.number)}`;
+    // Sin cuentas ni claves: si no hay precio aquí, los enlaces abren las ventas reales de ese grado
     const grande = (g, titulo, emoji, sub) => {
-      const x = table[g], bloq = g !== 'Sin graduar' && !piKey();
+      const x = table[g];
+      const busca = g === 'Sin graduar' ? '' : g === 'BGS 10 Black Label' ? 'BGS 10 Black Label' : g;
       const pie = x ? (x.fuente === 'TCGplayer' ? 'precio de TCGplayer' : x.sales ? `${x.sales} venta${x.sales === 1 ? '' : 's'} reciente${x.sales === 1 ? '' : 's'}` : 'ventas recientes')
-        : bloq ? 'actívalo abajo 👇' : `sin ventas recientes · <a href="${ebay(g === 'Sin graduar' ? '' : g)}" target="_blank" rel="noopener">ver en eBay</a>`;
+        : `<a href="${ebay(busca)}" target="_blank" rel="noopener">ventas en eBay</a> · <a href="${pcUrl}" target="_blank" rel="noopener">PriceCharting</a>`;
       const chg = x && x.change != null ? ` <span class="chg ${x.change >= 0 ? 'up' : 'down'}">${x.change >= 0 ? '▲' : '▼'} ${Math.abs(x.change).toFixed(0)}%</span>` : '';
-      return `<div class="pbig${bloq ? ' bloq' : ''}${g === 'BGS 10 Black Label' ? ' negra' : ''}"><span class="pe">${emoji}</span><span class="pn">${titulo}</span>${sub ? `<span class="tiny">${sub}</span>` : ''}<strong>${x ? money(x.usd) : bloq ? '🔒' : '—'}</strong>${chg}<span class="tiny">${pie}</span></div>`;
+      return `<div class="pbig${g === 'BGS 10 Black Label' ? ' negra' : ''}"><span class="pe">${emoji}</span><span class="pn">${titulo}</span>${sub ? `<span class="tiny">${sub}</span>` : ''}<strong>${x ? money(x.usd) : `<a href="${ebay(busca)}" target="_blank" rel="noopener" style="font-size:.8em">Ver ventas ›</a>`}</strong>${chg}<span class="tiny">${pie}</span></div>`;
     };
     const otros = Object.keys(table).filter(g => !['Sin graduar', 'PSA 10', 'BGS 10 Black Label'].includes(g))
       .sort((x, y) => GRADES.indexOf(x) - GRADES.indexOf(y));
-    const keyForm = piKey()
-      ? `<details class="fine"><summary>Cambiar clave de PokeInvest</summary>
-          <div class="row"><input class="plain" id="piKey" placeholder="Pega tu clave aquí" value="${esc(piKey())}" autocomplete="off"><button id="piSave" style="flex:none;width:auto">Guardar</button></div></details>`
-      : `<div class="activar">
-          <p><strong>${NOMBRE}, activa PSA 10 y Black Label ✨</strong><br><span class="soft">Es gratis y se hace una sola vez (1 minuto). Los precios salen de ventas reales gracias a PokeInvest.</span></p>
-          <p class="paso"><span>1</span> Escribe tu correo y toca “Pedir clave”. Se abre una página con tu clave (empieza con <code>pk_live_</code>).</p>
-          <form class="row" action="https://www.pokeinvest.io/data-api/free" method="POST" target="_blank" rel="noopener"><input class="plain" type="email" name="email" required placeholder="tu@correo.com" autocomplete="email"><button type="submit" style="flex:none;width:auto">Pedir clave</button></form>
-          <p class="paso"><span>2</span> Cópiala y pégala aquí:</p>
-          <div class="row"><input class="plain" id="piKey" placeholder="pk_live_…" autocomplete="off"><button id="piSave" style="flex:none;width:auto">Guardar</button></div>
-          <p class="tiny">La clave queda guardada solo en este teléfono.</p></div>`;
+    const keyForm = '';
 
     box.innerHTML = `
       <div class="row" style="align-items:center"><h3>💰 Cuánto vale</h3>${vars.length > 1 ? `<select id="pVar" class="plain" style="flex:none;width:auto;padding:6px 8px">${vars.map((x, i) => `<option value="${i}"${i === st.variant ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>` : ''}</div>
@@ -1226,9 +1276,9 @@ if (typeof document !== 'undefined') {
         ${hist ? `<div class="chips" style="margin-top:6px">${RANGES.map(([l, d]) => `<button class="chipb sm${d === st.range ? ' on' : ''}" data-r="${d}">${l}</button>`).join('')}</div>` : ''}
         ${ch != null ? `<p style="margin:10px 0 4px"><span class="chg big ${ch >= 0 ? 'up' : 'down'}">${ch >= 0 ? '▲' : '▼'} ${Math.abs(ch).toFixed(1)}%</span> <span class="soft">en el periodo</span></p>` : ''}
         ${chartSvg(pts)}
-        ${!hist ? '<p class="tiny">Esta gráfica se va llenando sola: cada día que abres la carta se guarda su precio. Con la clave de PokeInvest ves el historial completo desde 2022.</p>' : ''}` : ''}
+        ${!hist ? '<p class="tiny">Esta gráfica se va llenando sola: cada día que abres la carta se guarda su precio.</p>' : ''}` : ''}
       ${keyForm}
-      <p class="tiny" style="margin-top:8px">Sin graduar: TCGplayer y Cardmarket vía TCGdex${graded || hist ? ' · Graduadas e historial: <a href="https://www.pokeinvest.io" target="_blank" rel="noopener">Prices by PokeInvest</a>' : ''} · <a href="https://www.pricecharting.com/search-products?type=prices&q=${encodeURIComponent(c.ident.name + ' ' + c.ident.setName + ' ' + c.ident.number)}" target="_blank" rel="noopener">Ver en PriceCharting</a>. Precios de referencia, cambian a diario.</p>`;
+      <p class="tiny" style="margin-top:8px">Sin graduar: TCGplayer y Cardmarket vía TCGdex${graded || hist ? ' · Graduadas e historial: <a href="https://www.pokeinvest.io" target="_blank" rel="noopener">Prices by PokeInvest</a>' : ''} · PSA 10 y BGS 10: ventas vendidas en <a href="${ebay('PSA 10')}" target="_blank" rel="noopener">eBay</a> y <a href="${pcUrl}" target="_blank" rel="noopener">PriceCharting</a>. Precios de referencia, cambian a diario.</p>`;
 
     if ($('pVar')) $('pVar').onchange = e => { st.variant = +e.target.value; st.grade = null; loadPrices(c); };
     box.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { st.grade = b.dataset.g; loadPrices(c); });
@@ -1417,18 +1467,51 @@ if (typeof document !== 'undefined') {
     const defs = [];
     ['front', 'back'].forEach(kk => { const s = c.sides[kk]; if (s) defects(s.res).forEach(x => defs.push({ lado: kk === 'front' ? 'Frente' : 'Dorso', ...x })); });
 
+    // ----- veredicto claro: ¿la mando o no? -----
+    const ie = identEstado[c.id];
+    const reconociendo = !c.ident && ie && ie.st === 'buscando';
+    const sinCarta = !c.ident && !reconociendo;
+    const notaDe = g => g.techo === null ? 'menos de 9' : (g.etiqueta || String(g.techo));
+    const partes = Object.entries(ap.partes).filter(([, v]) => v != null).sort((x, y) => x[1] - y[1]);
+    const nomParte = { centrado: 'el centrado', esquinas: 'las esquinas', bordes: 'los bordes', superficie: 'la superficie' };
+    const peor = partes[0];
+    const centF = Math.max(f.lr, f.tb), centD = d ? Math.max(d.lr, d.tb) : null;
+    const avisos = [];
+    if (centF > 55.5) avisos.push(`El centrado del frente (${ratio(centF)}) pasa el límite de PSA 10 (55/45).`);
+    else if (centF >= 53.5) avisos.push(`El centrado del frente (${ratio(centF)}) está cerca del límite de PSA 10 (55/45): con 1 punto más ya no sería 10.`);
+    if (centD != null && centD > 75) avisos.push(`El centrado del dorso (${ratio(centD)}) pasa el límite de PSA 10 (75/25).`);
+    const marcas = ['front', 'back'].flatMap(kk => (c.sides[kk] && c.sides[kk].marks) || []).filter(x => !/Centrado/.test(x.tipo || ''));
+    const malos = marcas.filter(x => x.sev === 'bad'), leves = marcas.filter(x => x.sev !== 'bad');
+    if (malos.length) avisos.push(`${malos.length} detalle${malos.length > 1 ? 's' : ''} que baja${malos.length > 1 ? 'n' : ''} la nota (mira “Dónde están los detalles”).`);
+    if (leves.length) avisos.push(`${leves.length} detalle${leves.length > 1 ? 's' : ''} leve${leves.length > 1 ? 's' : ''} por confirmar: míralo${leves.length > 1 ? 's' : ''} tú con una lámpara de lado.`);
+    const decision = { enviar: ['ok', '✅ Sí, la mandaría a gradear'], dudosa: ['mid', '🤔 Solo si te conviene un 9'], no: ['bad', '❌ No la mandaría'], falta: ['mid', '📷 Falta una foto'] }[rec.estado];
+    const veredicto = reconociendo
+      ? `<div class="box veredicto mid"><h3>Mi recomendación</h3><p><strong>Todavía estoy reconociendo tu carta…</strong> En unos segundos te doy la nota final: sin saber cuál es no puedo medir sus franjas con precisión.</p></div>`
+      : sinCarta
+        ? `<div class="box veredicto bad"><h3>Mi recomendación</h3><p><strong>No pude reconocer cuál carta es</strong>, así que no te doy una nota final: sin su imagen oficial las franjas y el blanqueado se miden mal y el número podría salir distinto cada vez.</p><p>Elígela arriba con <strong>“¿No es? Cambiar”</strong> o en el buscador, o repite la foto del frente con más luz y la carta entera.</p></div>`
+        : `<div class="box veredicto ${decision[0]}">
+            <h3>Mi recomendación</h3>
+            <div class="decision" style="color:${toneColor(decision[0])}">${decision[1]}</div>
+            <p>Nota que espero: <strong>PSA ${esc(notaDe(p))} · BGS ${esc(notaDe(b))} · CGC ${esc(notaDe(k))}</strong> <span class="soft">(general ${ap.nota.toFixed(1)}, entre ${ap.rango[0].toFixed(1)} y ${ap.rango[1].toFixed(1)})</span></p>
+            ${peor && peor[1] < 9.95 ? `<p>Lo que más le baja la nota: <strong>${nomParte[peor[0]] || peor[0]} (${peor[1].toFixed(1)})</strong>.</p>` : '<p>No vi nada que le baje la nota.</p>'}
+            ${avisos.length ? `<ul class="avisos">${avisos.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+            <p class="tiny">Es lo que se ve en tus fotos. Los rayones finos de la superficie no salen en foto: revísala con luz de lado antes de mandarla.</p>
+          </div>`;
+
     out.innerHTML = `
-      ${issues.length ? `<div class="note mid" style="margin-bottom:14px"><span>📷</span><div><strong>Alguna foto no salió bien</strong>, así que el resultado puede fallar.<br>${issues.map(esc).join('<br>')}</div></div>` : ''}
+      ${issues.length ?`<div class="note mid" style="margin-bottom:14px"><span>📷</span><div><strong>Alguna foto no salió bien</strong>, así que el resultado puede fallar.<br>${issues.map(esc).join('<br>')}</div></div>` : ''}
       <p class="saludo-res">${esc(NOMBRE)}, esto es lo que vi en tu carta 👇</p>
       <div class="box">
         ${cardHead(c)}
         <div class="ring" style="margin-top:16px">
           ${ring(ap.nota, tone(ap.nota))}
           <div><span class="chip ${tone(ap.nota)}">${palabra(ap.nota)}</span>
-            <div class="verdict" style="color:${toneColor(t)}">${esc(rec.titulo)}</div>
+            <div class="verdict" style="color:${toneColor(sinCarta || reconociendo ? 'mid' : t)}">${sinCarta ? 'Nota provisional' : reconociendo ? 'Calculando…' : esc(rec.titulo)}</div>
             <p class="tiny">Nota estimada ${ap.rango[0].toFixed(1)}–${ap.rango[1].toFixed(1)}${ap.sinDorso ? ' · sin dorso es menos precisa' : ''}</p></div>
         </div>
       </div>
+
+      ${veredicto}
 
       ${colBox(c)}
 
@@ -1467,7 +1550,7 @@ if (typeof document !== 'undefined') {
         </details>
       </div>
       <p class="tiny" style="text-align:center;margin-bottom:14px">Criterios no oficiales: salen de unas 105 horas de videos de coleccionistas, no de las webs de PSA, Beckett o CGC.</p>`;
-    if (rec.estado === 'enviar' && renderResult.ultimo !== c.id) { renderResult.ultimo = c.id; setTimeout(confeti, 250); }
+    if (rec.estado === 'enviar' && c.ident && renderResult.ultimo !== c.id) { renderResult.ultimo = c.id; setTimeout(confeti, 250); }
     const colClick = () => { toggleCol(c.id); $('colBtn').closest('.box').outerHTML = colBox(c); $('colBtn').onclick = colClick; };
     $('colBtn').onclick = colClick;
     diagSel = -1; wireDiag(c);

@@ -469,3 +469,19 @@ Probado en el navegador: un archivo roto da el aviso y no se traba; la misma fot
 - Reconocimiento con dudas: se calca cada una de las 3 primeras candidatas; si una coincide zona por zona (≥14 zonas, claramente más que la segunda), es esa.
 
 **Resultados:** Pikachu real en 5 tamaños/compresiones (0,7×, 1×, 1× JPEG, 2×, 3×): 50/50 ±1 y 45–47/55–53 en todos (antes: de 37/63 a 64/36). Cartas simuladas con impresión corrida, recorte cortado y torcido: canto con error ≤ 1,5 px de 838. Kecleon y dorso sin cambios. Pruebas nuevas en `pruebas/prueba_dibujo.ts`.
+
+## 26. v=32 — Mismas fotos, mismo resultado; veredicto claro; precios sin clave
+
+**Pedido:** "Las mismas 2 fotos, exactamente iguales, me dan 2 resultados diferentes… quiero el resultado más certero y real posible, y que me digas tal cual el puntaje y si me recomiendas o no mandarla." Además: quitar el "actívalo / desbloquear" de los precios PSA 10 y BGS 10 (es de uso personal).
+
+**Por qué cambiaba:** reproducido con real1 + real2: la primera vez la carta **no se reconoció** (una imagen oficial que no cargó a tiempo; el fallo de `imagenTcgplayer` quedaba guardado toda la sesión) → sin imagen oficial el frente se medía con el canto (1,77/1,40, 5 marcas, nota 9,1 "No se recomienda enviar"); la segunda vez sí se reconoció (55/45, 1 marca leve, "Probable 9"). Además cada nuevo procesado partía del recorte anterior, no del de la foto.
+
+**Arreglos (app.js):**
+- `firmaDe`: guarda la firma de cada imagen oficial y reintenta 3 veces (con tiempo límite); `imagenTcgplayer` ya no guarda los fallos.
+- `reconocer`: si no reconoce, lo intenta una segunda vez antes de rendirse.
+- Huella de la foto (`huellaFoto`, `recordarCarta`, localStorage `pregrade_huellas`): la misma foto se reconoce siempre como la misma carta (también si la eligió Diego a mano).
+- `pts0`: todo se rehace desde el recorte original de la foto → mismo resultado cada vez.
+- Resultado: recuadro **"Mi recomendación"** con decisión clara (✅ Sí la mandaría / 🤔 Solo si te conviene un 9 / ❌ No la mandaría), nota esperada en PSA·BGS·CGC, lo que más baja la nota, centrado cerca del límite y detalles. Si la carta no se reconoció, **no** da nota final ("Nota provisional") y pide elegirla; si aún se está reconociendo, lo dice y se actualiza solo.
+- Precios: sin candado ni formulario de clave. PSA 10 y BGS 10 abren las ventas vendidas en eBay y PriceCharting (no hay fuente gratis de precios graduados que la app pueda leer: PriceCharting pide clave pagada y su web bloquea lecturas).
+
+**Resultado:** real1 + real2 tres veces seguidas y tras recargar la página: siempre 4,06/4,11/2,62/3,14 frente, 4,96/5/3,66/4,26 dorso, 1 marca leve, "Solo si te conviene un 9 — PSA 9 · BGS 9 · CGC 9".
