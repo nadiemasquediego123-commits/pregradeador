@@ -315,3 +315,12 @@ button:active { transform: scale(.96); }
 .activar .paso span { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--brand); color: #fff; font-weight: 800; font-size: 12px; display: grid; place-items: center; }
 .activar form { margin-bottom: 10px; }
 @media (max-width: 360px) { .pbig strong { font-size: 17px; } }
+
+/* v=23: la foto con el marco que se acomoda solo, y luego la carta enderezada */
+.revela { position: relative; max-width: 300px; margin: 8px auto; }
+.revela #cv { width: 100%; display: block; border-radius: 12px; background: #15121f; animation: entra .3s ease both; }
+.revela #wc { display: none; margin: 0 auto; }
+.revela.listo #cv { display: none; }
+.revela.listo #wc { display: block; animation: aparece .45s ease both; }
+@keyframes aparece { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .revela #cv, .revela.listo #wc { animation: none; } }

@@ -1,6 +1,6 @@
 // Casos difíciles de escaneo: carta acostada, muy girada, mesa con textura, sombra, otro objeto, perspectiva.
 const coreSrc = Deno.readTextFileSync(new URL("../core.js", import.meta.url)) +
-  "\nexport { detectCardQuad, homography, warpImage, detectFrame, analyze, cardShape, W, H };";
+  "\nexport { detectCardQuad, bestCardQuad, homography, warpImage, detectFrame, analyze, cardShape, W, H };";
 const m = await import("data:text/javascript," + encodeURIComponent(coreSrc));
 let fallos = 0;
 const ok = (c: boolean, n: string) => { console.log((c ? "OK  " : "MAL ") + n); if (!c) fallos++; };
@@ -88,5 +88,33 @@ for (const [nombre, sw, sh, quad, opt] of casos) {
   const q = m.detectCardQuad(d, 1200, 1600, true);
   const e = q ? err(q.pts, quad) : 0;
   ok(!q || !q.valid || e < 10, `mano tapando una esquina: ${q ? (q.valid ? "error " + e.toFixed(1) + " px" : "inválida (no dispara)") : "no la ve (no dispara)"}`);
+}
+// v=23: con el detector de rectas, la mano tapando la esquina ya no impide encontrarla
+{
+  const quad = carta(600, 760, 1000, 2);
+  const d = foto(1200, 1600, quad, { objetos: [{ x: 700, y: 1150, w: 500, h: 450, c: [205, 160, 130] }] });
+  const q = m.detectCardQuad(d, 1200, 1600, true);
+  const b = m.bestCardQuad(d, 1200, 1600, q);
+  const e = b.pts ? err(b.pts, quad) : 999;
+  ok(e < 1000 * 0.01, `mano tapando una esquina, por los bordes rectos: error ${e.toFixed(1)} px (${b.how})`);
+}
+// funda rígida: un rectángulo claro más grande alrededor, con la mesa visible entre la funda y la carta
+{
+  const quad = carta(600, 800, 900, 3);
+  const d = foto(1200, 1600, quad, {});
+  const funda = (() => { const w = 900 * 63 / 88 + 900 * 0.1, h = 900 * 1.13, a = 3 * Math.PI / 180;
+    return [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].map(([x, y]) => [600 + x * Math.cos(a) - y * Math.sin(a), 800 + x * Math.sin(a) + y * Math.cos(a)]); })();
+  const Hf = m.homography(funda, [[0, 0], [1, 0], [1, 1], [0, 1]]), Hc = m.homography(quad, [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  const uv = (Hm: number[], x: number, y: number) => { const den = Hm[6] * x + Hm[7] * y + 1; return [(Hm[0] * x + Hm[1] * y + Hm[2]) / den, (Hm[3] * x + Hm[4] * y + Hm[5]) / den]; };
+  for (let y = 0; y < 1600; y++) for (let x = 0; x < 1200; x++) {
+    const [u, v] = uv(Hf, x, y); if (u < -0.01 || v < -0.01 || u > 1.01 || v > 1.01) continue;
+    const [cu, cv] = uv(Hc, x, y); if (cu >= 0 && cv >= 0 && cu <= 1 && cv <= 1) continue;
+    const o = (y * 1200 + x) * 4, borde = Math.min(u, v, 1 - u, 1 - v) < 0.006;
+    for (let c = 0; c < 3; c++) d[o + c] = borde ? 205 : d[o + c] * 0.88 + 255 * 0.12;
+  }
+  const q = m.detectCardQuad(d, 1200, 1600, true);
+  const b = m.bestCardQuad(d, 1200, 1600, q);
+  const e = b.pts ? err(b.pts, quad) : 999;
+  ok(e < 900 * 0.01, `funda rígida: la carta y no la funda, error ${e.toFixed(1)} px (${b.how})`);
 }
 if (fallos) { console.log(fallos + " FALLOS"); Deno.exit(1); } else console.log("TODAS LAS PRUEBAS PASARON");

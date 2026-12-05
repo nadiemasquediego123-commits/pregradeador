@@ -218,6 +218,7 @@ if (typeof document !== 'undefined') {
 
   function stopCam() {
     clearInterval(liveTimer); liveTimer = null;
+    cancelAnimationFrame(ovRaf); ovRaf = 0; ovShown = null; ovTarget = null; ovMeta = null;
     octx.clearRect(0, 0, ov.width, ov.height);
     if (stream) stream.getTracks().forEach(t => t.stop());
     stream = null;
@@ -232,6 +233,10 @@ if (typeof document !== 'undefined') {
     smctx.drawImage(vid, 0, 0, sm.width, sm.height);
     const sdata = smctx.getImageData(0, 0, sm.width, sm.height).data;
     let q = detectCardQuad(sdata, sm.width, sm.height, true);   // afinado también en vivo (~25 ms)
+    if (!q || !q.valid) {   // contorno abierto (un dedo, cosas alrededor): por los 4 bordes rectos
+      const b = bestCardQuad(sdata, sm.width, sm.height, q);
+      if (b.pts) q = { ...(q || {}), pts: b.pts, valid: true, bg: q ? q.bg : [30, 30, 30], area: quadArea(b.pts) / (sm.width * sm.height), touch: 0 };
+    }
     // con un dibujo conocido (el dorso, o el frente ya reconocido) el contorno se ajusta a la carta entera (~4 ms)
     const lref = side === 'back' ? BACK_SIG : (refOf(cur()) || {}).sig;
     if (q && q.valid && lref) { const m = matchReference(sdata, sm.width, sm.height, q.pts, lref, q.bg); if (m && m.sim > 0.5) q = { ...q, pts: m.pts }; }
@@ -244,23 +249,36 @@ if (typeof document !== 'undefined') {
     const moved = q && liveQuad ? quadMoved(q.pts, liveQuad, sm.width, sm.height) : 1;
     liveQuad = q ? q.pts : null;
     stable = adv.ok && moved < 0.02 ? stable + 1 : (adv.ok ? 1 : 0);
-    // contorno sobre el video
-    const r = ov.getBoundingClientRect();
-    ov.width = Math.round(r.width); ov.height = Math.round(r.height);
-    octx.clearRect(0, 0, ov.width, ov.height);
-    if (q && q.pts && (q.valid || q.reason)) {
-      const sx = ov.width / sm.width, sy = ov.height / sm.height;
-      octx.beginPath();
-      q.pts.forEach(([x, y], i) => i ? octx.lineTo(x * sx, y * sy) : octx.moveTo(x * sx, y * sy));
-      octx.closePath();
-      octx.lineWidth = 4; octx.strokeStyle = adv.ok ? '#22c55e' : q.valid ? 'rgba(255,255,255,.85)' : 'rgba(255,200,0,.6)';
-      octx.fillStyle = adv.ok ? 'rgba(34,197,94,.15)' : 'rgba(255,255,255,.06)';
-      octx.fill(); octx.stroke();
-    }
+    // contorno sobre el video: se mueve suave hacia donde está la carta (no a saltos)
+    ovMeta = { sw: sm.width, sh: sm.height, ok: adv.ok, valid: !!(q && q.valid) };
+    ovTarget = q && q.pts && (q.valid || q.reason) ? q.pts.map(p => [p[0], p[1]]) : null;
+    if (!ovRaf) ovRaf = requestAnimationFrame(pintarOverlay);
     $('guia').hidden = !!(q && q.valid);
     camMsg(adv.ok ? (stable >= 2 ? 'Quieto… escaneando' : adv.msg) : adv.msg);
     $('capture').style.setProperty('--p', Math.min(100, stable / STABLE_NEED * 100) + '%');
     if (stable >= STABLE_NEED) captureFrame(true);
+  }
+
+  let ovTarget = null, ovShown = null, ovMeta = null, ovRaf = 0;
+  function pintarOverlay() {
+    ovRaf = 0;
+    if (!stream || !ovMeta) { ovShown = null; return; }
+    const r = ov.getBoundingClientRect();
+    if (ov.width !== Math.round(r.width) || ov.height !== Math.round(r.height)) { ov.width = Math.round(r.width); ov.height = Math.round(r.height); }
+    octx.clearRect(0, 0, ov.width, ov.height);
+    if (ovTarget) {
+      const lejos = !ovShown || ovShown.some((p, i) => Math.hypot(p[0] - ovTarget[i][0], p[1] - ovTarget[i][1]) > ovMeta.sw * 0.25);
+      ovShown = lejos ? ovTarget.map(p => [p[0], p[1]]) : ovShown.map((p, i) => [p[0] + (ovTarget[i][0] - p[0]) * 0.28, p[1] + (ovTarget[i][1] - p[1]) * 0.28]);
+      const sx = ov.width / ovMeta.sw, sy = ov.height / ovMeta.sh;
+      octx.beginPath();
+      ovShown.forEach(([x, y], i) => i ? octx.lineTo(x * sx, y * sy) : octx.moveTo(x * sx, y * sy));
+      octx.closePath();
+      octx.lineJoin = 'round';
+      octx.lineWidth = 4; octx.strokeStyle = ovMeta.ok ? '#22c55e' : ovMeta.valid ? 'rgba(255,255,255,.85)' : 'rgba(255,200,0,.6)';
+      octx.fillStyle = ovMeta.ok ? 'rgba(34,197,94,.15)' : 'rgba(255,255,255,.06)';
+      octx.fill(); octx.stroke();
+    } else ovShown = null;
+    ovRaf = requestAnimationFrame(pintarOverlay);
   }
 
   function captureFrame(auto) {
@@ -276,11 +294,14 @@ if (typeof document !== 'undefined') {
   // Encuentra la carta en la foto (afinando bordes), la endereza y, si todo salió bien, sigue solo.
   function autoDetect(hint, fromScan) {
     fzSide = side; fzCard = curId;
+    marcoVisto = null;
     const data = fctx.getImageData(0, 0, fz.width, fz.height).data;
     let q = detectCardQuad(data, fz.width, fz.height, true);
     mesaColor = q ? q.bg : null;
-    let found = !!(q && q.valid);
-    let p = found ? q.pts : null;
+    // contorno + los 4 bordes rectos: sirve aunque un dedo tape una esquina o esté en funda rígida
+    const elegido = bestCardQuad(data, fz.width, fz.height, q);
+    let found = !!elegido.pts;
+    let p = elegido.pts;
     if (!p && hint && plausibleCardBox(hint)) { const hq = orderQuad(hint); p = refineQuad(data, fz.width, fz.height, hq, q ? q.bg : [30, 30, 30]) || hq; found = true; }
     // Con la imagen oficial: confirma que es la carta entera (no solo el interior) y la pone derecha.
     // el dorso es siempre el mismo diseño: su huella sirve de referencia aunque no sepamos la carta
@@ -302,7 +323,7 @@ if (typeof document !== 'undefined') {
       showReview();
       toast(side === 'front' ? `¡Listo el frente, ${NOMBRE}! ✨` : '¡Dorso listo! Preparando tu resultado… 🎉');
       localStorage.setItem('pregrade_guia_vista', '1');
-      autoNext = setTimeout(() => { if (step === (side === 'front' ? 2 : 3)) goStep(side === 'front' ? 3 : 4); }, 1300);
+      autoNext = setTimeout(() => { if (step === (side === "front" ? 2 : 3)) goStep(side === "front" ? 3 : 4); }, 2700);
       return;
     }
     showReview(found ? 'Échale un vistazo a la foto antes de seguir.'
@@ -339,14 +360,39 @@ if (typeof document !== 'undefined') {
     $('siguiente').textContent = issues.length ? 'Seguir de todos modos →' : (side === 'front' ? 'Siguiente: el dorso →' : 'Ver mi resultado →');
   }
 
+  // La foto con el contorno verde. Cuando cambia, el contorno se desliza hasta su lugar
+  // (desde el cuadro guía la primera vez): se ve cómo se acomoda solo a la carta.
+  let marcoVisto = null, marcoRaf = 0, revelaT = 0;
   function showFrozen() {
+    if (!fz.width || !fz.height) return;
     const scale = Math.min(1, 900 / fz.width);
     cv.width = Math.round(fz.width * scale); cv.height = Math.round(fz.height * scale);
-    ctx.drawImage(fz, 0, 0, cv.width, cv.height);
-    if (pts.length !== 4) return;
-    ctx.strokeStyle = '#22c55e'; ctx.lineWidth = Math.max(2, cv.width / 300); ctx.beginPath();
-    pts.forEach(([x, y], i) => { const p = toView(x, y); i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); });
-    ctx.closePath(); ctx.stroke();
+    if (pts.length !== 4) { ctx.drawImage(fz, 0, 0, cv.width, cv.height); return; }
+    const hasta = pts.map(p => [p[0], p[1]]);
+    const primera = !marcoVisto;
+    const desde = marcoVisto || defaultCorners(fz.width, fz.height);
+    clearTimeout(revelaT);
+    if (primera) $('revela').classList.remove('listo');
+    const quieto = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const dur = quieto ? 0 : marcoVisto ? 350 : 750, t0 = performance.now();
+    cancelAnimationFrame(marcoRaf);
+    const ease = t => 1 - Math.pow(1 - t, 3);
+    const paso = now => {
+      if (!fz.width || !fz.height) return;   // ya se cambió de foto o de paso
+      const t = dur ? Math.min(1, (now - t0) / dur) : 1, e = ease(t);
+      const q = desde.map((p, i) => [p[0] + (hasta[i][0] - p[0]) * e, p[1] + (hasta[i][1] - p[1]) * e]);
+      ctx.drawImage(fz, 0, 0, cv.width, cv.height);
+      // fuera de la carta, un poco más oscuro: resalta lo que se va a medir
+      ctx.save(); ctx.fillStyle = `rgba(0,0,0,${0.35 * e})`; ctx.beginPath(); ctx.rect(0, 0, cv.width, cv.height);
+      q.slice().reverse().forEach(([x, y], i) => { const v = toView(x, y); i ? ctx.lineTo(v[0], v[1]) : ctx.moveTo(v[0], v[1]); });
+      ctx.closePath(); ctx.fill('evenodd'); ctx.restore();
+      ctx.strokeStyle = '#22c55e'; ctx.lineWidth = Math.max(3, cv.width / 220); ctx.lineJoin = 'round'; ctx.beginPath();
+      q.forEach(([x, y], i) => { const v = toView(x, y); i ? ctx.lineTo(v[0], v[1]) : ctx.moveTo(v[0], v[1]); });
+      ctx.closePath(); ctx.stroke();
+      if (t < 1) marcoRaf = requestAnimationFrame(paso);
+      else { marcoVisto = hasta; if (primera) revelaT = setTimeout(() => { $('revela').classList.add('listo'); dibujarMarcoInterior(true); }, quieto ? 0 : 500); }
+    };
+    if (dur) marcoRaf = requestAnimationFrame(paso); else paso(t0);
   }
 
   const fotoFrente = {};   // id de la carta -> { data, w, h, pts, mesa } (solo memoria, para rehacer el frente)
@@ -409,15 +455,30 @@ if (typeof document !== 'undefined') {
     return mini.toDataURL('image/jpeg', 0.72);
   }
 
-  function drawWarp() {
+  // Carta enderezada con el borde interior medido. Al aparecer, el rectángulo verde se encoge
+  // desde el canto de la carta hasta el borde interior: se ve cómo se acomoda.
+  let interiorVisto = null, interiorRaf = 0;
+  function drawWarp() { dibujarMarcoInterior(false); }
+  function dibujarMarcoInterior(desdeCanto) {
     const c = cur();
     const base = c && baseMem[c.id + ':' + side];
-    if (!base) { wctx.clearRect(0, 0, W, H); return; }
-    wctx.putImageData(new ImageData(base, W, H), 0, 0);
+    cancelAnimationFrame(interiorRaf);
+    if (!base) { wctx.clearRect(0, 0, W, H); interiorVisto = null; return; }
+    const img = new ImageData(base, W, H);
     const f = pxFrame(readSliders());
-    // solo informativo: dónde medí el borde interior (no se arrastra)
-    wctx.strokeStyle = 'rgba(34,197,94,.9)'; wctx.lineWidth = 2;
-    wctx.strokeRect(f.l, f.t, W - f.l - f.r, H - f.t - f.b);
+    const hasta = [f.l, f.t, W - f.r, H - f.b];
+    const desde = desdeCanto || !interiorVisto ? [0, 0, W, H] : interiorVisto;
+    const quieto = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const dur = quieto || (!desdeCanto && interiorVisto && desde.every((v, i) => Math.abs(v - hasta[i]) < 0.5)) ? 0 : 550, t0 = performance.now();
+    const paso = now => {
+      const t = dur ? Math.min(1, (now - t0) / dur) : 1, e = 1 - Math.pow(1 - t, 3);
+      const r = desde.map((v, i) => v + (hasta[i] - v) * e);
+      wctx.putImageData(img, 0, 0);
+      wctx.strokeStyle = 'rgba(34,197,94,.95)'; wctx.lineWidth = 3;
+      wctx.strokeRect(r[0], r[1], r[2] - r[0], r[3] - r[1]);
+      if (t < 1) interiorRaf = requestAnimationFrame(paso); else interiorVisto = hasta;
+    };
+    if (dur) interiorRaf = requestAnimationFrame(paso); else paso(t0);
     const ent = c.sides[side];
     if (ent) $('centTxt').innerHTML = `Centrado: izquierda-derecha <strong>${ratio(ent.res.lr)}</strong> · arriba-abajo <strong>${ratio(ent.res.tb)}</strong>`;
   }
@@ -1370,6 +1431,9 @@ if (typeof document !== 'undefined') {
     fz.width = 0;
     openSide(side);
   };
+  // solo en desarrollo (servido en local): acceso para el banco de pruebas
+  if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) window.__dbgApp = { identEstado, fotoFrente, leerNombre: (...a) => leerNombre(...a), leerNumero: (...a) => leerNumero(...a) };
+  $('verFoto').onclick = () => { if (fz.width && pts.length === 4) { marcoVisto = null; showFrozen(); } };
   $('siguiente').onclick = () => goStep(side === 'front' ? 3 : 4);
   $('saltarDorso').onclick = () => goStep(4);
   $('otra').onclick = startScan;

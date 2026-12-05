@@ -339,3 +339,26 @@ Cambios:
 Por qué hace falta la clave: sin clave, PokeInvest no permite leer sus datos desde otra página (sin cabecera CORS en /api/search ni /api/identify); con clave sí (/api/prices responde con `access-control-allow-origin: *`). Los puentes CORS públicos probados (corsproxy.io, allorigins, codetabs, cors.lol) no funcionan o piden clave.
 
 Probado: con respuesta simulada de PokeInvest (Raw $35, PSA 10 $241, Black Label $1.450) se ve bien; sin clave muestra el recuadro de activación. prueba_precios.ts con 3 pruebas nuevas. No probado con una clave real.
+
+## 17. v=23 — Al subir una foto, el marco se acomoda solo a la carta
+
+Pedido: al subir una foto, que el recuadro se ajuste solo a la carta, no que se quede un cuadro verde fijo o que se mueva mal.
+
+Qué pasaba: si algo tocaba la carta (un dedo en una esquina, un objeto al lado) el contorno no cerraba, no se encontraba la carta y quedaba el cuadro fijo por defecto. Con funda rígida se tomaba la funda. Además en la revisión solo se veía la carta enderezada con un rectángulo verde quieto, sin ver qué se había encontrado.
+
+Cambios (core.js):
+- `detectByLines`: segundo detector. Busca rectas largas (Hough que vota según la dirección del borde), arma cuadriláteros con forma de carta con pares de rectas casi paralelas y los califica con `edgeContrast` (fracción de puntos de cada lado donde el color cambia al cruzarlo).
+- `snapSides`: pega cada lado al canto real con perfiles perpendiculares y una recta robusta (ignora lo tapado por un dedo).
+- `enFunda`: si por dentro de lo encontrado hay otra carta separada ≥4,5 % por cada lado y el anillo entre ambas tiene el color de la mesa (mediana), lo encontrado era la funda: se usa la carta de adentro.
+- `interiorBusy`: descarta objetos lisos con forma de carta (libreta, caja, celular).
+- `bestCardQuad`: elige entre el contorno de siempre y las rectas; se usa al subir o tomar foto y en la cámara en vivo cuando el contorno no cierra.
+
+Cambios (app):
+- Revisión: primero se ve TU foto con el marco verde deslizándose desde el cuadro guía hasta la carta (lo de afuera se oscurece); luego aparece la carta enderezada y el rectángulo del borde interior se encoge hasta donde se midió. Botón "📷 Ver cómo la encontré" para repetirlo.
+- Cámara en vivo: el contorno se interpola 60 veces por segundo (antes saltaba cada 180 ms).
+- El avance automático espera 2,7 s para que se alcance a ver.
+
+Resultados (banco nuevo pruebas/banco_subida.js: 12 situaciones × 3 cartas × 3 variaciones = 108 fotos, error de esquinas tras toda la tubería ≤1 % de la altura):
+- Antes: 69/108 (13 sin encontrar). Ahora: 101/108.
+- Dedo en la esquina: 9/9. Funda rígida: 7/9 (los 2 que fallan son dorsos oscuros). Carta encima de otros objetos y dorso azul sobre tela azul a rayas: siguen fallando a veces.
+- prueba_escaneo_dificil.ts: casos nuevos (mano y funda) pasan. Flujo completo en el navegador (cámara simulada con dedo + dorso subido en funda) sin errores; dorso 50,4/50,7 (verdad 50,2/50,2).
