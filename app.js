@@ -197,16 +197,16 @@ if (typeof document !== 'undefined') {
     const r = ov.getBoundingClientRect();
     ov.width = Math.round(r.width); ov.height = Math.round(r.height);
     octx.clearRect(0, 0, ov.width, ov.height);
-    if (q && q.pts) {
+    if (q && q.pts && (q.valid || q.reason)) {
       const sx = ov.width / sm.width, sy = ov.height / sm.height;
       octx.beginPath();
       q.pts.forEach(([x, y], i) => i ? octx.lineTo(x * sx, y * sy) : octx.moveTo(x * sx, y * sy));
       octx.closePath();
-      octx.lineWidth = 4; octx.strokeStyle = adv.ok ? '#22c55e' : 'rgba(255,255,255,.8)';
+      octx.lineWidth = 4; octx.strokeStyle = adv.ok ? '#22c55e' : q.valid ? 'rgba(255,255,255,.85)' : 'rgba(255,200,0,.6)';
       octx.fillStyle = adv.ok ? 'rgba(34,197,94,.15)' : 'rgba(255,255,255,.06)';
       octx.fill(); octx.stroke();
     }
-    $('guia').hidden = !!(q && plausibleCardBox(q.pts));
+    $('guia').hidden = !!(q && q.valid);
     camMsg(adv.ok ? (stable >= 2 ? 'Quieto… escaneando' : adv.msg) : adv.msg);
     $('capture').style.setProperty('--p', Math.min(100, stable / STABLE_NEED * 100) + '%');
     if (stable >= STABLE_NEED) captureFrame(true);
@@ -227,9 +227,9 @@ if (typeof document !== 'undefined') {
     fzSide = side; fzCard = curId;
     const data = fctx.getImageData(0, 0, fz.width, fz.height).data;
     let q = detectCardQuad(data, fz.width, fz.height, true);
-    let found = !!(q && plausibleCardBox(q.pts));
+    let found = !!(q && q.valid);
     let p = found ? q.pts : null;
-    if (!p && hint && plausibleCardBox(hint)) { p = refineQuad(data, fz.width, fz.height, hint, q ? q.bg : [30, 30, 30]) || hint; found = true; }
+    if (!p && hint && plausibleCardBox(hint)) { const hq = orderQuad(hint); p = refineQuad(data, fz.width, fz.height, hq, q ? q.bg : [30, 30, 30]) || hq; found = true; }
     const entera = p ? null : fullImageCorners(fz.width, fz.height);
     pts = p || entera || defaultCorners(fz.width, fz.height);
     frozen = true;
@@ -1027,6 +1027,11 @@ if (typeof document !== 'undefined') {
   $('atras').onclick = () => { if (step > 1 && step < 4) goStep(step - 1); else go('inicio'); };
   $('capture').onclick = () => captureFrame(false);
   $('detect').onclick = () => { if (fz.width) { autoDetect(null, false); } };
+  $('girar').onclick = () => {
+    if (pts.length !== 4 || !fz.width) return;
+    pts = [pts[2], pts[3], pts[0], pts[1]];          // 180°: la carta estaba de cabeza
+    processSide(); showReview();
+  };
   $('retake').onclick = () => {
     const c = cur();
     if (c) { c.sides[side] = null; delete baseMem[c.id + ':' + side]; save(); }

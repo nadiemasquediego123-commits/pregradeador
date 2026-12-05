@@ -227,3 +227,18 @@ Pedido: la interfaz se sentía "fría, técnica" y uno se perdía. Se rehízo co
 - Probado en el navegador con una cámara simulada (carta dibujada inclinada, con desgaste): frente y dorso se escanearon solos y el resultado apareció en 3,4 s con los 3 detalles en su lugar.
 - Pruebas: `pruebas/prueba_escaneo.ts` (10 casos). Todas pasan.
 - Pendiente: probar con cámara real de teléfono; cartas de borde blanco/plateado sobre mesa clara pueden no detectarse (se pide fondo oscuro).
+
+## 11. Escáner reescrito (2026-12-05)
+
+Queja: la carta salía doblada, acostada o torcida. Causas encontradas: a veces se elegía el recuadro del dibujo (no la carta), las esquinas se tomaban de puntos extremos (fallaba con puntas redondeadas y carta girada), las cartas acostadas se aplastaban y el borde plateado de cartas reales dejaba un contorno mordido.
+
+Nuevo detector (`detectCardQuad` en core.js), idea parecida a la de los escáneres de documentos (contorno + validar forma, como jscanify/OpenCV), implementación propia:
+- Imagen reducida a 260 px; dos máscaras: color distinto a la mesa (Otsu, con huecos rellenados) y bordes Sobel cerrados.
+- Por cada mancha: envolvente convexa → cuadrilátero de mayor área sobre la envolvente (`maxQuad`) → rectas ajustadas a cada lado sin las esquinas (`fitSides`).
+- Validación de forma de carta (63×88 ±14 %, ángulos ±12°, lados opuestos parecidos), contorno pegado a los 4 lados (detecta mano tapando), relleno mínimo.
+- Gana la figura con forma de carta MÁS GRANDE que no toca el borde de la foto (nunca el dibujo interior).
+- Cartas acostadas se ponen de pie; botón "↻ Está de cabeza: girarla" para el caso 180°.
+- Afinado en la foto grande (`refineQuad`): salto de color local, rectas con descarte de puntos raros; si una recta se aleja >1,2 % del lado aproximado se queda el aproximado.
+- Mesa clara: si no hay marco parejo se pide fondo oscuro (`fondoClaro`) en vez de adivinar.
+
+Pruebas: prueba_escaneo.ts y prueba_escaneo_dificil.ts (acostada, 97°, 40°, madera, sombra, otro objeto, perspectiva, amarilla sobre blanco, luz desigual, borde blanco sobre blanco, mano) todas OK con error <0,2 %. Con 3 cartas reales (base1-4, sv03.5-199, sm115-60) × 4 mesas × 8 ángulos: 80/96 con error <0,8 % de la altura; el resto ~1 % (casi todo mesa blanca con sombra) o rechazado por mesa clara. Falla conocida: carta de borde plateado sobre mesa gris. Flujo completo probado con cámara simulada: captura sola, recorte derecho. Falta probar con cámara real de teléfono.

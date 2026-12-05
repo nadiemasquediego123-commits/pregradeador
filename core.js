@@ -392,69 +392,347 @@ function detectCardBox(d, sw, sh) {
 }
 
 
-// ---------- Detección de la carta (inclinada o en perspectiva) ----------
-// 1) En una copia pequeña separa la carta del fondo (color del borde de la foto + umbral de Otsu)
-//    y toma la mancha más grande. 2) Sus 4 esquinas = puntos extremos (x+y, x−y).
-// 3) Opcional: afina cada lado en la foto grande buscando el salto de color y ajustando una recta;
-//    las esquinas finales son los cruces de esas rectas (como si la carta no tuviera esquinas redondeadas).
+// ---------- Detección de la carta (inclinada, en perspectiva o acostada) ----------
+// Como los escáneres de documentos: busca contornos cerrados con dos métodos (color distinto al fondo
+// y bordes fuertes), convierte cada mancha en un cuadrilátero (envolvente convexa reducida a 4 puntos),
+// y se queda SOLO con el que tiene forma de carta (proporción 63×88, ángulos casi rectos, lleno).
+// Luego afina cada lado en la foto grande y cruza las rectas. Si la carta está acostada, la pone de pie.
 function detectCardQuad(d, sw, sh, refine = true) {
-  const S = Math.min(1, 220 / Math.max(sw, sh));
-  const w = Math.max(16, Math.round(sw * S)), h = Math.max(16, Math.round(sh * S));
-  const sx = x => Math.min(sw - 1, Math.floor((x + 0.5) / S)), sy = y => Math.min(sh - 1, Math.floor((y + 0.5) / S));
-  // Color de fondo: mediana de los píxeles del contorno de la foto.
-  const rs = [], gs = [], bs = [];
-  const take = (X, Y) => { const i = (Y * sw + X) * 4; rs.push(d[i]); gs.push(d[i + 1]); bs.push(d[i + 2]); };
-  for (let x = 0; x < w; x++) { take(sx(x), sy(0)); take(sx(x), sy(h - 1)); }
-  for (let y = 0; y < h; y++) { take(sx(0), sy(y)); take(sx(w - 1), sy(y)); }
-  const med = a => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
-  const bg = [med(rs), med(gs), med(bs)];
-  const distAt = i => Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]);
-  const dist = new Float32Array(w * h);
-  const hist = new Uint32Array(256);
+  const S = Math.min(1, 260 / Math.max(sw, sh));
+  const w = Math.max(16, Math.round(sw * S)), h = Math.max(16, Math.round(sh * S)), N = w * h;
+  const R = new Float32Array(N), G = new Float32Array(N), B = new Float32Array(N);
+  // copia pequeña promediando 2×2 muestras (menos ruido)
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const v = distAt((sy(y) * sw + sx(x)) * 4);
-    dist[y * w + x] = v; hist[Math.min(255, v >> 1)]++;
+    let r = 0, g = 0, b = 0;
+    for (let q = 0; q < 4; q++) {
+      const X = Math.min(sw - 1, Math.floor((x + 0.25 + 0.5 * (q & 1)) / S)), Y = Math.min(sh - 1, Math.floor((y + 0.25 + 0.5 * (q >> 1)) / S));
+      const o = (Y * sw + X) * 4; r += d[o]; g += d[o + 1]; b += d[o + 2];
+    }
+    const p = y * w + x; R[p] = r / 4; G[p] = g / 4; B[p] = b / 4;
   }
-  // Umbral de Otsu (mínimo 45 para no tomar ruido del fondo).
-  let tot = w * h, sumAll = 0; for (let k = 0; k < 256; k++) sumAll += k * hist[k];
+  const border = [];
+  for (let x = 0; x < w; x++) border.push(x, (h - 1) * w + x);
+  for (let y = 0; y < h; y++) border.push(y * w, y * w + w - 1);
+  const med = a => { const c = Float32Array.from(a).sort(); return c[c.length >> 1]; };
+  const bg = [med(border.map(p => R[p])), med(border.map(p => G[p])), med(border.map(p => B[p]))];
+
+  // Máscara A: color distinto al fondo (umbral de Otsu).
+  const dist = new Float32Array(N), hist = new Uint32Array(256);
+  for (let p = 0; p < N; p++) { const v = Math.abs(R[p] - bg[0]) + Math.abs(G[p] - bg[1]) + Math.abs(B[p] - bg[2]); dist[p] = v; hist[Math.min(255, v >> 1)]++; }
+  const T = Math.max(40, otsu(hist, N) * 2);
+  const maskA = new Uint8Array(N); for (let p = 0; p < N; p++) maskA[p] = dist[p] > T ? 1 : 0;
+  fillHoles(maskA, w, h);   // el dibujo de la carta puede parecerse a la mesa: se rellena lo encerrado
+
+  // Máscara B: bordes fuertes (Sobel), engrosados; lo que no se alcanza desde el contorno de la foto
+  // sin cruzar un borde es una figura cerrada.
+  const gm = new Float32Array(N), gh = new Uint32Array(256);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const p = y * w + x; let m = 0;
+    for (const C of [R, G, B]) {
+      const gx = C[p - w + 1] + 2 * C[p + 1] + C[p + w + 1] - C[p - w - 1] - 2 * C[p - 1] - C[p + w - 1];
+      const gy = C[p + w - 1] + 2 * C[p + w] + C[p + w + 1] - C[p - w - 1] - 2 * C[p - w] - C[p - w + 1];
+      m = Math.max(m, Math.abs(gx) + Math.abs(gy));
+    }
+    gm[p] = m; gh[Math.min(255, m >> 3)]++;
+  }
+  const TG = Math.max(60, otsu(gh, N) * 8);
+  const edge = new Uint8Array(N);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const p = y * w + x;
+    if (gm[p] > TG) { edge[p] = 1; edge[p - 1] = 1; edge[p + 1] = 1; edge[p - w] = 1; edge[p + w] = 1; }
+  }
+  const reach = new Uint8Array(N), st = new Int32Array(N); let top = 0;
+  for (const p of border) if (!edge[p] && !reach[p]) { reach[p] = 1; st[top++] = p; }
+  while (top) {
+    const p = st[--top], x = p % w;
+    const nb = [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w];
+    for (const q of nb) if (q >= 0 && q < N && !reach[q] && !edge[q]) { reach[q] = 1; st[top++] = q; }
+  }
+  const maskB = new Uint8Array(N); for (let p = 0; p < N; p++) maskB[p] = reach[p] ? 0 : 1;
+
+  // Candidatos de las dos máscaras; gana el que más parece una carta.
+  const cands = [];
+  for (const mask of [maskA, maskB]) {
+    for (const comp of components(mask, w, h)) {
+      if (comp.n < N * 0.004) continue;
+      // la máscara de bordes queda ~2 px más gorda hacia afuera (Sobel + engrosado): se compensa
+      const cand = quadFromComponent(comp, w, h, mask === maskB ? 2 : 0.5, mask === maskB ? 0.35 : 0.8);
+      if (cand) cands.push(cand);
+    }
+  }
+  if (!cands.length) return null;
+  // La carta es la figura con forma de carta MÁS GRANDE que no se sale de la foto: así nunca se queda
+  // con el dibujo o la caja de texto de adentro.
+  const libres = cands.filter(c => c.touch < 0.02);
+  const pool = libres.length ? libres : cands;
+  let best = pool[0];
+  for (const c of pool) if (c.areaFrac > best.areaFrac * 1.08 || (c.areaFrac > best.areaFrac * 0.92 && c.score > best.score)) best = c;
+  let pts = best.pts.map(([x, y]) => [x / S, y / S]);
+  // ¿Lo encontrado es el dibujo y no la carta? (carta de borde blanco sobre mesa clara):
+  // si hay un marco claro y parejo alrededor con otro borde paralelo un poco más afuera, ese es la carta.
+  const outer = outerFrame(d, sw, sh, pts);
+  if (outer) pts = outer;
+  if (refine) pts = refineQuad(d, sw, sh, pts, bg) || pts;
+  const sh2 = cardShape(pts);
+  let valid = sh2.ok, reason = null;
+  // Mesa clara: el borde de una carta es de un color parejo; si junto al contorno hay dibujo, es que
+  // agarramos el interior de una carta de borde claro. Mejor pedir fondo oscuro que adivinar.
+  const bgLum = 0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2];
+  if (valid && !outer && bgLum > 150 && !uniformInnerRing(d, sw, sh, pts)) { valid = false; reason = 'fondoClaro'; }
+  return { pts, area: quadArea(pts) / (sw * sh), touch: best.touch, bg, valid, reason, rotated: best.rotated, score: best.score };
+}
+
+function outerFrame(d, sw, sh, pts) {
+  const cx = pts.reduce((t, p) => t + p[0], 0) / 4, cy = pts.reduce((t, p) => t + p[1], 0) / 4;
+  const lumAt = (x, y) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= sw || y >= sh) return null; const i = (y * sw + x) * 4; return 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; };
+  const hgt = Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]);
+  const sides = [];
+  for (let k = 0; k < 4; k++) {
+    const A = pts[k], B = pts[(k + 1) % 4], L = Math.hypot(B[0] - A[0], B[1] - A[1]);
+    const tx = (B[0] - A[0]) / L, ty = (B[1] - A[1]) / L;
+    let nx = ty, ny = -tx;
+    if (((A[0] + B[0]) / 2 - cx) * nx + ((A[1] + B[1]) / 2 - cy) * ny < 0) { nx = -nx; ny = -ny; }
+    const maxO = Math.round(hgt * 0.09), found = [], ringVals = [];
+    for (let j = 0; j < 16; j++) {
+      const t = 0.2 + 0.6 * j / 15, bx = A[0] + (B[0] - A[0]) * t, by = A[1] + (B[1] - A[1]) * t;
+      const prof = [];
+      for (let o = 0; o <= maxO; o++) { const v = lumAt(bx + nx * o, by + ny * o); if (v == null) return null; prof.push(v); }
+      let bi = -1, bv = 0;
+      for (let o = Math.round(hgt * 0.02); o < prof.length - 2; o++) { const g = Math.abs(prof[o + 2] - prof[o - 2]); if (g > bv) { bv = g; bi = o; } }
+      if (bi > 0 && bv > 8) found.push(bi);
+      ringVals.push(...prof.slice(2, Math.max(3, Math.round(hgt * 0.015))));
+    }
+    const ring = ringVals.reduce((a, b) => a + b, 0) / ringVals.length;
+    const sd = Math.sqrt(ringVals.reduce((a, b) => a + (b - ring) ** 2, 0) / ringVals.length);
+    if (ring < 175 || sd > 18) return null;                          // marco claro y parejo en los 4 lados
+    let off = null;
+    if (found.length >= 11) {
+      found.sort((a, b) => a - b);
+      const md = found[found.length >> 1];
+      if (found.filter(o => Math.abs(o - md) <= Math.max(2, hgt * 0.006)).length >= 10) off = md;
+    }
+    sides.push({ A, B, nx, ny, off });
+  }
+  // un lado sin borde visible toma el ancho del lado opuesto (la sombra suele verse solo en dos lados)
+  for (let k = 0; k < 4; k++) if (sides[k].off == null) sides[k].off = sides[(k + 2) % 4].off;
+  if (sides.some(sd => sd.off == null)) return null;
+  const offs = sides.map(sd => sd.off / hgt);
+  if (Math.max(...offs) - Math.min(...offs) > 0.03) return null;
+  const out = [];
+  for (let k = 0; k < 4; k++) {
+    const L = sd => lineFrom([[sd.A[0] + sd.nx * sd.off, sd.A[1] + sd.ny * sd.off], [sd.B[0] + sd.nx * sd.off, sd.B[1] + sd.ny * sd.off]]);
+    const l1 = L(sides[(k + 3) % 4]), l2 = L(sides[k]);
+    const det = l1.nx * l2.ny - l1.ny * l2.nx; if (Math.abs(det) < 1e-6) return null;
+    out.push([(l1.c * l2.ny - l1.ny * l2.c) / det, (l1.nx * l2.c - l1.c * l2.nx) / det]);
+  }
+  return cardShape(out).ok ? out : null;
+}
+
+function uniformInnerRing(d, sw, sh, pts) {
+  const cx = pts.reduce((t, p) => t + p[0], 0) / 4, cy = pts.reduce((t, p) => t + p[1], 0) / 4;
+  const hgt = Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]);
+  let bad = 0;
+  for (let k = 0; k < 4; k++) {
+    const A = pts[k], B = pts[(k + 1) % 4], vals = [];
+    for (let j = 0; j < 24; j++) {
+      const t = 0.15 + 0.7 * j / 23;
+      const bx = A[0] + (B[0] - A[0]) * t, by = A[1] + (B[1] - A[1]) * t;
+      const L = Math.hypot(cx - bx, cy - by), o = hgt * 0.015;
+      const x = Math.round(bx + (cx - bx) / L * o), y = Math.round(by + (cy - by) / L * o);
+      if (x < 0 || y < 0 || x >= sw || y >= sh) continue;
+      const i = (y * sw + x) * 4; vals.push([d[i], d[i + 1], d[i + 2]]);
+    }
+    const m = [0, 1, 2].map(c => vals.reduce((t, v) => t + v[c], 0) / vals.length);
+    const sd = Math.sqrt(vals.reduce((t, v) => t + (v[0] - m[0]) ** 2 + (v[1] - m[1]) ** 2 + (v[2] - m[2]) ** 2, 0) / vals.length);
+    if (sd > 30) bad++;
+  }
+  return bad === 0;
+}
+
+function fillHoles(m, w, h) {
+  const N = w * h, reach = new Uint8Array(N), st = new Int32Array(N); let top = 0;
+  const push = p => { if (!m[p] && !reach[p]) { reach[p] = 1; st[top++] = p; } };
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+  while (top) {
+    const p = st[--top], x = p % w;
+    if (x > 0) push(p - 1); if (x < w - 1) push(p + 1); if (p >= w) push(p - w); if (p < N - w) push(p + w);
+  }
+  for (let p = 0; p < N; p++) if (!reach[p]) m[p] = 1;
+}
+
+function otsu(hist, tot) {
+  let sumAll = 0; for (let k = 0; k < hist.length; k++) sumAll += k * hist[k];
   let wB = 0, sB = 0, best = 0, th = 0;
-  for (let k = 0; k < 256; k++) {
+  for (let k = 0; k < hist.length; k++) {
     wB += hist[k]; if (!wB) continue; const wF = tot - wB; if (!wF) break;
     sB += k * hist[k]; const mB = sB / wB, mF = (sumAll - sB) / wF, v = wB * wF * (mB - mF) ** 2;
     if (v > best) { best = v; th = k; }
   }
-  const T = Math.max(45, th * 2);
-  // Mancha más grande (vecinos de 4).
-  const lab = new Int32Array(w * h).fill(-1), stack = new Int32Array(w * h);
-  let bestLab = -1, bestN = 0;
-  for (let p0 = 0; p0 < w * h; p0++) {
-    if (lab[p0] !== -1 || dist[p0] <= T) continue;
-    let top = 0, n = 0; stack[top++] = p0; lab[p0] = p0;
+  return th;
+}
+
+// Manchas conectadas (8 vecinos) con su contorno por filas (mín./máx. x) y si tocan el borde de la foto.
+function components(mask, w, h) {
+  const N = w * h, lab = new Int32Array(N).fill(-1), st = new Int32Array(N), out = [];
+  for (let p0 = 0; p0 < N; p0++) {
+    if (!mask[p0] || lab[p0] !== -1) continue;
+    let top = 0, n = 0, touch = 0; const rows = new Map(), cols = new Map();
+    st[top++] = p0; lab[p0] = p0;
     while (top) {
-      const p = stack[--top]; n++;
-      const x = p % w, y = (p / w) | 0;
-      const nb = [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1];
-      for (const q of nb) if (q >= 0 && lab[q] === -1 && dist[q] > T) { lab[q] = p0; stack[top++] = q; }
+      const p = st[--top], x = p % w, y = (p / w) | 0; n++;
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) touch++;
+      const r = rows.get(y); if (!r) rows.set(y, [x, x]); else { if (x < r[0]) r[0] = x; if (x > r[1]) r[1] = x; }
+      const c = cols.get(x); if (!c) cols.set(x, [y, y]); else { if (y < c[0]) c[0] = y; if (y > c[1]) c[1] = y; }
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+        const q = Y * w + X; if (mask[q] && lab[q] === -1) { lab[q] = p0; st[top++] = q; }
+      }
     }
-    if (n > bestN) { bestN = n; bestLab = p0; }
+    if (n > 20) out.push({ n, touch, rows, cols });
   }
-  if (bestLab < 0 || bestN < w * h * 0.006) return null;
-  let a = [0, 0, Infinity], b = [0, 0, -Infinity], c = [0, 0, -Infinity], e = [0, 0, Infinity], touch = 0;
-  for (let p = 0; p < w * h; p++) {
-    if (lab[p] !== bestLab) continue;
-    const x = p % w, y = (p / w) | 0;
-    if (x === 0 || y === 0 || x === w - 1 || y === h - 1) touch++;
-    if (x + y < a[2]) a = [x, y, x + y];        // arriba-izquierda
-    if (x + y > b[2]) b = [x, y, x + y];        // abajo-derecha
-    if (x - y > c[2]) c = [x, y, x - y];        // arriba-derecha
-    if (x - y < e[2]) e = [x, y, x - y];        // abajo-izquierda
+  return out;
+}
+
+function convexHull(P) {
+  P = [...P].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], hi = [];
+  for (const p of P) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+  for (let i = P.length - 1; i >= 0; i--) { const p = P[i]; while (hi.length >= 2 && cr(hi[hi.length - 2], hi[hi.length - 1], p) <= 0) hi.pop(); hi.push(p); }
+  hi.pop(); lo.pop(); return lo.concat(hi);
+}
+
+// Reduce la envolvente a 4 vértices quitando cada vez el que menos área aporta.
+// Las 4 esquinas = el cuadrilátero de mayor área con vértices en la envolvente. Con puntas redondeadas
+// y la carta girada es mucho más estable que ir quitando puntos uno a uno.
+function maxQuad(hull) {
+  let H = hull;
+  if (H.length > 64) { const st = H.length / 64; H = Array.from({ length: 64 }, (_, i) => hull[Math.floor(i * st)]); }
+  const n = H.length; if (n < 4) return null;
+  const cr = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  let best = 0, res = null;
+  for (let i = 0; i < n; i++) for (let k = i + 2; k < n; k++) {
+    if (i === 0 && k === n - 1) continue;
+    let a1 = 0, j1 = -1, a2 = 0, j2 = -1;
+    for (let j = i + 1; j < k; j++) { const v = Math.abs(cr(H[i], H[k], H[j])); if (v > a1) { a1 = v; j1 = j; } }
+    for (let j = k + 1; j < n + i; j++) { const v = Math.abs(cr(H[i], H[k], H[j % n])); if (v > a2) { a2 = v; j2 = j % n; } }
+    if (j1 < 0 || j2 < 0) continue;
+    if (a1 + a2 > best) { best = a1 + a2; res = [H[i], H[j1], H[k], H[j2]]; }
   }
-  const up = q => [(q[0] + 0.5) / S, (q[1] + 0.5) / S];
-  let pts = [up(a), up(c), up(b), up(e)];
-  const info = { touch: touch / (2 * (w + h)), fill: bestN / (w * h) };
-  if (refine) pts = refineQuad(d, sw, sh, pts, bg) || pts;
-  const area = quadArea(pts) / (sw * sh);
-  return { pts, area, touch: info.touch, bg };
+  return res;
+}
+
+function reduceTo4(hull) {
+  const H = hull.slice();
+  const tri = (a, b, c) => Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2;
+  while (H.length > 4) {
+    let mi = 0, mv = Infinity;
+    for (let i = 0; i < H.length; i++) { const v = tri(H[(i - 1 + H.length) % H.length], H[i], H[(i + 1) % H.length]); if (v < mv) { mv = v; mi = i; } }
+    H.splice(mi, 1);
+  }
+  return H.length === 4 ? H : null;
+}
+
+// Ordena 4 puntos: arriba-izq., arriba-der., abajo-der., abajo-izq. (sentido horario, sin cruces).
+function orderQuad(q) {
+  const cx = q.reduce((t, p) => t + p[0], 0) / 4, cy = q.reduce((t, p) => t + p[1], 0) / 4;
+  const s = [...q].sort((a, b) => Math.atan2(a[1] - cy, a[0] - cx) - Math.atan2(b[1] - cy, b[0] - cx));
+  let k = 0; for (let i = 1; i < 4; i++) if (s[i][0] + s[i][1] < s[k][0] + s[k][1]) k = i;
+  return [s[k], s[(k + 1) % 4], s[(k + 2) % 4], s[(k + 3) % 4]];
+}
+
+// ¿Tiene forma de carta? Proporción, ángulos y lados opuestos parecidos.
+function cardShape(p) {
+  const L = (i, j) => Math.hypot(p[j][0] - p[i][0], p[j][1] - p[i][1]);
+  const top = L(0, 1), right = L(1, 2), bot = L(2, 3), left = L(3, 0);
+  const wdt = (top + bot) / 2, hgt = (left + right) / 2;
+  const r = Math.min(wdt, hgt) / Math.max(wdt, hgt);
+  let angErr = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = p[(i + 3) % 4], b = p[i], c = p[(i + 1) % 4];
+    const v1 = [a[0] - b[0], a[1] - b[1]], v2 = [c[0] - b[0], c[1] - b[1]];
+    const ang = Math.acos(Math.max(-1, Math.min(1, (v1[0] * v2[0] + v1[1] * v2[1]) / (Math.hypot(...v1) * Math.hypot(...v2) || 1)))) * 180 / Math.PI;
+    angErr = Math.max(angErr, Math.abs(90 - ang));
+  }
+  const opp = Math.max(top / bot, bot / top, left / right, right / left);
+  const ratioErr = Math.abs(r - CARD_RATIO) / CARD_RATIO;
+  return { ok: ratioErr < 0.14 && angErr < 12 && opp < 1.2, ratioErr, angErr, opp, landscape: wdt > hgt };
+}
+
+// Ajusta una recta a los puntos del contorno de cada lado (sin las esquinas redondeadas) y las cruza.
+// B: puntos del contorno exterior (la envolvente convexa, densificada: ignora mordidas hacia adentro).
+function fitSides(q, B) {
+  const lines = [];
+  for (let k = 0; k < 4; k++) {
+    const A = q[k], C = q[(k + 1) % 4], L = Math.hypot(C[0] - A[0], C[1] - A[1]);
+    const tx = (C[0] - A[0]) / L, ty = (C[1] - A[1]) / L;
+    const pts = B.filter(p => {
+      const u = ((p[0] - A[0]) * tx + (p[1] - A[1]) * ty) / L;
+      const dn = Math.abs((p[0] - A[0]) * ty - (p[1] - A[1]) * tx);
+      return u > 0.15 && u < 0.85 && dn < Math.max(3, L * 0.06);
+    });
+    if (pts.length < 6) return null;
+    let ln = lineFrom(pts);
+    const res = pts.map(p => Math.abs(ln.nx * p[0] + ln.ny * p[1] - ln.c));
+    const md = [...res].sort((a, b) => a - b)[res.length >> 1];
+    const keep = pts.filter((p, i) => res[i] <= 2 * md + 0.75);
+    if (keep.length >= 6) ln = lineFrom(keep);
+    lines.push(ln);
+  }
+  const out = [];
+  for (let k = 0; k < 4; k++) {
+    const l1 = lines[(k + 3) % 4], l2 = lines[k], det = l1.nx * l2.ny - l1.ny * l2.nx;
+    if (Math.abs(det) < 1e-6) return null;
+    out.push([(l1.c * l2.ny - l1.ny * l2.c) / det, (l1.nx * l2.c - l1.c * l2.nx) / det]);
+  }
+  return out;
+}
+
+function quadFromComponent(comp, w, h, shrink = 0, minFill = 0.8) {
+  const P = [];
+  for (const [y, [a, b]] of comp.rows) { P.push([a, y], [b + 1, y], [a, y + 1], [b + 1, y + 1]); }
+  if (P.length < 8) return null;
+  const hull = convexHull(P);
+  const q4 = maxQuad(hull) || reduceTo4(hull);
+  if (!q4) return null;
+  const dense = [];
+  for (let i = 0; i < hull.length; i++) {
+    const a = hull[i], b = hull[(i + 1) % hull.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (let t = 0; t < L; t += 0.5) dense.push([a[0] + (b[0] - a[0]) * t / L, a[1] + (b[1] - a[1]) * t / L]);
+  }
+  let pts = fitSides(orderQuad(q4), dense) || orderQuad(q4);
+  if (shrink) {
+    const mx = pts.reduce((t, p) => t + p[0], 0) / 4, my = pts.reduce((t, p) => t + p[1], 0) / 4;
+    pts = pts.map(([x, y]) => { const L = Math.hypot(x - mx, y - my) || 1; return [x - (x - mx) / L * shrink * Math.SQRT2, y - (y - my) / L * shrink * Math.SQRT2]; });
+  }
+  const shp = cardShape(pts);
+  if (!shp.ok) return null;
+  // el contorno real de la mancha debe pegarse a los 4 lados (si falta un pedazo, p. ej. una mano, no sirve)
+  const segD = (p, a, b) => { const vx = b[0] - a[0], vy = b[1] - a[1], L2 = vx * vx + vy * vy || 1; const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / L2)); return Math.hypot(p[0] - a[0] - t * vx, p[1] - a[1] - t * vy); };
+  const tol = Math.max(3, Math.sqrt(quadArea(pts)) * 0.07);
+  let far = 0, totB = 0;
+  for (const [y, [a, b]] of comp.rows) for (const p of [[a, y + 0.5], [b + 1, y + 0.5]]) {
+    totB++; if (Math.min(...[0, 1, 2, 3].map(k => segD(p, pts[k], pts[(k + 1) % 4]))) > tol) far++;
+  }
+  for (const [x, [a, b]] of comp.cols) for (const p of [[x + 0.5, a], [x + 0.5, b + 1]]) {
+    totB++; if (Math.min(...[0, 1, 2, 3].map(k => segD(p, pts[k], pts[(k + 1) % 4]))) > tol) far++;
+  }
+  if (far / Math.max(1, totB) > 0.06) return null;              // le falta un pedazo grande (p. ej. una mano encima)
+  const qa = quadArea(pts);
+  const fill = comp.n / Math.max(1, qa);
+  // la mancha debe llenar el cuadrilátero (en la máscara de bordes basta el contorno: si el borde de la
+  // carta tiene un hueco, el interior queda abierto pero el marco sigue entero y pegado a los 4 lados)
+  if (fill < minFill || fill > 1.15) return null;
+  const areaFrac = qa / (w * h);
+  if (areaFrac < 0.008 || areaFrac > 0.92) return null;
+  let rotated = false;
+  if (shp.landscape) { pts = [pts[3], pts[0], pts[1], pts[2]]; rotated = true; } // ponerla de pie
+  const cx = pts.reduce((t, p) => t + p[0], 0) / 4 / w - 0.5, cy = pts.reduce((t, p) => t + p[1], 0) / 4 / h - 0.5;
+  const touch = comp.touch / (2 * (w + h));
+  const score = Math.min(1, fill) * 2 - shp.ratioErr * 4 - shp.angErr / 30 - (shp.opp - 1) * 2 - Math.hypot(cx, cy) + Math.sqrt(areaFrac) - touch * 8;
+  return { pts, score, touch, rotated, areaFrac };
 }
 
 function quadArea(p) {
@@ -463,57 +741,71 @@ function quadArea(p) {
 }
 
 // Afina los 4 lados con la foto grande y devuelve las esquinas como cruces de rectas.
+// En cada punto del lado compara el color de dentro con el de fuera (fondo local, aunque la mesa no sea lisa)
+// y busca el salto más fuerte cerca del lado aproximado.
 function refineQuad(d, sw, sh, pts, bg) {
   const cx = pts.reduce((t, p) => t + p[0], 0) / 4, cy = pts.reduce((t, p) => t + p[1], 0) / 4;
-  const distAt = (x, y) => {
+  const px = (x, y) => {
     x = Math.round(x); y = Math.round(y);
-    if (x < 0 || y < 0 || x >= sw || y >= sh) return 0;
-    const i = (y * sw + x) * 4;
-    return Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]);
+    if (x < 0 || y < 0 || x >= sw || y >= sh) return null;
+    const i = (y * sw + x) * 4; return [d[i], d[i + 1], d[i + 2]];
   };
   const lines = [];
+  const scale = Math.max(sw, sh) / 260;
+  const hgtC = Math.max(Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]), Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]));
   for (let k = 0; k < 4; k++) {
     const A = pts[k], B = pts[(k + 1) % 4];
     const L = Math.hypot(B[0] - A[0], B[1] - A[1]);
     if (L < 10) return null;
     const tx = (B[0] - A[0]) / L, ty = (B[1] - A[1]) / L;
-    let nx = ty, ny = -tx;                                    // normal; que apunte hacia fuera
+    let nx = ty, ny = -tx;
     const mx = (A[0] + B[0]) / 2, my = (A[1] + B[1]) / 2;
-    if ((mx - cx) * nx + (my - cy) * ny < 0) { nx = -nx; ny = -ny; }
-    const R = Math.max(6, Math.round(L * 0.04));
+    if ((mx - cx) * nx + (my - cy) * ny < 0) { nx = -nx; ny = -ny; }   // normal hacia fuera
+    const Rr = Math.max(6, Math.round(Math.min(L * 0.035, scale * 4.5)));
     const found = [];
-    for (let j = 0; j < 30; j++) {
-      const t = 0.14 + 0.72 * j / 29;
-      const px = A[0] + (B[0] - A[0]) * t, py = A[1] + (B[1] - A[1]) * t;
+    for (let j = 0; j < 36; j++) {
+      const t = 0.12 + 0.76 * j / 35;
+      const bx = A[0] + (B[0] - A[0]) * t, by = A[1] + (B[1] - A[1]) * t;
+      const out = px(bx + nx * (Rr + 3), by + ny * (Rr + 3));          // color del fondo justo afuera
+      if (!out) continue;
       const prof = [];
-      for (let s = -R; s <= R; s++) {
-        let v = 0;
-        for (let q = -1; q <= 1; q++) v += distAt(px + nx * s + tx * q * 2, py + ny * s + ty * q * 2);
-        prof.push(v / 3);
+      for (let s = -Rr; s <= Rr; s++) {
+        let v = 0, c = 0;
+        for (let q = -1; q <= 1; q++) {
+          const p = px(bx + nx * s + tx * q * 2, by + ny * s + ty * q * 2);
+          if (p) { v += Math.abs(p[0] - out[0]) + Math.abs(p[1] - out[1]) + Math.abs(p[2] - out[2]); c++; }
+        }
+        prof.push(c ? v / c : 0);
       }
-      let bi = -1, bg2 = 0;
-      for (let s = 1; s < prof.length - 1; s++) { const g = prof[s - 1] - prof[s + 1]; if (g > bg2) { bg2 = g; bi = s; } }
-      if (bi < 0 || bg2 < 30) continue;
-      const off = bi - R;
-      found.push([px + nx * off, py + ny * off]);
+      // salto de "parecido al fondo" (afuera) a "distinto" (adentro), el más externo de los fuertes
+      let bi = -1, bgv = 0;
+      for (let s = 1; s < prof.length - 1; s++) { const g = prof[s - 1] - prof[s + 1]; if (g > bgv) { bgv = g; bi = s; } }
+      if (bi < 0 || bgv < 25) continue;
+      found.push([bx + nx * (bi - Rr), by + ny * (bi - Rr)]);
     }
-    if (found.length < 8) { lines.push(lineFrom([A, B])); continue; }
+    if (found.length < 10) { lines.push(lineFrom([A, B])); continue; }
     let ln = lineFrom(found);
-    const res = found.map(p => Math.abs(ln.nx * p[0] + ln.ny * p[1] - ln.c));
-    const md = [...res].sort((p, q) => p - q)[res.length >> 1];
-    const keep = found.filter((p, i) => res[i] <= 2 * md + 1.5);
-    if (keep.length >= 6) ln = lineFrom(keep);
+    for (let it = 0; it < 2; it++) {
+      const res = found.map(p => Math.abs(ln.nx * p[0] + ln.ny * p[1] - ln.c));
+      const md = [...res].sort((p, q) => p - q)[res.length >> 1];
+      const keep = found.filter((p, i) => res[i] <= 2.5 * md + 1);
+      if (keep.length >= 8) ln = lineFrom(keep);
+    }
+    // si la recta afinada se aleja mucho del lado aproximado (agarró un borde del dibujo), no se usa
+    const lim = Math.max(2.5 * scale, hgtC * 0.012);
+    if (Math.abs(ln.nx * A[0] + ln.ny * A[1] - ln.c) > lim || Math.abs(ln.nx * B[0] + ln.ny * B[1] - ln.c) > lim) ln = lineFrom([A, B]);
     lines.push(ln);
   }
   const out = [];
   for (let k = 0; k < 4; k++) {
-    const l1 = lines[(k + 3) % 4], l2 = lines[k];               // esquina k = cruce del lado anterior y el actual
+    const l1 = lines[(k + 3) % 4], l2 = lines[k];
     const det = l1.nx * l2.ny - l1.ny * l2.nx;
     if (Math.abs(det) < 1e-6) return null;
     const x = (l1.c * l2.ny - l1.ny * l2.c) / det, y = (l1.nx * l2.c - l1.c * l2.nx) / det;
-    if (Math.hypot(x - pts[k][0], y - pts[k][1]) > Math.max(sw, sh) * 0.08) return null;
+    if (Math.hypot(x - pts[k][0], y - pts[k][1]) > Math.max(sw, sh) * 0.05) return null;
     out.push([x, y]);
   }
+  if (!cardShape(out).ok) return null;          // si afinar lo deforma, se queda el aproximado
   return out;
 }
 
@@ -529,13 +821,14 @@ function lineFrom(p) {
 
 // Consejo para el encuadre en vivo a partir de lo detectado.
 function framingAdvice(q) {
-  if (!q || !plausibleCardBox(q.pts)) return { ok: false, msg: 'Busco la carta… ponla sobre un fondo liso y oscuro' };
-  if (q.touch > 0.04) return { ok: false, msg: 'Aléjate un poco: que se vea toda la carta' };
-  if (q.area < 0.12) return { ok: false, msg: 'Acércate un poco más' };
+  if (q && q.reason === 'fondoClaro') return { ok: false, msg: 'La mesa es muy clara: pon la carta sobre algo oscuro' };
+  if (!q || !q.valid) return { ok: false, msg: 'Busco la carta… ponla sobre un fondo liso y oscuro, entera' };
+  if (q.touch > 0.01) return { ok: false, msg: 'Aléjate un poco: que se vea toda la carta' };
+  if (q.area < 0.15) return { ok: false, msg: 'Acércate un poco más' };
   if (q.area > 0.8) return { ok: false, msg: 'Aléjate un poco' };
   const p = q.pts, len = (i, j) => Math.hypot(p[j][0] - p[i][0], p[j][1] - p[i][1]);
   const k1 = len(0, 1) / len(3, 2), k2 = len(0, 3) / len(1, 2);
-  if (Math.abs(1 - k1) > 0.12 || Math.abs(1 - k2) > 0.12) return { ok: false, msg: 'Pon el celular paralelo a la carta (no de lado)' };
+  if (Math.abs(1 - k1) > 0.1 || Math.abs(1 - k2) > 0.1) return { ok: false, msg: 'Pon el celular paralelo a la carta (no de lado)' };
   return { ok: true, msg: '¡Bien! No te muevas…' };
 }
 
@@ -637,10 +930,7 @@ function fullImageCorners(sw, sh) {
 // ¿El recuadro detectado tiene forma de carta? (se tolera algo de inclinación/perspectiva)
 function plausibleCardBox(box) {
   if (!box) return false;
-  const w = Math.hypot(box[1][0] - box[0][0], box[1][1] - box[0][1]);
-  const h = Math.hypot(box[3][0] - box[0][0], box[3][1] - box[0][1]);
-  const r = w / h;
-  return r > CARD_RATIO * 0.72 && r < CARD_RATIO * 1.3;
+  return cardShape(orderQuad(box)).ok;
 }
 
 // Separa lo escrito en el buscador: nombre + número opcional ("pikachu 44", "charizard 4/102", "#SV107").
@@ -947,5 +1237,5 @@ function recomendacion(p, b, k) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
+  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
 }
