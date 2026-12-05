@@ -460,6 +460,92 @@ function sortPrintings(cards) {
   return [...cards].sort((a, b) => a.setName.localeCompare(b.setName) || (num(a.number) - num(b.number)));
 }
 
+
+// ---------- Precios ----------
+// Sin graduar: TCGdex (gratis, sin clave) trae TCGplayer (USD) y Cardmarket (EUR, promedios de 1/7/30 días).
+// Graduadas: PokeInvest (clave gratis del usuario) trae PSA/BGS/CGC y el historial semanal desde 2022.
+
+const VARIANT_ES = { normal: 'Normal', holofoil: 'Holo', 'reverse-holofoil': 'Reverse holo', reverse: 'Reverse holo',
+  '1st-edition': '1.ª edición', '1st-edition-holofoil': '1.ª edición holo', unlimited: 'Unlimited', 'unlimited-holofoil': 'Unlimited holo' };
+
+// Versiones de la carta con su precio sin graduar.
+function rawVariants(dex) {
+  const out = [];
+  const list = dex && Array.isArray(dex.variants_detailed) && dex.variants_detailed.length ? dex.variants_detailed : [{ pricing: dex && dex.pricing, thirdParty: {} }];
+  for (const v of list) {
+    const pr = v.pricing || {}, tp = pr.tcgplayer || {}, cm = pr.cardmarket || {};
+    const k = Object.keys(tp).find(x => tp[x] && typeof tp[x] === 'object');
+    const t = k ? tp[k] : {};
+    const holo = v.type === 'holo' || /holo/i.test(k || '');
+    const eur = n => { const h = cm[n + '-holo'], b = cm[n]; return holo && h != null ? h : (b != null ? b : h); };
+    const parts = [];
+    if (v.stamp && v.stamp.length) parts.push(v.stamp.map(x => VARIANT_ES[x] || x).join(' '));
+    if (v.subtype) parts.push(VARIANT_ES[v.subtype] || v.subtype);
+    parts.push(VARIANT_ES[v.type === 'holo' ? 'holofoil' : v.type] || VARIANT_ES[k] || v.type || 'Normal');
+    out.push({
+      label: [...new Set(parts.filter(Boolean))].join(' · '),
+      usd: t.marketPrice ?? t.midPrice ?? null, usdLow: t.lowPrice ?? null,
+      eur: eur('trend') ?? eur('avg'), eur1: eur('avg1'), eur7: eur('avg7'), eur30: eur('avg30'),
+      tcgplayerId: (v.thirdParty && v.thirdParty.tcgplayer) || t.productId || null,
+      updated: tp.updated || cm.updated || null,
+    });
+  }
+  return out.filter(v => v.usd != null || v.eur != null || v.tcgplayerId);
+}
+
+// "PSA10", "psa 10", "BGS 9.5", "Beckett 10" -> "PSA 10", "BGS 9.5", "BGS 10".
+function normGrade(g) {
+  const m = String(g || '').trim().match(/^(psa|bgs|beckett|cgc|sgc|tag|ace)\s*([\d.]+)\s*(.*)$/i);
+  if (!m) return /raw|ungraded|sin/i.test(String(g)) ? 'Sin graduar' : String(g || '').trim();
+  const who = m[1].toLowerCase() === 'beckett' ? 'BGS' : m[1].toUpperCase();
+  return `${who} ${+m[2]}${m[3] ? ' ' + m[3].trim() : ''}`;
+}
+
+// Tabla de precios por grado a partir de la respuesta de PokeInvest /api/prices.
+function gradedTable(j) {
+  const t = {};
+  if (!j) return t;
+  for (const g of j.graded || []) {
+    const name = normGrade(g.grade && /\d/.test(g.grade) && !/^[\d.]+$/.test(g.grade) ? g.grade : `${g.grader || ''} ${g.grade || ''}`);
+    const v = g.median_usd ?? g.price_usd ?? g.avg ?? null;
+    if (v == null) continue;
+    t[name] = { usd: v, low: g.low_usd ?? null, high: g.high_usd ?? null, sales: g.sales ?? null, change: g.change_vs_previous_window ?? null };
+  }
+  const u = j.ungraded;
+  if (u && (u.median_usd ?? null) != null) t['Sin graduar'] = { usd: u.median_usd, low: u.low_usd ?? null, high: u.high_usd ?? null, sales: u.sales ?? null, change: u.change_vs_previous_window ?? null };
+  return t;
+}
+
+// Series de precio por grado a partir de PokeInvest /api/price-history.
+function historySeries(j) {
+  const out = {};
+  const g = j && j.grades;
+  if (!g) return out;
+  for (const [k, arr] of Object.entries(g)) {
+    if (!Array.isArray(arr)) continue;
+    const pts = arr.map(p => ({ t: Date.parse(p.date), v: p.price_usd ?? p.median_usd ?? null }))
+      .filter(p => !Number.isNaN(p.t) && p.v != null).sort((a, b) => a.t - b.t);
+    if (pts.length) out[normGrade(k)] = pts;
+  }
+  return out;
+}
+
+// Variación entre el primer y el último punto de una serie (en %).
+function pctChange(pts) {
+  if (!pts || pts.length < 2 || !pts[0].v) return null;
+  return (pts[pts.length - 1].v - pts[0].v) / pts[0].v * 100;
+}
+
+// Recorta una serie a los últimos `days` días (null = todo).
+function lastDays(pts, days, now) {
+  if (!days || !pts) return pts || [];
+  const from = (now ?? Date.now()) - days * 864e5;
+  return pts.filter(p => p.t >= from);
+}
+
+// Grado de PSA estimado por el pre-gradeador -> nombre en la tabla de precios.
+function gradeKey(company, g) { return g == null ? null : `${company} ${+g}`; }
+
 // ---------- Requisitos por calificadora (PROVISIONALES) ----------
 // Origen: criterios/CRITERIOS.md (≈105 h de YouTube + TikTok/Instagram, 1444 afirmaciones,
 // dos auditorías). NO son textos oficiales: PSA, Beckett y CGC bloquean el acceso automático.
@@ -637,5 +723,5 @@ function recomendacion(p, b, k) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, W, H };
+  module.exports = { solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
 }

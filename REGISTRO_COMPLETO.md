@@ -207,3 +207,13 @@ Pedido: la interfaz se sentía "fría, técnica" y uno se perdía. Se rehízo co
 - **Buscador simple**: un solo campo; muestra directamente las cartas con su foto (más nuevas primero). Acepta número: "Pikachu 44", "Charizard 4/102", "#SV107" (`parseSearch`, `sameNumber`). Si no está, botón "Seguir como …". Se quitó la caja aparte de "¿No la encuentras?".
 - Arreglado: en Inicio, la 2.ª y 3.ª carta reciente mostraban botones de borrar por error.
 - Pruebas: nueva `pruebas/prueba_buscar_forma.ts` (12 casos). Todas pasan.
+
+## 9. Precios: sin graduar, PSA, BGS e historial (2026-12-05)
+
+- Pedido: ver dentro de la carta el precio raw, PSA 8/9/10, BGS 8/9/10 y cómo sube/baja con el tiempo.
+- **Sin graduar (gratis, sin clave)**: TCGdex `/cards/{id}` → `variants_detailed[].pricing` (TCGplayer USD `marketPrice`; Cardmarket EUR tendencia y promedios 1/7/30 días). Si hay varias versiones (1.ª edición, unlimited…) se elige en un selector. Cada día que se abre la carta se guarda su precio → historial propio en el dispositivo.
+- **Graduadas + historial (clave gratis del usuario)**: PokeInvest (`/api/prices/{id}` y `/api/price-history/{id}`, 1.000 consultas/mes gratis, historial semanal desde 2022). Se usa el id de TCGplayer que da TCGdex. La clave la pide el usuario en pokeinvest.io/data y la pega en la app; se guarda solo en localStorage (no va en el repo). Atribución "Prices by PokeInvest". Caché 24 h.
+- Alternativas revisadas: PokemonPriceTracker (gratis 100 créditos/día pero solo 3 días de historial), Scrydex/PokeInvest de pago, PriceCharting (API de pago; se deja enlace "Ver en PriceCharting").
+- Pantalla: casillas Sin graduar / PSA 8 / 9 / 10 / BGS 8 / 9 / 9.5 / 10 (marcadas las de la nota estimada), aviso "si sale PSA 10 valdría ~$X", gráfica con selector de grado y periodo (3M/6M/1A/Todo), % de cambio y precio al tocar la gráfica. En "Mi colección", valor aproximado sin graduar.
+- No verificado con una clave real (no se registró una cuenta en nombre del usuario); la pantalla graduada se probó con datos simulados con la forma documentada de la API.
+- Pruebas: `pruebas/prueba_precios.ts` (11 casos).

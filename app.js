@@ -440,6 +440,199 @@ if (typeof document !== 'undefined') {
   });
   $('buscar').addEventListener('keydown', e => { if (e.key === 'Enter') { clearTimeout(searchTimer); e.target.blur(); searchNames(e.target.value); } });
 
+  // ----- Precios -----
+  // Sin graduar: TCGdex (gratis). Graduadas + historial: PokeInvest con la clave gratis del usuario
+  // (se guarda solo en este dispositivo). Cada día que ves una carta se anota su precio para tu propio historial.
+
+  const PKEY = 'pregrade_pokeinvest_key', PCACHE = 'pregrade_precios_v1', PHIST = 'pregrade_hist_precios_v1';
+  const GRADES = ['Sin graduar', 'PSA 8', 'PSA 9', 'PSA 10', 'BGS 8', 'BGS 9', 'BGS 9.5', 'BGS 10', 'CGC 10'];
+  const RANGES = [['3M', 91], ['6M', 182], ['1A', 365], ['Todo', null]];
+  const money = v => v == null ? '—' : '$' + (v >= 100 ? Math.round(v).toLocaleString('en-US') : v.toFixed(2));
+  const eurMoney = v => v == null ? '—' : '€' + (v >= 100 ? Math.round(v) : v.toFixed(2));
+  const jget = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
+  const piKey = () => localStorage.getItem(PKEY) || '';
+  const priceState = {};   // por carta: { variant, grade, range }
+
+  async function cached(key, hours, fn) {
+    const all = jget(PCACHE, {});
+    const hit = all[key];
+    if (hit && Date.now() - hit.t < hours * 36e5) return hit.d;
+    const d = await fn();
+    const fresh = jget(PCACHE, {});
+    fresh[key] = { t: Date.now(), d };
+    // no dejar crecer la caché sin límite
+    const keys = Object.keys(fresh).sort((a, b) => fresh[b].t - fresh[a].t);
+    keys.slice(150).forEach(k => delete fresh[k]);
+    localStorage.setItem(PCACHE, JSON.stringify(fresh));
+    return d;
+  }
+
+  // Ficha de TCGdex de la carta elegida (si vino de pokemontcg.io con otro id, se busca por nombre y número).
+  async function dexDetail(ident) {
+    return cached('dex:' + ident.id, 12, async () => {
+      try { return await fetchJSON(`${TCGDEX}/cards/${encodeURIComponent(ident.id)}`, 1); }
+      catch (e) {
+        const list = await fetchJSON(`${TCGDEX}/cards?name=${encodeURIComponent('eq:' + ident.name)}`, 2);
+        const hit = list.find(c => sameNumber(c.localId, ident.number) && (!ident.setName || true));
+        if (!hit) return null;
+        return fetchJSON(`${TCGDEX}/cards/${encodeURIComponent(hit.id)}`, 2);
+      }
+    });
+  }
+
+  async function pokeinvest(path, id) {
+    const key = piKey();
+    if (!key) return null;
+    return cached(`pi:${path}:${id}`, 24, async () => {
+      const r = await fetch(`https://www.pokeinvest.io/api/${path}/${encodeURIComponent(id)}?api_key=${encodeURIComponent(key)}`);
+      if (r.status === 401 || r.status === 403) throw new Error('clave');
+      if (r.status === 429) throw new Error('limite');
+      if (r.status === 404) return { noEncontrada: true };
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    });
+  }
+
+  // Tu propio historial: un punto por día con el precio sin graduar (USD).
+  function anotarPrecio(cardKey, usd) {
+    if (usd == null) return [];
+    const all = jget(PHIST, {}), hoy = new Date().toISOString().slice(0, 10);
+    const arr = all[cardKey] || [];
+    if (!arr.length || arr[arr.length - 1].d !== hoy) arr.push({ d: hoy, v: usd });
+    else arr[arr.length - 1].v = usd;
+    all[cardKey] = arr.slice(-400);
+    localStorage.setItem(PHIST, JSON.stringify(all));
+    return all[cardKey].map(p => ({ t: Date.parse(p.d), v: p.v }));
+  }
+
+  function chartSvg(pts) {
+    if (!pts || pts.length < 2) return '<p class="soft" style="text-align:center;padding:24px 0">Todavía no hay suficiente historial para dibujar la gráfica.</p>';
+    const Wd = 320, Ht = 150, P = 6;
+    const t0 = pts[0].t, t1 = pts[pts.length - 1].t || t0 + 1;
+    const vs = pts.map(p => p.v), lo = Math.min(...vs), hi = Math.max(...vs), span = hi - lo || hi * 0.1 || 1;
+    const X = t => P + (t - t0) / ((t1 - t0) || 1) * (Wd - 2 * P);
+    const Y = v => Ht - P - (v - lo) / span * (Ht - 2 * P - 14);
+    const line = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join('');
+    const up = pts[pts.length - 1].v >= pts[0].v, col = up ? '#16a34a' : '#dc2626';
+    const fmt = t => new Date(t).toLocaleDateString('es', { month: 'short', year: '2-digit' });
+    return `<svg class="chart" viewBox="0 0 ${Wd} ${Ht + 18}" data-pts='${JSON.stringify(pts.map(p => [p.t, p.v]))}'>
+      <defs><linearGradient id="gArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".25"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
+      <path d="${line}L${X(t1).toFixed(1)},${Ht - P}L${X(t0).toFixed(1)},${Ht - P}Z" fill="url(#gArea)"/>
+      <path d="${line}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+      <text x="${P}" y="12" class="ax">${money(hi)}</text><text x="${P}" y="${Ht - P - 4}" class="ax">${money(lo)}</text>
+      <text x="${P}" y="${Ht + 14}" class="ax">${fmt(t0)}</text><text x="${Wd - P}" y="${Ht + 14}" class="ax" text-anchor="end">${fmt(t1)}</text>
+      <line class="cur" x1="0" x2="0" y1="${P}" y2="${Ht - P}" stroke="#6d4aff" stroke-width="1" visibility="hidden"/>
+      <circle class="cur" r="4.5" fill="#6d4aff" stroke="#fff" stroke-width="2" visibility="hidden"/>
+    </svg><div class="chart-tip soft" id="chartTip">Toca la gráfica para ver el precio de cada fecha.</div>`;
+  }
+
+  function wireChart(box) {
+    const svg = box.querySelector('svg.chart');
+    if (!svg) return;
+    const pts = JSON.parse(svg.dataset.pts), Wd = 320, P = 6;
+    const t0 = pts[0][0], t1 = pts[pts.length - 1][0];
+    const vs = pts.map(p => p[1]), lo = Math.min(...vs), hi = Math.max(...vs), span = hi - lo || hi * 0.1 || 1, Ht = 150;
+    const show = e => {
+      const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * Wd;
+      const t = t0 + (x - P) / (Wd - 2 * P) * ((t1 - t0) || 1);
+      let best = pts[0]; for (const p of pts) if (Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p;
+      const cx = P + (best[0] - t0) / ((t1 - t0) || 1) * (Wd - 2 * P), cy = Ht - P - (best[1] - lo) / span * (Ht - 2 * P - 14);
+      const [ln, dot] = svg.querySelectorAll('.cur');
+      ln.setAttribute('x1', cx); ln.setAttribute('x2', cx); ln.setAttribute('visibility', 'visible');
+      dot.setAttribute('cx', cx); dot.setAttribute('cy', cy); dot.setAttribute('visibility', 'visible');
+      box.querySelector('#chartTip').innerHTML = `<strong>${money(best[1])}</strong> · ${new Date(best[0]).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}`;
+    };
+    svg.addEventListener('pointerdown', show);
+    svg.addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'mouse') show(e); });
+  }
+
+  async function loadPrices(c) {
+    const box = $('precioBox');
+    if (!box) return;
+    if (!c.ident) {
+      box.innerHTML = `<h3>💰 Cuánto vale</h3><p class="soft">Para ver el precio, la carta tiene que estar elegida en el buscador (paso “Carta”).</p>`;
+      return;
+    }
+    const st = priceState[c.id] || (priceState[c.id] = { variant: 0, grade: null, range: 365 });
+    box.innerHTML = '<h3>💰 Cuánto vale</h3><p class="soft">Buscando precios…</p>';
+    let dex = null, vars = [];
+    try { dex = await dexDetail(c.ident); vars = rawVariants(dex); } catch (e) { /* sin precio sin graduar */ }
+    if (!box.isConnected) return;
+    const v = vars[st.variant] || vars[0] || null;
+    const own = v ? anotarPrecio(c.ident.id + ':' + st.variant, v.usd) : [];
+    if (v && v.usd != null) { c.precio = v.usd; save(); }
+
+    let graded = null, hist = null, gErr = '';
+    const piId = (v && v.tcgplayerId) || c.ident.id;
+    if (piKey()) {
+      try {
+        const [pr, hi] = await Promise.all([pokeinvest('prices', piId), pokeinvest('price-history', piId)]);
+        if (pr && !pr.noEncontrada) graded = gradedTable(pr);
+        if (hi && !hi.noEncontrada) hist = historySeries(hi);
+        if (pr && pr.noEncontrada) gErr = 'PokeInvest no tiene precios graduados de esta carta.';
+      } catch (e) {
+        if (!box.isConnected) return;
+        gErr = e.message === 'clave' ? 'Tu clave de PokeInvest no funciona. Revísala abajo.'
+          : e.message === 'limite' ? 'Llegaste al límite gratis de PokeInvest de este mes.'
+          : 'No pude conectar con PokeInvest ahora. Intenta más tarde.';
+      }
+    }
+    const table = Object.assign({}, graded || {});
+    if (v && v.usd != null) table['Sin graduar'] = { usd: v.usd, low: v.usdLow, fuente: 'TCGplayer' };
+
+    // Serie a mostrar: historial de PokeInvest si hay; si no, tu propio historial sin graduar.
+    const series = Object.assign({}, hist || {});
+    if (!series['Sin graduar'] && own.length) series['Sin graduar'] = own;
+    const opciones = GRADES.filter(g => series[g]).concat(Object.keys(series).filter(g => !GRADES.includes(g)));
+    if (!st.grade || !series[st.grade]) st.grade = series['PSA 10'] ? 'PSA 10' : opciones[0] || null;
+    const full = st.grade ? series[st.grade] : [];
+    const pts = full && full.length ? lastDays(full, st.range, full[full.length - 1].t) : [];
+    const ch = pctChange(pts);
+
+    const pEst = gradePSA(c.sides);
+    const ests = [...new Set([pEst.techo, pEst.confirmado].filter(g => g != null))]
+      .map(g => ({ g, k: gradeKey('PSA', g) })).filter(x => table[x.k]);
+    const estKey = ests.length ? ests[0].k : null;
+
+    const tile = g => {
+      const x = table[g];
+      const chg = x && x.change != null ? `<span class="chg ${x.change >= 0 ? 'up' : 'down'}">${x.change >= 0 ? '▲' : '▼'} ${Math.abs(x.change).toFixed(0)}%</span>` : '';
+      return `<div class="pt${ests.some(x => x.k === g) ? ' mine' : ''}"><span class="soft">${g}</span><strong>${x ? money(x.usd) : '—'}</strong>${chg}</div>`;
+    };
+    const keyForm = `<details class="fine"${piKey() ? '' : ' open'}><summary>${piKey() ? 'Cambiar clave de PokeInvest' : 'Ver precios PSA y BGS (gratis)'}</summary>
+      ${piKey() ? '' : `<p class="soft">Para ver PSA 8/9/10, BGS 8/9/10 y cómo sube o baja el precio desde 2022, necesitas una clave gratis de PokeInvest (1.000 consultas al mes):</p>
+      <ol class="soft" style="padding-left:20px;margin:6px 0"><li>Abre <a href="https://www.pokeinvest.io/data" target="_blank" rel="noopener">pokeinvest.io/data</a> y pide la clave gratis con tu correo.</li><li>Copia la clave y pégala aquí.</li></ol>`}
+      <div class="row"><input class="plain" id="piKey" placeholder="Pega tu clave aquí" value="${esc(piKey())}" autocomplete="off"><button id="piSave" style="flex:none;width:auto">Guardar</button></div>
+      <p class="tiny">La clave se guarda solo en este dispositivo.</p></details>`;
+
+    box.innerHTML = `
+      <div class="row" style="align-items:center"><h3>💰 Cuánto vale</h3>${vars.length > 1 ? `<select id="pVar" class="plain" style="flex:none;width:auto;padding:6px 8px">${vars.map((x, i) => `<option value="${i}"${i === st.variant ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>` : ''}</div>
+      ${!v && !graded ? '<p class="soft">No encontré precios para esta carta.</p>' : ''}
+      ${ests.length ? `<div class="note ok" style="margin:10px 0"><span>💡</span><div>Según tu nota estimada: ${ests.map(x => `si sale <strong>PSA ${x.g}</strong> valdría cerca de <strong>${money(table[x.k].usd)}</strong>`).join('; ')}${table['Sin graduar'] ? `. Sin graduar vale ${money(table['Sin graduar'].usd)}` : ''}.</div></div>` : ''}
+      <div class="ptiles">${tile('Sin graduar')}${tile('PSA 8')}${tile('PSA 9')}${tile('PSA 10')}${tile('BGS 8')}${tile('BGS 9')}${table['BGS 9.5'] ? tile('BGS 9.5') : ''}${tile('BGS 10')}${table['CGC 10'] ? tile('CGC 10') : ''}</div>
+      ${v && v.eur != null ? `<p class="tiny" style="margin-top:8px">Europa (Cardmarket): ${eurMoney(v.eur)} · promedio 7 días ${eurMoney(v.eur7)} · 30 días ${eurMoney(v.eur30)}</p>` : ''}
+      ${gErr ? `<div class="note mid" style="margin-top:10px"><span>⚠️</span><div>${esc(gErr)}</div></div>` : ''}
+      ${opciones.length ? `<h3 style="margin:16px 0 8px">Cómo ha cambiado</h3>
+        <div class="chips">${opciones.map(g => `<button class="chipb${g === st.grade ? ' on' : ''}" data-g="${esc(g)}">${esc(g)}</button>`).join('')}</div>
+        ${hist ? `<div class="chips" style="margin-top:6px">${RANGES.map(([l, d]) => `<button class="chipb sm${d === st.range ? ' on' : ''}" data-r="${d}">${l}</button>`).join('')}</div>` : ''}
+        ${ch != null ? `<p style="margin:10px 0 4px"><span class="chg big ${ch >= 0 ? 'up' : 'down'}">${ch >= 0 ? '▲' : '▼'} ${Math.abs(ch).toFixed(1)}%</span> <span class="soft">en el periodo</span></p>` : ''}
+        ${chartSvg(pts)}
+        ${!hist ? '<p class="tiny">Esta gráfica se va llenando sola: cada día que abres la carta se guarda su precio. Con la clave de PokeInvest ves el historial completo desde 2022.</p>' : ''}` : ''}
+      ${keyForm}
+      <p class="tiny" style="margin-top:8px">Sin graduar: TCGplayer y Cardmarket vía TCGdex${graded || hist ? ' · Graduadas e historial: <a href="https://www.pokeinvest.io" target="_blank" rel="noopener">Prices by PokeInvest</a>' : ''} · <a href="https://www.pricecharting.com/search-products?type=prices&q=${encodeURIComponent(c.ident.name + ' ' + c.ident.setName + ' ' + c.ident.number)}" target="_blank" rel="noopener">Ver en PriceCharting</a>. Precios de referencia, cambian a diario.</p>`;
+
+    if ($('pVar')) $('pVar').onchange = e => { st.variant = +e.target.value; st.grade = null; loadPrices(c); };
+    box.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { st.grade = b.dataset.g; loadPrices(c); });
+    box.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { st.range = b.dataset.r === 'null' ? null : +b.dataset.r; loadPrices(c); });
+    $('piSave').onclick = () => {
+      const k = $('piKey').value.trim();
+      if (k) localStorage.setItem(PKEY, k); else localStorage.removeItem(PKEY);
+      const all = jget(PCACHE, {}); Object.keys(all).filter(x => x.startsWith('pi:')).forEach(x => delete all[x]); localStorage.setItem(PCACHE, JSON.stringify(all));
+      loadPrices(c);
+    };
+    wireChart(box);
+  }
+
   // ----- Resultado -----
 
   const tone = n => n >= 9 ? 'ok' : n >= 8 ? 'mid' : 'bad';
@@ -522,6 +715,8 @@ if (typeof document !== 'undefined') {
 
       ${colBox(c)}
 
+      <div class="box" id="precioBox"></div>
+
       <div class="box">
         <h3>Qué hacer ahora</h3>
         <ol class="todo">${rec.pasos.map((x, i) => `<li><b>${i + 1}</b><span>${esc(x)}</span></li>`).join('')}</ol>
@@ -557,7 +752,9 @@ if (typeof document !== 'undefined') {
         </details>
       </div>
       <p class="tiny" style="text-align:center;margin-bottom:14px">Criterios no oficiales: salen de unas 105 horas de videos de coleccionistas, no de las webs de PSA, Beckett o CGC.</p>`;
-    $('colBtn').onclick = () => { toggleCol(c.id); renderResult(); };
+    const colClick = () => { toggleCol(c.id); $('colBtn').closest('.box').outerHTML = colBox(c); $('colBtn').onclick = colClick; };
+    $('colBtn').onclick = colClick;
+    loadPrices(c);
   }
 
   // ----- Listas -----
@@ -592,7 +789,7 @@ if (typeof document !== 'undefined') {
     $('fTodas').classList.toggle('on', filtro === 'todas');
     const lista = filtro === 'col' ? enCol : cards;
     $('cardCount').textContent = filtro === 'col'
-      ? 'Las cartas que marcaste como tuyas. Toca una para ver su resultado.'
+      ? 'Las cartas que marcaste como tuyas. Toca una para ver su resultado y su precio.' + (enCol.some(c => c.precio != null) ? ` Valor aprox. sin graduar: ${'$' + enCol.reduce((t, c) => t + (c.precio || 0), 0).toFixed(2)}.` : '')
       : 'Todas las cartas que revisaste. Toca ☆ para añadirla a tu colección.';
     if (!cards.length) {
       $('list').innerHTML = '<div class="empty-state">Todavía no revisaste ninguna carta.<br><br><button id="primera">Revisar mi primera carta</button></div>';

@@ -177,6 +177,25 @@ td, th { border-bottom: 1px solid var(--line); padding: 7px 4px; text-align: lef
 .item .t .soft { display: block; }
 .item button.ghost { padding: 6px 3px; font-size: 18px; flex: none; }
 
+/* Precios */
+.ptiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-top: 10px; }
+.pt { background: var(--bg); border-radius: 14px; padding: 10px; display: flex; flex-direction: column; gap: 2px; }
+.pt .soft { font-size: 12px; }
+.pt strong { font-size: 18px; }
+.pt.mine { outline: 2px solid var(--brand-2); background: var(--brand-soft); }
+.chg { font-size: 12px; font-weight: 700; }
+.chg.up { color: var(--ok); }
+.chg.down { color: var(--bad); }
+.chg.big { font-size: 18px; }
+.chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+.chipb { width: auto; flex: none; padding: 8px 12px; border-radius: 99px; background: var(--bg); color: var(--soft); font-size: 13px; }
+.chipb.sm { padding: 6px 10px; font-size: 12px; }
+.chipb.on { background: var(--brand); color: #fff; }
+svg.chart { width: 100%; height: auto; display: block; margin-top: 6px; touch-action: none; cursor: crosshair; }
+svg.chart .ax { font-size: 10px; fill: var(--soft); }
+.chart-tip { text-align: center; margin-top: 2px; font-size: 13px; }
+#precioBox a { color: var(--brand); }
+
 /* Mis cartas */
 .list { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
 .item { display: flex; gap: 12px; align-items: center; background: var(--card); border-radius: 18px; padding: 12px; box-shadow: var(--shadow); cursor: pointer; }
