@@ -708,33 +708,201 @@ function wearFlags(d, ref, mesa) {
   return flags;
 }
 
-function cornerWhitening(d, corner, ref, mesa) {
-  const flags = wearFlags(d, ref, mesa);
-  const xs = corner[1] === 'L' ? [0, CORNER_SIZE] : [W - CORNER_SIZE, W];
-  const ys = corner[0] === 'T' ? [0, CORNER_SIZE] : [H - CORNER_SIZE, H];
-  let tot = 0, wh = 0;
-  for (let y = ys[0]; y < ys[1]; y++) {
-    for (let x = xs[0]; x < xs[1]; x++) {
-      if (!inCornerMask(x, y)) continue;
-      tot++;
-      if (flags[y * W + x]) wh++;
+// ---------- Blanqueado v2: desgaste blanco a lo largo de TODO el contorno ----------
+// Lo de antes solo contaba píxeles casi blancos y pedía que >5 % de un tramo lo fuera: no veía los
+// puntitos ni el blanqueado fino (en la foto se mezcla con el color del borde: amarillo pálido, celeste
+// grisáceo). Ahora se recorre el contorno (lados + puntas redondeadas) a 0–7 px de profundidad y cada
+// punto se compara con el MISMO borde a la misma profundidad unos milímetros más allá: lo que está
+// claramente más blanco (más claro y menos colorido) que su vecindario es desgaste, aunque no sea blanco
+// puro. Cada mancha conectada con el canto es un defecto con su largo y profundidad en mm.
+const DESG_T = 7, DESG_C0 = 9, DESG_C1 = 14, MM_PX = 63 / 600;   // 1–6: donde aparece el desgaste · 9–14: control (más adentro)
+const desgCache = new WeakMap();
+function contornoCarta() {
+  // recorrido del contorno redondeado, 1 px por paso: [x, y, nx, ny, zona]
+  const R = CORNER_R, X1 = W - 1, Y1 = H - 1, P = [];
+  const recta = (x0, y0, x1, y1, nx, ny, z) => { const L = Math.hypot(x1 - x0, y1 - y0); for (let k = 0; k < L; k++) P.push([x0 + (x1 - x0) * k / L, y0 + (y1 - y0) * k / L, nx, ny, z]); };
+  const arco = (cx, cy, a0, z) => { const n = Math.round(R * Math.PI / 2); for (let k = 0; k < n; k++) { const a = a0 + (Math.PI / 2) * k / n, c = Math.cos(a), s = Math.sin(a); P.push([cx + R * c, cy + R * s, -c, -s, z]); } };
+  recta(R, 0, X1 - R, 0, 0, 1, 'top'); arco(X1 - R, R, -Math.PI / 2, 'TR');
+  recta(X1, R, X1, Y1 - R, -1, 0, 'right'); arco(X1 - R, Y1 - R, 0, 'BR');
+  recta(X1 - R, Y1, R, Y1, 0, -1, 'bottom'); arco(R, Y1 - R, Math.PI / 2, 'BL');
+  recta(0, Y1 - R, 0, R, 1, 0, 'left'); arco(R, R, Math.PI, 'TL');
+  return P;
+}
+let contornoMemo = null;
+function residuoContorno(d) {
+  const P = contornoMemo || (contornoMemo = contornoCarta()), N = P.length;
+  const px = (x, y, c) => { x = Math.max(0, Math.min(W - 1.001, x)); y = Math.max(0, Math.min(H - 1.001, y)); const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = (y0 * W + x0) * 4 + c;
+    return d[i] * (1 - fx) * (1 - fy) + d[i + 4] * fx * (1 - fy) + d[i + W * 4] * (1 - fx) * fy + d[i + W * 4 + 4] * fx * fy; };
+  const T = DESG_C1;
+  const wv = new Float32Array(N * (T + 1)), lu = new Float32Array(N * (T + 1));
+  for (let s = 0; s < N; s++) { const [x, y, nx, ny] = P[s]; for (let t = 0; t <= T; t++) {
+    const r = px(x + nx * t, y + ny * t, 0), g = px(x + nx * t, y + ny * t, 1), b = px(x + nx * t, y + ny * t, 2);
+    const l = 0.299 * r + 0.587 * g + 0.114 * b, ch = Math.max(r, g, b) - Math.min(r, g, b);
+    wv[t * N + s] = l - 0.6 * ch; lu[t * N + s] = l; } }
+  // referencia: percentil 30 de la "blancura" en ±100 px del contorno, a la misma profundidad
+  const PASO = 8, VEN = 100, res = new Float32Array(N * (T + 1)), resL = new Float32Array(N * (T + 1));
+  for (let t = 0; t <= T; t++) {
+    const bw = [], bl = [];
+    for (let s = 0; s < N + PASO; s += PASO) {
+      const a = [], al = [];
+      for (let k = -VEN; k <= VEN; k += 2) { const j = ((s + k) % N + N) % N; a.push(wv[t * N + j]); al.push(lu[t * N + j]); }
+      a.sort((p, q) => p - q); al.sort((p, q) => p - q);
+      bw.push(a[Math.floor(a.length * 0.3)]); bl.push(al[Math.floor(al.length * 0.3)]);
     }
+    for (let s = 0; s < N; s++) { const k = Math.floor(s / PASO), f = s / PASO - k;
+      res[t * N + s] = wv[t * N + s] - (bw[k] * (1 - f) + bw[k + 1] * f);
+      resL[t * N + s] = lu[t * N + s] - (bl[k] * (1 - f) + bl[k + 1] * f); }
   }
-  return tot ? wh / tot : 0;
+  // color (saturación) respecto de la mediana del lugar: el blanqueado siempre DESATURA
+  const resC = new Float32Array(N * (T + 1));
+  for (let t = 0; t <= DESG_T; t++) {
+    const bc = [];
+    for (let s = 0; s < N + PASO; s += PASO) { const a = []; for (let k = -VEN; k <= VEN; k += 2) { const j = ((s + k) % N + N) % N; a.push((lu[t * N + j] - wv[t * N + j]) / 0.6); } a.sort((p, q) => p - q); bc.push(a[a.length >> 1]); }
+    for (let s = 0; s < N; s++) { const k = Math.floor(s / PASO), f = s / PASO - k; resC[t * N + s] = (lu[t * N + s] - wv[t * N + s]) / 0.6 - (bc[k] * (1 - f) + bc[k + 1] * f); }
+  }
+  return { P, N, res, resL, resC };
+}
+// d: carta enderezada W×H; ref (opcional): imagen oficial enderezada (lo claro que también está en la
+// oficial es diseño, no desgaste). Devuelve las manchas: { zona, s0, s1, largo, prof, area, pico, x, y, mm }
+// Recorte que se pasó del canto: en ese tramo entra un hilo de MESA que, más clara que el borde, parecería
+// blanqueado. Por cada punto del contorno se cuenta cuántos px desde afuera se parecen a la mesa, y por
+// cada lado se ajusta una RECTA por consenso (un puntito de desgaste no la mueve; un recorte corrido sí).
+// Lo que queda por fuera de esa recta es mesa, no desgaste.
+function fugaMesa(d, P, N, mesa) {
+  const fuga = new Float32Array(N);
+  if (!mesa) return fuga;
+  const px = (x, y) => { const i = (Math.max(0, Math.min(H - 1, Math.round(y))) * W + Math.max(0, Math.min(W - 1, Math.round(x)))) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+  const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+  const tc = new Float32Array(N);
+  for (let s = 0; s < N; s++) {
+    const [x, y, nx, ny] = P[s], borde = px(x + nx * 6, y + ny * 6);
+    let t = 0;
+    while (t < 5) { const c = px(x + nx * t, y + ny * t); if (dist(c, mesa) < 75 && dist(c, mesa) < 0.6 * dist(c, borde)) t++; else break; }
+    tc[s] = t;
+  }
+  // por zona: recta (lados) o constante (puntas), por consenso
+  const zonas = {};
+  for (let s = 0; s < N; s++) (zonas[P[s][4]] = zonas[P[s][4]] || []).push(s);
+  for (const [z, ss] of Object.entries(zonas)) {
+    // puntas: la cuña de mesa cambia de grosor a lo largo del arco → mediana local (±6 px)
+    if (z.length === 2) { ss.forEach((s, k) => { const v = ss.slice(Math.max(0, k - 6), k + 7).map(q => tc[q]).sort((a, b) => a - b); fuga[s] = v[v.length >> 1]; }); continue; }
+    let best = { n: -1, a: 0, b: 0 };
+    for (let i = 0; i < ss.length; i += 7) for (let j = i + 40; j < ss.length; j += 11) {
+      const b = (tc[ss[j]] - tc[ss[i]]) / (j - i), a = tc[ss[i]] - b * i;
+      let n = 0; for (let k = 0; k < ss.length; k += 2) if (Math.abs(tc[ss[k]] - (a + b * k)) <= 0.6) n++;
+      if (n > best.n) best = { n, a, b };
+    }
+    ss.forEach((s, k) => { fuga[s] = Math.max(0, best.a + best.b * k); });
+  }
+  return fuga;
+}
+function desgasteBorde(d, ref, mesa) {
+  const hit = desgCache.get(d), mk = mesa ? mesa.map(Math.round).join(',') : '';
+  if (hit && hit.ref === (ref || null) && hit.mk === mk) return hit.out;
+  const { P, N, res, resL, resC } = residuoContorno(d);
+  const fuga = fugaMesa(d, P, N, mesa);
+  const rr0 = ref ? residuoContorno(ref) : null;
+  // la oficial nunca calza al píxel con la foto: lo claro de la oficial cuenta en ±4 px a lo largo y ±2 hacia adentro
+  let rr = null;
+  if (rr0) {
+    const a = new Float32Array(rr0.res.length), b = new Float32Array(rr0.res.length);
+    for (let t = 0; t <= DESG_T; t++) for (let s = 0; s < N; s++) { let m = -1e9; for (let k = -4; k <= 4; k++) m = Math.max(m, rr0.res[t * N + ((s + k) % N + N) % N]); a[t * N + s] = m; }
+    for (let t = 0; t <= DESG_T; t++) for (let s = 0; s < N; s++) { let m = -1e9; for (let u = Math.max(0, t - 2); u <= Math.min(DESG_T, t + 2); u++) m = Math.max(m, a[u * N + s]); b[t * N + s] = m; }
+    rr = { res: b };
+  }
+  // ruido de la foto (robusto) por profundidad → umbral
+  const umbral = [];
+  for (let t = 0; t <= DESG_T; t++) {
+    const a = []; for (let s = 0; s < N; s += 3) a.push(Math.abs(res[t * N + s]));
+    a.sort((p, q) => p - q); umbral.push(Math.max(24, 4.5 * 1.4826 * a[a.length >> 1]));
+  }
+  // textura del borde (brillos, holo, puntos impresos): manchas claras también MÁS ADENTRO (franja de
+  // control, 0,9–1,5 mm), donde el desgaste no llega. Se miden esas manchas: en el canto solo cuenta lo
+  // que sea claramente más grande que la textura que la carta ya tiene impresa ahí cerca.
+  const NC = DESG_C1 - DESG_C0 + 1, cf = new Uint8Array(N * NC);
+  for (let t = DESG_C0; t <= DESG_C1; t++) {
+    const a = []; for (let s = 0; s < N; s += 3) a.push(Math.abs(res[t * N + s]));
+    a.sort((p, q) => p - q); const u = Math.max(24, 4.5 * 1.4826 * a[a.length >> 1]);
+    for (let s = 0; s < N; s++) if (res[t * N + s] > u && resL[t * N + s] > 12) cf[(t - DESG_C0) * N + s] = 1;
+  }
+  const texMax = new Float32Array(N);          // área de la mayor mancha de textura en ±150 px
+  { const vc = new Uint8Array(cf.length), grandes = [];
+    for (let i0 = 0; i0 < cf.length; i0++) {
+      if (!cf[i0] || vc[i0]) continue;
+      const pila = [i0]; vc[i0] = 1; let n = 0, sc = i0 % N;
+      while (pila.length) { const i = pila.pop(); n++; const t = Math.floor(i / N), s = i % N;
+        for (let dt = -1; dt <= 1; dt++) for (let ds = -1; ds <= 1; ds++) { const t2 = t + dt; if (t2 < 0 || t2 >= NC) continue; const j = t2 * N + ((s + ds) % N + N) % N; if (cf[j] && !vc[j]) { vc[j] = 1; pila.push(j); } } }
+      if (n >= 3) grandes.push([sc, n]);
+    }
+    for (const [sc, n] of grandes) for (let k = -150; k <= 150; k++) { const s = ((sc + k) % N + N) % N; if (n > texMax[s]) texMax[s] = n; }
+    // una sola mancha aislada (un logo, una letra) no es textura: hacen falta varias cerca
+    const cuenta = new Uint16Array(N); for (const [sc] of grandes) for (let k = -150; k <= 150; k++) cuenta[((sc + k) % N + N) % N]++;
+    for (let s = 0; s < N; s++) if (cuenta[s] < 4) texMax[s] = 0;
+  }
+  const flag = new Uint8Array(N * (DESG_T + 1));
+  for (let t = 1; t <= DESG_T - 1; t++) for (let s = 0; s < N; s++) {
+    const i = t * N + s;
+    if (fuga[s] >= 0.5 && t < fuga[s] + 1.5) continue;            // mesa que entró por el recorte
+    if (res[i] > umbral[t] && resL[i] > 12 && !(rr && rr.res[i] > umbral[t] * 0.5)) flag[i] = 1;
+  }
+  // manchas conectadas (el contorno es circular)
+  const vis = new Uint8Array(flag.length), out = [];
+  for (let i0 = 0; i0 < flag.length; i0++) {
+    if (!flag[i0] || vis[i0]) continue;
+    const pila = [i0]; vis[i0] = 1; const pts = [];
+    while (pila.length) { const i = pila.pop(); pts.push(i); const t = Math.floor(i / N), s = i % N;
+      for (let dt = -1; dt <= 1; dt++) for (let ds = -1; ds <= 1; ds++) { const t2 = t + dt; if (t2 < 1 || t2 > DESG_T - 1) continue; const j = t2 * N + ((s + ds) % N + N) % N; if (flag[j] && !vis[j]) { vis[j] = 1; pila.push(j); } } }
+    const ts = pts.map(i => Math.floor(i / N)), ss = pts.map(i => i % N);
+    if (Math.min(...ts) > 2 || pts.length < 2) continue;              // tiene que nacer en el canto
+    // largo a lo largo del contorno (cuidando el cruce del 0)
+    const orden = [...new Set(ss)].sort((p, q) => p - q);
+    let s0 = orden[0], s1 = orden[orden.length - 1];
+    if (s1 - s0 > N / 2) { let gap = 0, at = 0; for (let k = 1; k < orden.length; k++) if (orden[k] - orden[k - 1] > gap) { gap = orden[k] - orden[k - 1]; at = k; } s0 = orden[at]; s1 = orden[at - 1] + N; }
+    const pico = Math.max(...pts.map(i => res[i] / umbral[Math.floor(i / N)]));
+    if (pico < 1.3 && pts.length < 4) continue;
+    // en un borde con textura, un brillito impreso es igual a un puntito: solo cuenta lo claramente
+    // más grande que un brillo y pegado al canto
+    // sin la oficial no se sabe qué es dibujo: un dibujo de color que toca el canto es MÁS saturado que
+    // lo de al lado; el blanqueado (cartón blanco) es igual o menos saturado
+    if (!ref && pts.reduce((a, i) => a + resC[i], 0) / pts.length > 12) continue;
+    const tex = Math.max(...ss.map(s => texMax[s]));
+    if (tex && (pts.length <= 1.5 * tex || Math.min(...ts) > 1)) continue;
+    const sm = Math.round((s0 + s1) / 2) % N, [x, y, nx, ny] = P[sm];
+    const zonas = {}; for (const s of ss) zonas[P[s][4]] = (zonas[P[s][4]] || 0) + 1;
+    const zona = Object.entries(zonas).sort((p, q) => q[1] - p[1])[0][0];
+    const largo = s1 - s0 + 1, prof = Math.max(...ts) + 1;
+    out.push({ zona, s0, s1, largo, prof, area: pts.length, pico, x: (x + nx * 2) / W, y: (y + ny * 2) / H,
+      mm: { largo: +(largo * MM_PX).toFixed(1), prof: +(prof * MM_PX).toFixed(1) } });
+  }
+  // cuánto del contorno tiene borde con textura (brillos/holo): ahí el puntito chico no se distingue
+  let conTex = 0; for (let s = 0; s < N; s++) if (texMax[s]) conTex++;
+  out.textura = conTex / N;
+  desgCache.set(d, { ref: ref || null, mk, out });
+  return out;
+}
+// gravedad de un conjunto de manchas de una zona → fracción equivalente (para bandScore / approx)
+// leve = puntito (≤ 0,8 mm de largo y poca área); grave = más grande. 1 leve → 9; 2+ leves o 1 grave → 8;
+// mucho largo blanqueado → 7, 6, 5.
+function fraccionDesgaste(ms, esquina) {
+  if (!ms.length) return 0;
+  const leve = m => m.largo <= 8 && m.area <= 12;
+  const tot = ms.reduce((a, m) => a + m.largo, 0), graves = ms.filter(m => !leve(m));
+  if (esquina) {
+    const arco = CORNER_R * Math.PI / 2, cubre = tot / arco, hondo = Math.max(...ms.map(m => m.prof));
+    if (cubre > 0.5 || hondo >= 5) return 0.25;
+    if (cubre > 0.25 || hondo >= 4) return 0.12;
+    return graves.length || ms.length >= 2 ? 0.06 : 0.03;
+  }
+  if (tot > 250) return 0.4; if (tot > 120) return 0.25; if (tot > 40) return 0.12;
+  return graves.length || ms.length >= 2 ? 0.06 : 0.03;
+}
+
+function cornerWhitening(d, corner, ref, mesa) {
+  return fraccionDesgaste(desgasteBorde(d, ref, mesa).filter(m => m.zona === corner), true);
 }
 
 function edgeWhitening(d, side, ref, mesa) {
-  const flags = wearFlags(d, ref, mesa);
-  let tot = 0, wh = 0;
-  const check = (x, y) => { tot++; if (flags[y * W + x]) wh++; };
-  if (side === 'top' || side === 'bottom') {
-    const y0 = side === 'top' ? 0 : H - EDGE_T;
-    for (let y = y0; y < y0 + EDGE_T; y++) for (let x = EDGE_SKIP; x < W - EDGE_SKIP; x++) check(x, y);
-  } else {
-    const x0 = side === 'left' ? 0 : W - EDGE_T;
-    for (let x = x0; x < x0 + EDGE_T; x++) for (let y = EDGE_SKIP; y < H - EDGE_SKIP; y++) check(x, y);
-  }
-  return tot ? wh / tot : 0;
+  return fraccionDesgaste(desgasteBorde(d, ref, mesa).filter(m => m.zona === side), false);
 }
 
 // Contraste local dentro de la ilustración. Señal débil: mezcla arañazos con detalle del arte.
@@ -2618,29 +2786,29 @@ function surfaceGrid(d, rect, cols = 4, rows = 5) {
 // Marcas a dibujar: { tipo, donde, x, y, w, h, sev: 'mid'|'bad', detalle }
 function defectMap(d, res, frame, ref, mesa) {
   const marks = [];
+  // blanqueado: una marca por cada mancha (las que están a ≤ 1,2 mm se juntan), con su tamaño en mm
+  const todas = desgasteBorde(d, ref, mesa), ms = todas.slice().sort((p, q) => p.s0 - q.s0), grupos = [];
+  if (todas.textura > 0.3) marks.push({ tipo: 'Aviso', donde: 'Borde con brillos', x: 0.5, y: 0, sev: 'info',
+    detalle: 'este borde tiene brillos o textura impresa que se ven igual que un puntito blanco. Solo marco el blanqueado claramente más grande que esos brillos: los puntitos muy chicos revísalos tú con lupa' });
+  for (const m of ms) {
+    const g = grupos.find(x => x.zona === m.zona && m.s0 - x.s1 <= 12);
+    if (g) { g.s1 = Math.max(g.s1, m.s1); g.items.push(m); } else grupos.push({ zona: m.zona, s0: m.s0, s1: m.s1, items: [m] });
+  }
   const pos = { TL: [0, 0], TR: [1, 0], BR: [1, 1], BL: [0, 1] };
-  ['TL', 'TR', 'BR', 'BL'].forEach((k, i) => {
-    const f = res.corners[i];
-    if (f > 0.02) marks.push({ tipo: 'Esquina', donde: CORNER_ES[k], x: pos[k][0], y: pos[k][1], r: 0.09, sev: f > 0.05 ? 'bad' : 'mid', detalle: `blanqueado ${(f * 100).toFixed(1)}%` });
-  });
-  for (const side of ['top', 'bottom', 'left', 'right']) {
-    const segs = edgeSegments(d, side, 6, ref, mesa);
-    // tramos seguidos con blanqueado se juntan en una sola marca
-    let run = null;
-    const flush = () => {
-      if (!run) return;
-      const horiz = side === 'top' || side === 'bottom';
-      const mid = (run.a + run.b) / 2, span = run.b - run.a + 1 / segs.length;
-      marks.push({ tipo: 'Borde', donde: EDGE_ES[side] + (span < 0.5 ? (horiz ? (mid < 0.4 ? ' (lado izquierdo)' : mid > 0.6 ? ' (lado derecho)' : ' (centro)') : (mid < 0.4 ? ' (parte de arriba)' : mid > 0.6 ? ' (parte de abajo)' : ' (centro)')) : ''),
-        x: horiz ? mid : (side === 'left' ? 0 : 1), y: horiz ? (side === 'top' ? 0 : 1) : mid,
-        len: span, horiz, sev: run.mx > 0.1 ? 'bad' : 'mid', detalle: `blanqueado ${(run.mx * 100).toFixed(1)}%` });
-      run = null;
-    };
-    for (const sg of segs) {
-      if (sg.f > 0.05) { if (!run) run = { a: sg.pos, b: sg.pos, mx: sg.f }; else { run.b = sg.pos; run.mx = Math.max(run.mx, sg.f); } }
-      else flush();
+  const num = x => String(x).replace('.', ',');
+  for (const g of grupos) {
+    const largo = g.items.reduce((a, m) => a + m.largo, 0), prof = Math.max(...g.items.map(m => m.prof));
+    const leve = g.items.length === 1 && g.items[0].largo <= 8 && g.items[0].area <= 12;
+    const det = `blanqueado de ${num((largo * MM_PX).toFixed(1))} mm de largo y ${num((prof * MM_PX).toFixed(1))} mm hacia adentro${g.items.length > 1 ? ` (${g.items.length} puntos)` : ''}`;
+    const cx = g.items.reduce((a, m) => a + m.x, 0) / g.items.length, cy = g.items.reduce((a, m) => a + m.y, 0) / g.items.length;
+    if (pos[g.zona]) {
+      marks.push({ tipo: 'Esquina', donde: CORNER_ES[g.zona], x: pos[g.zona][0], y: pos[g.zona][1], px: cx, py: cy, r: 0.09, sev: leve ? 'mid' : 'bad', detalle: det, mm: { largo: +(largo * MM_PX).toFixed(1), prof: +(prof * MM_PX).toFixed(1) } });
+    } else {
+      const side = g.zona, horiz = side === 'top' || side === 'bottom', mid = horiz ? cx : cy;
+      marks.push({ tipo: 'Borde', donde: EDGE_ES[side] + (horiz ? (mid < 0.4 ? ' (lado izquierdo)' : mid > 0.6 ? ' (lado derecho)' : ' (centro)') : (mid < 0.4 ? ' (parte de arriba)' : mid > 0.6 ? ' (parte de abajo)' : ' (centro)')),
+        x: horiz ? cx : (side === 'left' ? 0 : 1), y: horiz ? (side === 'top' ? 0 : 1) : cy, px: cx, py: cy,
+        len: (g.s1 - g.s0 + 1) / (horiz ? W : H), horiz, sev: leve ? 'mid' : 'bad', detalle: det, mm: { largo: +(largo * MM_PX).toFixed(1), prof: +(prof * MM_PX).toFixed(1) } });
     }
-    flush();
   }
   if (frame) {
     const rect = { x1: frame.l, y1: frame.t, x2: W - frame.r, y2: H - frame.b };
@@ -3120,5 +3288,5 @@ function opinionSincera(sides, malos = 0, leves = 0, margen = 1) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { notaPrecisa, explicarCentrado, opinionSincera, ladosFirmes, completarProporcion, artFit, artShift, artRegister, cantoPorDibujo, bordeOficial, parecidoZona, parecidoZona, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
+  module.exports = { desgasteBorde, fraccionDesgaste, notaPrecisa, explicarCentrado, opinionSincera, ladosFirmes, completarProporcion, artFit, artShift, artRegister, cantoPorDibujo, bordeOficial, parecidoZona, parecidoZona, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
 }

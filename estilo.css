@@ -211,6 +211,7 @@ svg.chart .ax { font-size: 10px; fill: var(--soft); }
 .legend li:last-child { border-bottom: 0; }
 .legend .n { flex: none; width: 26px; height: 26px; border-radius: 50%; color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 13px; }
 .legend li.on { background: var(--brand-soft); border-radius: 12px; }
+.legend img.zoom { display: block; width: 132px; height: 132px; margin-top: 8px; border-radius: 10px; border: 1px solid var(--line); object-fit: cover; }
 .vtoggle { display: flex; justify-content: center; margin-top: 8px; }
 
 /* Mis cartas */

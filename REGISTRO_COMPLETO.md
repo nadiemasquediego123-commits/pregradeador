@@ -658,3 +658,37 @@ Probado en el navegador: un archivo roto da el aviso y no se traba; la misma fot
 - Dibujo original (`iconos/`): carta de borde amarillo con una bola roja y blanca sobre fondo morado y una estrella.
 - Hecho con PIL (script en el scratchpad; se puede rehacer).
 - Se usa como favicon, en "Añadir a pantalla de inicio" del iPhone (`apple-touch-icon` sin esquinas), en el manifest (192/512 y maskable), como vista previa al compartir el enlace (`og:image`) y como logo de la cabecera.
+
+## 37. v43 — Blanqueado de bordes y esquinas: se ve todo, con zoom y tamaño en mm
+
+**Lo que pidió Diego:** que el escaneo perciba de verdad lo blanco en los bordes y que se vea todo.
+
+**Detector nuevo (`desgasteBorde`, core.js):**
+- Recorre el contorno redondeado de la carta (lados y puntas, 1 px por paso) a 0–7 px hacia adentro.
+- Mide la "blancura" (luz − 0,6·saturación) contra lo normal en ±100 px a la misma profundidad.
+- El umbral sale del ruido de cada foto.
+- Cada mancha conectada que nace en el canto es un punto de desgaste, con largo y profundidad en mm.
+- Esquinas y bordes se califican por el total de manchas (`fraccionDesgaste`): un puntito → 9, dos o una grande → 8, tramos largos → 7/6/5.
+
+**Lo que NO es desgaste:**
+- **Dibujo claro:** si está en la imagen oficial no cuenta. La comparación tolera un corrimiento de ±4 px a lo largo y ±2 px hacia adentro.
+- **Mesa que se coló por el recorte (`fugaMesa`):** se ajusta una recta por lado y, en las puntas, una mediana local.
+- **Bordes con brillos o textura:**
+  - Se mide la textura en una franja de control a 0,9–1,5 mm del canto, donde el desgaste no llega.
+  - En el canto solo cuenta lo claramente más grande que esos brillos.
+  - Se muestra el "Aviso: Borde con brillos", que no baja la nota.
+- **Sin la oficial:** un dibujo de color que toca el canto es más saturado que lo de al lado, y el blanqueado nunca lo es. Lo que queda en el frente se muestra "por confirmar", explicando por qué.
+
+**En la app:**
+- Cada mancha (o grupo a ≤ 1,2 mm) es un detalle numerado en "Dónde están los detalles", con:
+  - su tamaño ("blanqueado de 2,1 mm de largo y 0,7 mm hacia adentro");
+  - un **zoom** de la propia foto con el canto marcado;
+  - la explicación de por qué baja la nota.
+
+**Banco (`pruebas/banco_blanqueado.js`):**
+- Pinta desgaste conocido (puntitos, tramos, puntas) en 4 frentes y el dorso, en 5 fondos.
+- Bordes normales: **93 %** de los defectos vistos (antes 28 %).
+- Inventadas: de 1100 (con los brillos) a 6.
+- En bordes con brillos fuertes solo se ve el blanqueado grande, y la app lo avisa.
+
+**Pruebas Deno:** todas bien. `prueba_blanqueado.ts` ahora pasa el color de la mesa, como hace la app.

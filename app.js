@@ -440,7 +440,7 @@ if (typeof document !== 'undefined') {
     c.sides[s] = { res, quality: qualityCheck(base, ref), frame, frameAuto: !!(auto && auto.fino),
       frameSeguro: !!(auto && auto.fino && auto.seguro), confirmada: !!(auto && auto.confirmada), incoherente: !!(auto && auto.incoherente), motivoSinMedir: auto && auto.motivo || null, frameDudosos: auto && auto.dudosos || [], mesa, metodo: auto && auto.metodo || 'aprox',
       dibujo: auto && auto.dibujo ? { dx: +auto.dibujo.dx.toFixed(2), dy: +auto.dibujo.dy.toFixed(2), sx: auto.dibujo.sx, sy: auto.dibujo.sy, score: +auto.dibujo.score.toFixed(3) } : null,
-      marks: defectMap(base, res, pxFrame(frame), ref, mesa), thumb: miniatura(base) };
+      marks: zoomMarcas(defectMap(base, res, pxFrame(frame), ref, mesa), base, s === 'front' && !ref), thumb: miniatura(base) };
     baseMem[c.id + ':' + s] = base;
     save();
     return quad;
@@ -620,6 +620,40 @@ if (typeof document !== 'undefined') {
     return mini.toDataURL('image/jpeg', 0.72);
   }
 
+  // Zoom de cada blanqueado (esquina o borde), recortado de la carta enderezada: así se ve con los
+  // propios ojos qué encontró y dónde. Un círculo punteado rodea la zona.
+  function zoomMarcas(marks, base, sinOficial) {
+    const full = document.createElement('canvas'); full.width = W; full.height = H;
+    full.getContext('2d').putImageData(new ImageData(base, W, H), 0, 0);
+    let n = 0;
+    for (const m of marks) {
+      if ((m.tipo !== 'Esquina' && m.tipo !== 'Borde') || n >= 10) continue;
+      n++;
+      const largoPx = m.tipo === 'Borde' ? (m.len || 0) * (m.horiz ? W : H) : 0;
+      const lado = Math.min(150, Math.max(46, largoPx + 26));
+      // el canto queda a un tercio del recuadro (se ve algo de mesa oscura afuera y el borde adentro)
+      let cx = m.px * W, cy = m.py * H;
+      const fuera = lado * 0.3;
+      if (m.tipo === 'Esquina') { cx = m.x ? W - fuera * 1.2 : fuera * 1.2; cy = m.y ? H - fuera * 1.2 : fuera * 1.2; }
+      else if (m.horiz) cy = m.y ? H - fuera : fuera;
+      else cx = m.x ? W - fuera : fuera;
+      const x0 = cx - lado / 2, y0 = cy - lado / 2;
+      const S = 180, z = document.createElement('canvas'); z.width = S; z.height = S;
+      const g = z.getContext('2d'); g.imageSmoothingQuality = 'high';
+      g.fillStyle = '#16131f'; g.fillRect(0, 0, S, S);
+      const k = S / lado;
+      g.drawImage(full, 0, 0, W, H, -x0 * k, -y0 * k, W * k, H * k);
+      const mx = (m.px * W - x0) * k, my = (m.py * H - y0) * k;
+      const rx = m.tipo === 'Borde' && m.horiz ? largoPx / 2 * k + 12 : 22, ry = m.tipo === 'Borde' && !m.horiz ? largoPx / 2 * k + 12 : 22;
+      g.strokeStyle = m.sev === 'bad' ? '#ff3b3b' : '#ffb020'; g.lineWidth = 3; g.setLineDash([7, 5]);
+      g.beginPath(); g.ellipse(mx, my, Math.min(rx, S / 2 - 3), Math.min(ry, S / 2 - 3), 0, 0, Math.PI * 2); g.stroke();
+      m.zoom = z.toDataURL('image/jpeg', 0.8);
+      // sin la imagen oficial no puedo descartar que sea un detalle blanco del DIBUJO que llega al canto
+      if (sinOficial) { m.sev = 'mid'; m.detalle += ' — ojo: no reconocí la carta, así que no pude compararla con la oficial; si en tu carta el dibujo llega hasta el filo en ese lugar, puede ser parte del dibujo. Míralo en el zoom'; }
+    }
+    return marks;
+  }
+
   // Carta enderezada con el borde interior medido. Al aparecer, el rectángulo verde se encoge
   // desde el canto de la carta hasta el borde interior: se ve cómo se acomoda.
   let interiorVisto = null, interiorRaf = 0;
@@ -687,7 +721,7 @@ if (typeof document !== 'undefined') {
     if (!ent) return;
     ent.frame = f;
     const base = baseMem[c.id + ':' + side];
-    if (base) { const ref = refBaseFor(c, side, base); ent.res = analyze(base, pxFrame(f), ref, ent.mesa); ent.marks = defectMap(base, ent.res, pxFrame(f), ref, ent.mesa); }
+    if (base) { const ref = refBaseFor(c, side, base); ent.res = analyze(base, pxFrame(f), ref, ent.mesa); ent.marks = zoomMarcas(defectMap(base, ent.res, pxFrame(f), ref, ent.mesa), base, side === 'front' && !ref); }
     drawWarp();
     if (persist) save();
   }
@@ -1250,7 +1284,7 @@ if (typeof document !== 'undefined') {
     const ref = refBaseFor(c, s, base);
     ent.res = analyze(base, pxFrame(ent.frame), ref, ent.mesa);
     ent.quality = qualityCheck(base, ref);
-    ent.marks = defectMap(base, ent.res, pxFrame(ent.frame), ref, ent.mesa);
+    ent.marks = zoomMarcas(defectMap(base, ent.res, pxFrame(ent.frame), ref, ent.mesa), base, s === 'front' && !ref);
     save();
     if (c.id === curId) { if (step === 4) renderResult(); else if (side === s && !$('modoRevision').hidden) { drawWarp(); renderQuality(); } }
   }
@@ -1626,9 +1660,10 @@ if (typeof document !== 'undefined') {
   let diagModo = 'foto', diagSel = -1;
   const SEV = { bad: '#dc2626', mid: '#f59e0b', info: '#6d4aff' };
   const QUE_ES = {
-    Esquina: 'La punta se ve blanca: se gastó la tinta. Es desgaste real y baja la nota de esquinas.',
-    Borde: 'El filo se ve blanco en ese tramo: es desgaste (blanqueado). Baja la nota de bordes.',
+    Esquina: 'La punta se ve blanca: se gastó la tinta y asoma el cartón. Es desgaste real: PSA y Beckett lo miran con lupa y hasta un puntito chico puede quitar el 10.',
+    Borde: 'El filo se ve blanco en ese tramo: se gastó la tinta del canto (blanqueado). Para un 10 los 4 bordes tienen que estar limpios; un puntito suele dejarla en 9 y un tramo largo baja más.',
     Superficie: 'Hay algo distinto en esa zona: puede ser un rayón, una mancha, una huella o solo un reflejo. Mírala con una lámpara de lado.',
+    Aviso: 'No baja la nota: es solo para que sepas qué tan seguro es el escaneo de esta parte.',
     Centrado: 'El dibujo no está en el medio: un borde de color es más ancho que el otro. Viene así de fábrica.',
   };
 
@@ -1684,6 +1719,8 @@ if (typeof document !== 'undefined') {
         const cx = m.x * VW, cy = m.y * VH;
         shape = `<circle cx="${cx}" cy="${cy}" r="${sel ? 78 : 66}" fill="${col}" fill-opacity=".22" stroke="${col}" stroke-width="${sw}"/>`;
         bx = cx + (m.x ? -95 : 95); by = cy + (m.y ? -95 : 95);
+      } else if (m.tipo === 'Aviso') {
+        bx = VW / 2; by = -40;
       } else if (m.tipo === 'Borde') {
         const L = Math.max(0.12, m.len || 0.2);
         if (m.horiz) {
@@ -1716,7 +1753,7 @@ if (typeof document !== 'undefined') {
         <figure><figcaption>Frente</figcaption>${cartaSvg(c, 'front', ms.filter(m => m.k === 'front'))}</figure>
         <figure><figcaption>Dorso</figcaption>${cartaSvg(c, 'back', ms.filter(m => m.k === 'back'))}</figure>
       </div>
-      ${ms.length ? `<ul class="legend">${ms.map(m => `<li data-i="${m.i}" class="${m.i === diagSel ? 'on' : ''}"><span class="n" style="background:${SEV[m.sev] || SEV.mid}">${m.i + 1}</span><div><strong>${esc(m.lado)} · ${esc(m.tipo)}: ${esc(m.donde)}</strong><br><span class="soft">${esc(m.detalle)}. ${esc(QUE_ES[m.tipo] || '')}</span></div></li>`).join('')}</ul>
+      ${ms.length ? `<ul class="legend">${ms.map(m => `<li data-i="${m.i}" class="${m.i === diagSel ? 'on' : ''}"><span class="n" style="background:${SEV[m.sev] || SEV.mid}">${m.i + 1}</span><div><strong>${esc(m.lado)} · ${esc(m.tipo)}: ${esc(m.donde)}</strong><br><span class="soft">${esc(m.detalle)}. ${esc(QUE_ES[m.tipo] || '')}</span>${m.zoom ? `<img class="zoom" src="${m.zoom}" alt="Zoom del detalle ${m.i + 1}">` : ''}</div></li>`).join('')}</ul>
       <p class="tiny" style="margin-top:8px"><span style="color:${SEV.bad}">●</span> baja la nota &nbsp; <span style="color:${SEV.mid}">●</span> leve o por confirmar</p>` : ''}`;
   }
 
@@ -1828,7 +1865,7 @@ if (typeof document !== 'undefined') {
     }
     // Opinión sincera y ESTRICTA apuntando al 10 (PSA y Beckett): mandar a gradear es una inversión, así
     // que una carta en el límite cuenta como que no llega. Manda sobre la recomendación anterior.
-    const marcas0 = ['front', 'back'].flatMap(kk => (c.sides[kk] && c.sides[kk].marks) || []).filter(x => !/Centrado/.test(x.tipo || ''));
+    const marcas0 = ['front', 'back'].flatMap(kk => (c.sides[kk] && c.sides[kk].marks) || []).filter(x => !/Centrado|Aviso/.test(x.tipo || ''));
     const op = opinionSincera(sidesUsar, marcas0.filter(x => x.sev === 'bad').length, marcas0.filter(x => x.sev !== 'bad').length, MARGEN);
     if (!sinDorsoAun && op) {
       rec = { estado: op.decision === 'si' ? 'enviar' : 'no', titulo: op.titulo,
@@ -1865,7 +1902,7 @@ if (typeof document !== 'undefined') {
     else if (centF > 55) avisos.push(`El centrado del frente es ${r1(centF)}: pasa el límite de PSA 10 (55/45). Por eso no la veo como 10 en PSA.`);
     else if (centF >= 53.5) avisos.push(`El centrado del frente es ${r1(centF)}: entra en PSA 10 (55/45), pero justo.`);
     if (centD != null && centD > 75) avisos.push(`El centrado del dorso es ${r1(centD)}: pasa el límite de PSA 10 (75/25).`);
-    const marcas = ['front', 'back'].flatMap(kk => (c.sides[kk] && c.sides[kk].marks) || []).filter(x => !/Centrado/.test(x.tipo || ''));
+    const marcas = ['front', 'back'].flatMap(kk => (c.sides[kk] && c.sides[kk].marks) || []).filter(x => !/Centrado|Aviso/.test(x.tipo || ''));
     const malos = marcas.filter(x => x.sev === 'bad'), leves = marcas.filter(x => x.sev !== 'bad');
     if (malos.length) avisos.push(`${malos.length} detalle${malos.length > 1 ? 's' : ''} que baja${malos.length > 1 ? 'n' : ''} la nota (mira “Dónde están los detalles”).`);
     if (leves.length) avisos.push(`${leves.length} detalle${leves.length > 1 ? 's' : ''} leve${leves.length > 1 ? 's' : ''} por confirmar: míralo${leves.length > 1 ? 's' : ''} tú con una lámpara de lado.`);
@@ -1973,7 +2010,7 @@ if (typeof document !== 'undefined') {
       const cf = Math.max(c.sides.front.res.lr, c.sides.front.res.tb);
       if (c.sides.back && (rec.estado === 'enviar' || rec.estado === 'dudosa') && cf > 54 && cf <= 56) sub = 'En el límite del 10 en PSA';
       // la misma opinión estricta que en el resultado (centrado sin medir → sin opinión)
-      const mk = ['front', 'back'].flatMap(kk => (c.sides[kk] && c.sides[kk].marks) || []).filter(x => !/Centrado/.test(x.tipo || ''));
+      const mk = ['front', 'back'].flatMap(kk => (c.sides[kk] && c.sides[kk].marks) || []).filter(x => !/Centrado|Aviso/.test(x.tipo || ''));
       const op = c.sides.back && !c.sides.front.incoherente ? opinionSincera(c.sides, mk.filter(x => x.sev === 'bad').length, mk.filter(x => x.sev !== 'bad').length) : null;
       if (c.sides.front.incoherente) sub = 'Centrado sin medir';
       else if (op) sub = `${op.decision === 'si' ? '✅' : '❌'} ${op.titulo} · ${op.puntaje}/10`;

@@ -54,7 +54,7 @@ check("diseño blanco + desgaste real, con oficial: detecta el desgaste", rdg.co
 const cuna = card([170, 172, 176]);
 for (let x = 0; x < W; x++) { const t = Math.round(5 * x / W); for (let y = 0; y < t; y++) { const i = (y * W + x) * 4; cuna[i] = 214; cuna[i + 1] = 212; cuna[i + 2] = 207; } }
 for (let y = 0; y < H; y++) for (let x = 0; x < 3; x++) { const i = (y * W + x) * 4; cuna[i] = 220; cuna[i + 1] = 218; cuna[i + 2] = 214; }
-const rc = analyze(cuna, fr);
+const rc = analyze(cuna, fr, null, [216, 214, 209]);   // la app siempre pasa el color de la mesa (detectCardQuad)
 check("cuña de mesa blanca por recorte: NO es blanqueado", worst(rc) < 0.02, worst(rc).toFixed(3));
 const cunaGastada = card([170, 172, 176], { chips: true });
 for (let x = 0; x < W; x++) { const t = Math.round(5 * x / W); for (let y = 0; y < t; y++) { const i = (y * W + x) * 4; cunaGastada[i] = 214; cunaGastada[i + 1] = 212; cunaGastada[i + 2] = 207; } }
