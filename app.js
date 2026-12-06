@@ -1144,6 +1144,33 @@ if (typeof document !== 'undefined') {
   const eurMoney = v => v == null ? '—' : '€' + (v >= 100 ? Math.round(v) : v.toFixed(2));
   const jget = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
   const piKey = () => localStorage.getItem(PKEY) || '';
+  // PriceCharting con la clave de API de la cuenta de pago de Diego (solo queda en su teléfono).
+  // Precios en centavos. Para cartas: loose = sin graduar, graded = 9, box-only = 9.5,
+  // manual-only = PSA 10, bgs-10 = BGS 10, condition-17 = CGC 10, condition-18 = SGC 10.
+  const PCTOKEN = 'pregrade_pricecharting_token';
+  const pcToken = () => localStorage.getItem(PCTOKEN) || '';
+  const PC_CAMPOS = { 'loose-price': 'Sin graduar', 'graded-price': 'PSA 9', 'box-only-price': 'Grado 9.5', 'manual-only-price': 'PSA 10', 'bgs-10-price': 'BGS 10', 'condition-17-price': 'CGC 10', 'condition-18-price': 'SGC 10' };
+  async function pcPrecios(ident) {
+    const t = pcToken(); if (!t) return null;
+    const ck = 'pc:' + ident.id, cache = jget(PCACHE, {});
+    if (cache[ck] && Date.now() - cache[ck].t < 12 * 3600e3) return cache[ck].v;
+    const base = 'https://www.pricecharting.com/api';
+    const pide = async url => { const r = await fetch(url); if (r.status === 401 || r.status === 403) throw new Error('clave'); if (!r.ok) throw new Error('red'); const j = await r.json(); if (j.status === 'error') throw new Error(/token|auth/i.test(j['error-message'] || '') ? 'clave' : 'red'); return j; };
+    const q = `${ident.name} ${ident.number}`;
+    const lista = await pide(`${base}/products?t=${encodeURIComponent(t)}&q=${encodeURIComponent(q)}`);
+    const prods = (lista.products || []).filter(p => /pokemon/i.test(p['console-name'] || ''));
+    const num = String(ident.number || '').replace(/^0+/, '');
+    const set = String(ident.setName || '').toLowerCase().split(/\s+/).filter(w => w.length > 2);
+    const punt = p => { const n = (p['product-name'] || '').toLowerCase(), cn = (p['console-name'] || '').toLowerCase();
+      return (new RegExp('#0*' + num + '\\b').test(n) ? 2 : 0) + set.filter(w => cn.includes(w)).length * 0.5 + (n.includes(ident.name.toLowerCase().split(' ')[0]) ? 1 : 0); };
+    prods.sort((a, b) => punt(b) - punt(a));
+    if (!prods.length) return { noEncontrada: true };
+    const p = await pide(`${base}/product?t=${encodeURIComponent(t)}&id=${encodeURIComponent(prods[0].id)}`);
+    const v = { nombre: `${p['product-name']} · ${p['console-name']}`, id: p.id, precios: {}, volumen: p['sales-volume'] ?? null };
+    for (const [k, g] of Object.entries(PC_CAMPOS)) if (p[k] != null && +p[k] > 0) v.precios[g] = +p[k] / 100;
+    cache[ck] = { t: Date.now(), v }; localStorage.setItem(PCACHE, JSON.stringify(cache));
+    return v;
+  }
   const priceState = {};   // por carta: { variant, grade, range }
 
   async function cached(key, hours, fn) {
@@ -1293,7 +1320,17 @@ if (typeof document !== 'undefined') {
           : 'No pude conectar con PokeInvest ahora. Intenta más tarde.';
       }
     }
+    let pc = null;
+    if (pcToken()) {
+      try { pc = await pcPrecios(c.ident); if (pc && pc.noEncontrada) { gErr = 'PriceCharting no encontró esta carta.'; pc = null; } }
+      catch (e) { if (!box.isConnected) return; gErr = e.message === 'clave' ? 'Tu clave de PriceCharting no funciona (¿suscripción activa?). Revísala abajo.' : 'No pude conectar con PriceCharting ahora. Intenta más tarde.'; }
+      if (!box.isConnected) return;
+    }
     const table = Object.assign({}, graded || {});
+    if (pc) for (const [g, usd] of Object.entries(pc.precios)) {
+      const k = g === 'BGS 10' && !table['BGS 10 Black Label'] ? 'BGS 10 Black Label' : g;
+      if (!table[k] || g === 'PSA 10') table[k] = { usd, fuente: 'PriceCharting', bgs10: g === 'BGS 10' };
+    }
     if (table['Sin graduar']) table['Sin graduar'].fuente = 'ventas';
     else if (v && v.usd != null) table['Sin graduar'] = { usd: v.usd, low: v.usdLow, fuente: 'TCGplayer' };
 
@@ -1324,14 +1361,18 @@ if (typeof document !== 'undefined') {
     const grande = (g, titulo, emoji, sub) => {
       const x = table[g];
       const busca = g === 'Sin graduar' ? '' : g === 'BGS 10 Black Label' ? 'BGS 10 Black Label' : g;
-      const pie = x ? (x.fuente === 'TCGplayer' ? 'precio de TCGplayer' : x.sales ? `${x.sales} venta${x.sales === 1 ? '' : 's'} reciente${x.sales === 1 ? '' : 's'}` : 'ventas recientes')
+      const pie = x ? (x.fuente === 'TCGplayer' ? 'precio de TCGplayer' : x.fuente === 'PriceCharting' ? `PriceCharting${x.bgs10 ? ' (BGS 10)' : ''}` : x.sales ? `${x.sales} venta${x.sales === 1 ? '' : 's'} reciente${x.sales === 1 ? '' : 's'}` : 'ventas recientes')
         : `<a href="${ebay(busca)}" target="_blank" rel="noopener">ventas en eBay</a> · <a href="${pcUrl}" target="_blank" rel="noopener">PriceCharting</a>`;
       const chg = x && x.change != null ? ` <span class="chg ${x.change >= 0 ? 'up' : 'down'}">${x.change >= 0 ? '▲' : '▼'} ${Math.abs(x.change).toFixed(0)}%</span>` : '';
       return `<div class="pbig${g === 'BGS 10 Black Label' ? ' negra' : ''}"><span class="pe">${emoji}</span><span class="pn">${titulo}</span>${sub ? `<span class="tiny">${sub}</span>` : ''}<strong>${x ? money(x.usd) : `<a href="${ebay(busca)}" target="_blank" rel="noopener" style="font-size:.8em">Ver ventas ›</a>`}</strong>${chg}<span class="tiny">${pie}</span></div>`;
     };
     const otros = Object.keys(table).filter(g => !['Sin graduar', 'PSA 10', 'BGS 10 Black Label'].includes(g))
       .sort((x, y) => GRADES.indexOf(x) - GRADES.indexOf(y));
-    const keyForm = '';
+    // Conectar la cuenta de PriceCharting de Diego (opcional, sin correo: solo su clave de API)
+    const keyForm = `<details class="fine" style="margin-top:12px"${pcToken() ? '' : ''}><summary>${pcToken() ? '✓ PriceCharting conectado · cambiar' : 'Conectar mi cuenta de PriceCharting'}</summary>
+      <p class="tiny">Con tu suscripción de pago de PriceCharting, la app muestra aquí PSA 10, BGS 10, CGC 10, PSA 9 y el volumen de ventas. En pricecharting.com entra a tu cuenta → <strong>Subscription</strong> / <strong>API</strong> y copia tu clave de API (40 letras y números). Pégala aquí una sola vez; queda guardada solo en este teléfono.</p>
+      <div class="row"><input class="plain" id="pcKey" placeholder="Clave de API de PriceCharting" value="${esc(pcToken())}" autocomplete="off"><button id="pcSave" style="flex:none;width:auto">Guardar</button></div></details>
+      ${pc ? `<p class="tiny">PriceCharting: ${esc(pc.nombre)}${pc.volumen != null ? ` · volumen de ventas: <strong>${esc(String(pc.volumen))}</strong>` : ''} · <a href="https://www.pricecharting.com/offers?product=${encodeURIComponent(pc.id)}" target="_blank" rel="noopener">ver en PriceCharting</a></p>` : ''}`;
     // Sin graduar: todos los promedios que da TCGdex (TCGplayer y Cardmarket) y dónde comprarla
     const qq = `${c.ident.name} ${c.ident.number}${c.ident.printedTotal ? '/' + c.ident.printedTotal : ''}`;
     const ebayQ = (extra, modo) => `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(qq + ' ' + c.ident.setName + (extra ? ' ' + extra : ''))}${modo === 'vendidas' ? '&LH_Sold=1&LH_Complete=1' : '&LH_BIN=1'}`;
@@ -1376,6 +1417,13 @@ if (typeof document !== 'undefined') {
     if ($('pVar')) $('pVar').onchange = e => { st.variant = +e.target.value; st.grade = null; loadPrices(c); };
     box.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { st.grade = b.dataset.g; loadPrices(c); });
     box.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { st.range = b.dataset.r === 'null' ? null : +b.dataset.r; loadPrices(c); });
+    if ($('pcSave')) $('pcSave').onclick = () => {
+      const k = $('pcKey').value.trim();
+      if (k) localStorage.setItem(PCTOKEN, k); else localStorage.removeItem(PCTOKEN);
+      const all = jget(PCACHE, {}); Object.keys(all).filter(x => x.startsWith('pc:')).forEach(x => delete all[x]); localStorage.setItem(PCACHE, JSON.stringify(all));
+      toast(k ? `¡Listo, ${NOMBRE}! Buscando tus precios en PriceCharting… 📊` : 'Quité la clave de PriceCharting.');
+      loadPrices(c);
+    };
     if ($('piSave')) $('piSave').onclick = () => {
       const k = $('piKey').value.trim();
       if (k) localStorage.setItem(PKEY, k); else localStorage.removeItem(PKEY);
