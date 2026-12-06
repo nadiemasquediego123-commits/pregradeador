@@ -24,9 +24,21 @@ if (typeof document !== 'undefined') {
   const cur = () => cards.find(c => c.id === curId) || null;
   const save = () => {
     try { localStorage.setItem(KEY, JSON.stringify(cards)); }
-    catch (e) { // sin espacio: se borran miniaturas de las cartas más viejas
-      for (const c of cards) { for (const k of ['front', 'back']) if (c.sides[k] && c.sides[k].thumb && c.id !== curId) { delete c.sides[k].thumb; } }
-      try { localStorage.setItem(KEY, JSON.stringify(cards)); } catch (e2) { /* sin espacio */ }
+    catch (e) { // sin espacio: se borran miniaturas de las cartas más viejas, de a una, hasta que quepa
+      for (const c of cards) {
+        if (c.id === curId) continue;
+        let quito = false;
+        // primero el dorso; el frente solo si la carta ya tiene su imagen oficial (si no, es su miniatura)
+        for (const k of ['back', 'front']) {
+          if (!c.sides[k] || !c.sides[k].thumb) continue;
+          if (k === 'front' && !(c.ident && c.ident.image)) continue;
+          delete c.sides[k].thumb; quito = true;
+        }
+        if (!quito) continue;
+        try { localStorage.setItem(KEY, JSON.stringify(cards)); return; } catch (e2) { /* sigue con la siguiente */ }
+      }
+      for (const c of cards) for (const k of ['front', 'back']) if (c.sides[k] && c.sides[k].thumb && c.id !== curId) delete c.sides[k].thumb;
+      try { localStorage.setItem(KEY, JSON.stringify(cards)); } catch (e3) { /* sin espacio */ }
     }
   };
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -907,8 +919,24 @@ if (typeof document !== 'undefined') {
       setName: (st && st.name) || c.id.slice(0, c.id.lastIndexOf('-')), rarity: '', image: c.image ? c.image + '/low.webp' : (c.imgAlt || '') };
   }
   // Fija la carta, baja su imagen oficial y vuelve a procesar el frente con ella (recorte, centrado, blanqueado).
+  // Cartas sin imagen en TCGdex (p. ej. promos nuevas): se busca la de TCGplayer y se guarda.
+  const buscandoImg = new Set();
+  function completarImagen(c) {
+    const id = c.ident;
+    if (!id || id.image || buscandoImg.has(id.id)) return;
+    buscandoImg.add(id.id);
+    imagenTcgplayer(id.id).then(o => {
+      buscandoImg.delete(id.id);
+      if (!o.low) return;
+      for (const x of cards) if (x.ident && x.ident.id === id.id && !x.ident.image) x.ident.image = o.low;
+      save(); pintarIdent();
+      if (view === 'inicio') renderRecientes(); else if (view === 'cartas') renderList();
+      else if (c.id === curId && step === 4) renderResult();
+    });
+  }
   function fijarCarta(c, id, aMano) {
     c.ident = id; c.nombre = identText(id); c.identManual = !!aMano;
+    completarImagen(c);
     if (aMano) identEstado[c.id] = { st: 'ok', top: [{ ident: id }] };
     recordarCarta(c);
     save(); pintarIdent();
@@ -964,7 +992,7 @@ if (typeof document !== 'undefined') {
     if (box.hidden) return;
     const cambiar = `<button class="ghost" id="identOtra" style="flex:none">¿No es? Cambiar</button>`;
     if (e && e.st === 'buscando') box.innerHTML = `<div class="note info buscando"><span class="lupa">🔎</span><div><strong>Déjame ver qué carta es…</strong><br>Leo su nombre y la comparo con las cartas oficiales.</div></div>`;
-    else if (c.ident && (!e || e.st === 'ok')) box.innerHTML = `<div class="ident">${c.ident.image ? `<img src="${esc(c.ident.image)}" alt="">` : ''}<div><span class="soft tiny">¡La encontré! Es</span><br><strong>${esc(c.ident.name)}</strong><br><span class="soft">#${esc(c.ident.number)}${c.ident.printedTotal ? '/' + esc(c.ident.printedTotal) : ''} · ${esc(c.ident.setName)}</span>${e && (e.version || e.numLeido) ? `<br><span class="tiny soft">${e.numLeido ? `Número leído en tu foto: ${esc(e.numLeido)}` : ''}${e.version && e.numLeido ? ' · ' : ''}${e.version ? esc(e.version) : ''}</span>` : ''}</div>${cambiar}</div>`;
+    else if (c.ident && (!e || e.st === 'ok')) box.innerHTML = `<div class="ident">${c.ident.image || (c.sides.front && c.sides.front.thumb) ? miniCarta(c, false) : ''}<div><span class="soft tiny">¡La encontré! Es</span><br><strong>${esc(c.ident.name)}</strong><br><span class="soft">#${esc(c.ident.number)}${c.ident.printedTotal ? '/' + esc(c.ident.printedTotal) : ''} · ${esc(c.ident.setName)}</span>${e && (e.version || e.numLeido) ? `<br><span class="tiny soft">${e.numLeido ? `Número leído en tu foto: ${esc(e.numLeido)}` : ''}${e.version && e.numLeido ? ' · ' : ''}${e.version ? esc(e.version) : ''}</span>` : ''}</div>${cambiar}</div>`;
     else if (e && e.st === 'dudas') box.innerHTML = `<div class="note mid"><span>🤔</span><div><strong>Hay varias muy parecidas.</strong> ¿Cuál es la tuya? Tócala.</div></div><div class="picks" style="margin-top:8px">${e.top.map((t, i) => `<button class="pick" data-k="${i}"><img src="${esc(t.ident.image)}" alt="" loading="lazy"><strong>${esc(t.ident.name)}</strong><span>${esc(t.ident.setName)}</span><span class="num">#${esc(t.ident.number)}</span></button>`).join('')}</div><button class="ghost" id="identOtra" style="display:block;margin:8px auto 0">No está: buscar por nombre</button>`;
     else if (e && e.st === 'nombre') box.innerHTML = `<div class="ident"><div><span class="soft tiny">Carta</span><br><strong>${esc(c.nombre)}</strong></div>${cambiar}</div>`;
     else box.innerHTML = `<div class="note mid"><span>🔎</span><div><strong>Esta vez no la reconocí.</strong> Escríbeme su nombre y la busco enseguida.</div></div><button class="light" id="identOtra" style="margin-top:8px">Buscar por nombre</button>`;
@@ -1504,8 +1532,19 @@ if (typeof document !== 'undefined') {
       <p class="tiny">${esc(g.nota)}</p>`;
   }
 
+  // Miniatura de la carta: la imagen oficial; si no hay o no carga, la foto que sacaste tú (enderezada).
+  function miniCarta(c, lazy) {
+    const tuya = (c.sides.front && c.sides.front.thumb) || (c.sides.back && c.sides.back.thumb) || '';
+    const of = c.ident && c.ident.image;
+    const ph = `<div class="ph">🃏</div>`;
+    if (!of && !tuya) return ph;
+    const src = of || tuya;
+    const alt = of && tuya ? ` data-tuya="${esc(tuya)}"` : '';
+    return `<img src="${esc(src)}" alt=""${lazy ? ' loading="lazy"' : ''}${alt} onerror="if(this.dataset.tuya){this.src=this.dataset.tuya;this.removeAttribute('data-tuya')}else{this.outerHTML='<div class=&quot;ph&quot;>🃏</div>'}">`;
+  }
+
   function cardHead(c) {
-    const img = c.ident && c.ident.image ? `<img src="${esc(c.ident.image)}" alt="">` : `<div class="ph">🃏</div>`;
+    const img = miniCarta(c, false);
     const sub = c.ident ? `${esc(c.ident.setName)} · #${esc(c.ident.number)}` : 'Carta sin identificar';
     return `<div class="res-head">${img}<div><h3>${esc(c.ident ? c.ident.name : c.nombre)}</h3><p class="soft">${sub}</p></div></div>`;
   }
@@ -1801,13 +1840,17 @@ if (typeof document !== 'undefined') {
   // ----- Listas -----
 
   function itemHtml(c, conBorrar) {
-    const img = c.ident && c.ident.image ? `<img src="${esc(c.ident.image)}" alt="" loading="lazy">` : `<div class="ph">🃏</div>`;
+    completarImagen(c);
+    const img = miniCarta(c, true);
     let right = '<span class="chip info">Sin terminar</span>', sub = c.fecha;
     if (c.sides.front) {
       const ap = approxScore(c.sides);
       const rec = recomendacion(gradePSA(c.sides), gradeBGS(c.sides), gradeCGC(c.sides));
       right = `<div class="score" style="color:${toneColor(tone(ap.nota))}">${ap.nota.toFixed(1)}</div>`;
       sub = rec.titulo;
+      // igual que en el resultado: frente a ±1 punto de 55/45 es "en el límite"
+      const cf = Math.max(c.sides.front.res.lr, c.sides.front.res.tb);
+      if (c.sides.back && (rec.estado === 'enviar' || rec.estado === 'dudosa') && cf > 54 && cf <= 56) sub = 'En el límite del 10 en PSA';
     }
     const del = conBorrar ? `<button class="ghost star" data-col="${c.id}" aria-label="${c.col ? 'Quitar de mi colección' : 'Añadir a mi colección'}">${c.col ? '⭐' : '☆'}</button><button class="ghost" data-del="${c.id}" aria-label="Borrar">🗑</button>` : '';
     const setTxt = c.ident ? `<span class="tiny">${esc(c.ident.setName)} · #${esc(c.ident.number)}</span>` : '';
