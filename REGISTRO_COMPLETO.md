@@ -526,3 +526,16 @@ Probado en el navegador: un archivo roto da el aviso y no se traba; la misma fot
 **Pedido:** "Quiero que aparezcan las miniaturas" (el Pikachu MEP 107 y una carta sin reconocer salían con el ícono 🃏).
 **Causa:** al elegir una carta que TCGdex no trae con imagen (promos nuevas), no se buscaba la de TCGplayer; y no había respaldo con la foto del usuario. Además, si se llenaba el almacenamiento, se borraban las miniaturas de TODAS las cartas.
 **Arreglo (app.js):** `miniCarta` (imagen oficial → si no hay o no carga, la foto enderezada del usuario → 🃏) en la lista, el resultado y el recuadro "¡La encontré!". `completarImagen` busca y guarda la imagen de TCGplayer al elegir la carta y para las cartas ya guardadas. Sin espacio, se borran miniaturas de a una desde las cartas más viejas (primero el dorso; el frente solo si la carta tiene imagen oficial). La lista ahora también dice "En el límite del 10 en PSA" igual que el resultado.
+
+## 31. v=37 — Cámara en vivo: el recuadro cortaba la carta (video de Diego)
+
+**Pedido:** video de pantalla (Zacian V 138/202, versión 30th Celebration con borde de brillos, sobre la pierna): "Este es el problema principal".
+**Qué se veía:** el cuadro verde agarraba solo el dibujo de adentro y dejaba fuera el encabezado ("Zacian V 220"); la carta salía cortada, "un poco más larga de lo normal" y con centrado 79/21.
+**Causas:**
+1. Sobre la piel, el borde amarillo/holo casi no se distingue y el contorno se quedaba en una línea del dibujo. `cardShape` aceptaba hasta 14 % de error de proporción, así que ese recuadro "pasaba" como carta. En vivo, si el contorno cerraba, ni siquiera se pasaba por `bestCardQuad`.
+2. En bordes de brillos holo, la medida general toma un brillo como fin del borde y se cree segura (lo mismo pasaba con el Pikachu MEP 107).
+**Arreglos:**
+- `completarProporcion` (core.js): si el recuadro no tiene la forma 63×88, alarga lo que falta por el lado (o los dos) donde el canto se ve mejor (`edgeContrast`) y luego `refineQuad` lo pega al filo. Se usa en `bestCardQuad` (fotos y captura) y en cada cuadro de la cámara en vivo. Fotograma del video: antes [296,495]–[879,1242] (sin encabezado), ahora [295,475]–[876,1281] (carta entera, verdad ≈ [300,474]–[876,1275]) en 360–1590 px. Banco de 84 fotos simuladas: 58/84 igual antes y después (sin regresiones). Pruebas Deno: todas bien.
+- Regla física del frente: el borde impreso mide lo mismo en mm a los cuatro lados, así que izquierda+derecha = arriba+abajo (comprobado a mano: Pikachu 99,5 vs 102 px, Kecleon 99,5 vs 97,5). `measureCentering(..., igual=true)` y el calco oficial marcan `incoherente` si no cuadra (>0,6 mm). Intentar "corregir" eligiendo otros saltos que cuadren se probó y falla (Pikachu daba 75/25): solo se avisa. No se aplica al dorso (su borde no es igual a los 4 lados).
+- Si la medida no cuadra, no se da nota: "No pude medir bien el centrado del frente de esta carta… prefiero decirte eso a darte un número falso", con qué hacer (versión exacta, foto más cerca sobre fondo oscuro). También en el paso de revisión.
+- Pendiente: el reconocimiento (OCR) no lee el nombre en ese borde de brillos; elegir la carta en el paso 1 (la búsqueda "Zacian v 138/202" sí la encuentra).

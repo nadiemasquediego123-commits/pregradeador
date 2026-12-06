@@ -847,7 +847,7 @@ function detectFrame(d) {
 // (de detectFrame o de la imagen oficial); tol: cuánto (%) puede alejarse el borde interior del aproximado.
 // Para cada lado recorre ~40 líneas perpendiculares al canto, ubica el canto exterior y el borde interior
 // como el salto de color más fuerte (interpolado entre píxeles) y toma la mediana robusta.
-function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0) {
+function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0, igual = false) {
   const Hm = homography([[0, 0], [W, 0], [W, H], [0, H]], pts);
   const map = (u, v) => { const den = Hm[6] * u + Hm[7] * v + 1; return [(Hm[0] * u + Hm[1] * v + Hm[2]) / den, (Hm[3] * u + Hm[4] * v + Hm[5]) / den]; };
   const bil = (x, y) => {
@@ -870,7 +870,7 @@ function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0) {
     iB: { len: H, span: W, at: (n, t) => map(t, H - n) },
   };
   const md = a => { const c = [...a].sort((p, q) => p - q); return c[c.length >> 1]; };
-  const widths = {}, spread = {}, support = {}, edgePts = {};
+  const widths = {}, spread = {}, support = {}, edgePts = {}, alts = {};
   for (const [key, S] of Object.entries(sides)) {
     edgePts[key] = [];
     const g0 = guess[key] / 100 * S.len, tl = tol / 100 * S.len;
@@ -1004,6 +1004,10 @@ function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0) {
       // dentro de ese primer grupo, el valor con más apoyo
       best = clus.filter(c => c.mean <= first + tolC).sort((x, y) => y.sup - x.sup)[0];
       TOL = tolC;
+      // otras posiciones con apoyo (por si la primera es un brillo del holo o un texto)
+      const otras = [];
+      for (const c of [...clus].sort((x, y) => y.sup - x.sup)) if (!otras.some(o => Math.abs(o.w - c.mean) <= 1.5)) otras.push({ w: c.mean, sup: c.sup / lines.length });
+      alts[key] = otras.slice(0, 6);
       break;
     }
     if (!best) continue;
@@ -1047,18 +1051,25 @@ function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0) {
       if (np.every(Boolean)) {
         const mv = Math.max(...np.map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1])));
         if (mv > 0.6 && mv < hgt * 0.04) {
-          const again = measureCentering(d, sw, sh, np, guess, tol, 1);
+          const again = measureCentering(d, sw, sh, np, guess, tol, 1, igual);
           if (again) { again.pts = np; return again; }
         }
       }
     }
   }
   if (!['iL', 'iR', 'iT', 'iB'].every(k => widths[k] > 0)) return null;
+  // El borde impreso mide lo mismo (en mm) a los 4 lados: izquierda+derecha = arriba+abajo (1 px
+  // normalizado ≈ 0,105 mm en ambos ejes). Si no cuadra, algún lado tomó un brillo del holo o un
+  // texto: la medida queda dudosa. (Probado: "arreglarla" eligiendo otros saltos que cuadren falla.)
+  const desfase = w => Math.abs(w.iL + w.iR - w.iT - w.iB) * 0.105;
+  const corregidos = 0;
+  const coherente = !igual || desfase(widths) <= 0.6;
   const frame = { iL: +(widths.iL / W * 100).toFixed(2), iR: +(widths.iR / W * 100).toFixed(2), iT: +(widths.iT / H * 100).toFixed(2), iB: +(widths.iB / H * 100).toFixed(2) };
   // lados cuyo canto casi no se ve (p. ej. borde plateado sobre mesa blanca): la medida es dudosa
   const outerRate = {}; for (const k in edgePts) outerRate[k] = edgePts[k].length / 40;
   const dudosos = Object.keys(outerRate).filter(k => outerRate[k] < 0.5);
-  return { frame, widths, spread, support, pxPer, pts, outerRate, dudosos, seguro: !dudosos.length };
+  if (!coherente) dudosos.push('bordes');
+  return { frame, widths, spread, support, pxPer, pts, outerRate, dudosos, seguro: !dudosos.length, coherente, corregidos };
 }
 
 // ---------- Puntuación ----------
@@ -1647,6 +1658,15 @@ function bestCardQuad(d, sw, sh, q, refSig) {
       }
     }
   }
+  if (pick && pick.pts) {
+    // si no tiene la forma 63×88 de una carta, le falta un trozo (p. ej. el encabezado sobre la piel)
+    const c = completarProporcion(d, sw, sh, pick.pts);
+    if (c !== pick.pts) {
+      const r = refineQuad(d, sw, sh, c, bg);
+      const fin = r && cardShape(r).ratioErr < cardShape(pick.pts).ratioErr ? r : c;
+      pick = { ...pick, pts: fin, how: pick.how + '+proporcion' };
+    }
+  }
   return pick || { pts: null, how: 'nada', score: 0 };
 }
 
@@ -1746,6 +1766,46 @@ function outerFrame(d, sw, sh, pts) {
     out.push([(l1.c * l2.ny - l1.ny * l2.c) / det, (l1.nx * l2.c - l1.c * l2.nx) / det]);
   }
   return cardShape(out).ok ? out : null;
+}
+
+// Una carta mide siempre 63×88 mm. Si el recuadro hallado es más corto (o más angosto) que eso,
+// casi seguro se quedó en una línea del dibujo (p. ej. sobre la piel, el borde amarillo se pierde y
+// se corta el encabezado): se alarga lo que falta por el lado (o los dos) donde el canto se ve mejor.
+function completarProporcion(d, sw, sh, pts) {
+  const sh0 = cardShape(pts);
+  if (sh0.ratioErr < 0.03) return pts;
+  const L = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const wdt = (L(pts[0], pts[1]) + L(pts[3], pts[2])) / 2, hgt = (L(pts[0], pts[3]) + L(pts[1], pts[2])) / 2;
+  const vertical = hgt >= wdt;
+  const largo = vertical ? hgt : wdt, corto = vertical ? wdt : hgt;
+  // cuánto falta en el lado largo (si el corto es demasiado largo) o en el corto
+  const faltaLargo = corto / CARD_RATIO - largo, faltaCorto = largo * CARD_RATIO - corto;
+  const mueve = (q, a, b, desdeA, desdeB, dist) => {   // corre el lado a-b hacia afuera
+    const o = q.map(p => [p[0], p[1]]);
+    for (const [i, j] of [[a, desdeA], [b, desdeB]]) {
+      const dx = q[i][0] - q[j][0], dy = q[i][1] - q[j][1], n = Math.hypot(dx, dy) || 1;
+      o[i] = [q[i][0] + dx / n * dist, q[i][1] + dy / n * dist];
+    }
+    return o;
+  };
+  // lados: arriba (0,1 desde 3,2), abajo (3,2 desde 0,1), izquierda (0,3 desde 1,2), derecha (1,2 desde 0,3)
+  const arriba = (q, t) => mueve(q, 0, 1, 3, 2, t), abajo = (q, t) => mueve(q, 3, 2, 0, 1, t);
+  const izq = (q, t) => mueve(q, 0, 3, 1, 2, t), der = (q, t) => mueve(q, 1, 2, 0, 3, t);
+  let A, B, falta;
+  if (faltaLargo > 0) { falta = faltaLargo; [A, B] = vertical ? [arriba, abajo] : [izq, der]; }
+  else if (faltaCorto > 0) { falta = faltaCorto; [A, B] = vertical ? [izq, der] : [arriba, abajo]; }
+  else return pts;
+  if (falta > largo * 0.25) return pts;                  // demasiado: no es esto
+  const cands = [];
+  for (let k = 0; k <= 4; k++) { const fa = falta * k / 4; cands.push(B(A(pts, fa), falta - fa)); }
+  const dentro = q => q.every(([x, y]) => x >= 0 && y >= 0 && x < sw && y < sh);
+  let mejor = null;
+  for (const q of cands) {
+    if (!dentro(q)) continue;
+    const e = edgeContrast(d, sw, sh, q), v = e.score + e.mean / 200;
+    if (!mejor || v > mejor.v) mejor = { q, v };
+  }
+  return mejor ? mejor.q : pts;
 }
 
 // ¿Agarramos solo el interior? Desde cada lado se mira hacia afuera: si hay una franja pareja de otro
@@ -2572,5 +2632,5 @@ function recomendacion(p, b, k) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { artFit, artShift, artRegister, cantoPorDibujo, bordeOficial, parecidoZona, parecidoZona, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
+  module.exports = { completarProporcion, artFit, artShift, artRegister, cantoPorDibujo, bordeOficial, parecidoZona, parecidoZona, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
 }

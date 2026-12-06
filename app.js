@@ -251,6 +251,8 @@ if (typeof document !== 'undefined') {
       const b = bestCardQuad(sdata, sm.width, sm.height, q, lref);
       if (b.pts) q = { ...(q || {}), pts: b.pts, valid: true, bg: q ? q.bg : [30, 30, 30], area: quadArea(b.pts) / (sm.width * sm.height), touch: 0 };
     }
+    // forma de carta (63×88): si quedó corto, le falta un trozo (sobre la piel se pierde el encabezado)
+    if (q && q.valid) { const c2 = completarProporcion(sdata, sm.width, sm.height, q.pts); if (c2 !== q.pts) q = { ...q, pts: c2, area: quadArea(c2) / (sm.width * sm.height) }; }
     // con un dibujo conocido (el dorso, o el frente ya reconocido) el contorno se ajusta a la carta entera (~4 ms)
     if (q && q.valid && lref) { const m = matchReference(sdata, sm.width, sm.height, q.pts, lref, q.bg); if (m && m.sim > 0.5) q = { ...q, pts: m.pts }; }
     // Si de un cuadro a otro "se encoge" hacia adentro de la carta que ya tenía (agarró el borde interior),
@@ -437,7 +439,7 @@ if (typeof document !== 'undefined') {
     if (s === side) writeSliders(frame);
     const res = analyze(base, pxFrame(frame), ref, mesa);
     c.sides[s] = { res, quality: qualityCheck(base, ref), frame, frameAuto: !!(auto && auto.fino),
-      frameSeguro: !!(auto && auto.fino && auto.seguro), confirmada: !!(auto && auto.confirmada), frameDudosos: auto && auto.dudosos || [], mesa, metodo: auto && auto.metodo || 'aprox',
+      frameSeguro: !!(auto && auto.fino && auto.seguro), confirmada: !!(auto && auto.confirmada), incoherente: !!(auto && auto.incoherente), frameDudosos: auto && auto.dudosos || [], mesa, metodo: auto && auto.metodo || 'aprox',
       dibujo: auto && auto.dibujo ? { dx: +auto.dibujo.dx.toFixed(2), dy: +auto.dibujo.dy.toFixed(2), sx: auto.dibujo.sx, sy: auto.dibujo.sy, score: +auto.dibujo.score.toFixed(3) } : null,
       marks: defectMap(base, res, pxFrame(frame), ref, mesa), thumb: miniatura(base) };
     baseMem[c.id + ':' + s] = base;
@@ -469,11 +471,14 @@ if (typeof document !== 'undefined') {
       const g0 = detectFrame(base), ms = [];
       for (const [guess, tol] of [[g0, 2], [FRAME_FALLBACK, 3.5]]) {
         if (!guess) continue;
-        const m = measureCentering(data, sw, sh, quad, guess, tol);
-        if (m && m.seguro && Object.values(m.frame).every(v => v > 0.8 && v < 20)) ms.push(m);
+        const m = measureCentering(data, sw, sh, quad, guess, tol, 0, true);   // frente: borde igual a los 4 lados
+        if (m && Object.values(m.frame).every(v => v > 0.8 && v < 20) && (m.seguro || m.coherente === false)) ms.push(m);
       }
-      const estable = ms.length === 2 && difCentrado(ms[0].frame, ms[1].frame) <= 1;
-      if (ms.length) gen = { frame: ms[0].frame, fino: true, seguro: estable, dudosos: estable ? [] : ['centrado'], pts: ms[0].pts, metodo: 'general', estable };
+      // El borde impreso mide lo mismo en mm a los 4 lados (el centrado solo lo reparte distinto): la
+      // suma izquierda+derecha debe ser igual a arriba+abajo. Si no, se midió mal (brillos holo, texto).
+      const coherente = m => m.coherente !== false && Math.abs((m.frame.iL + m.frame.iR) * 0.63 - (m.frame.iT + m.frame.iB) * 0.88) <= 0.6;
+      const estable = ms.length === 2 && difCentrado(ms[0].frame, ms[1].frame) <= 1 && coherente(ms[0]);
+      if (ms.length) gen = { frame: ms[0].frame, fino: true, seguro: estable, dudosos: estable ? [] : ['centrado'], pts: ms[0].pts, metodo: 'general', estable, incoherente: !coherente(ms[0]) };
       if (gen && estable && !(ro && ro.frameFino && ro.base)) return gen;
     }
     if (ro && ro.frameFino && ro.base) {
@@ -489,10 +494,11 @@ if (typeof document !== 'undefined') {
         if (bien) {
           for (const kk in frame) frame[kk] = +frame[kk].toFixed(2);
           const pts = [[ax, ay], [W + bx, ay], [W + bx, H + by], [ax, H + by]].map(([u, v]) => reg.aFoto(u, v));
-          const seguro = reg.score >= 0.55 && k.x.claro >= 8 && k.y.claro >= 8;
+          const cuadra = Math.abs((frame.iL + frame.iR) * 0.63 - (frame.iT + frame.iB) * 0.88) <= 0.6;
+          const seguro = reg.score >= 0.55 && k.x.claro >= 8 && k.y.claro >= 8 && cuadra;
           // la general manda si es estable y coincide con el calco oficial (±1,5 puntos)
           if (gen && gen.estable && difCentrado(gen.frame, frame) <= 1.5) return { ...gen, confirmada: true };
-          return { frame, fino: true, seguro, dudosos: [], pts, metodo: 'oficial', dibujo: { dx: -k.x.e, dy: -k.y.e, sx: 1, sy: 1, score: reg.score, zonas: reg.n } };
+          return { frame, fino: true, seguro, dudosos: [], pts, metodo: 'oficial', incoherente: !cuadra, dibujo: { dx: -k.x.e, dy: -k.y.e, sx: 1, sy: 1, score: reg.score, zonas: reg.n } };
         }
       }
       if (gen && gen.estable) return gen;
@@ -612,7 +618,8 @@ if (typeof document !== 'undefined') {
     };
     if (dur) interiorRaf = requestAnimationFrame(paso); else paso(t0);
     const ent = c.sides[side];
-    if (ent) $('centTxt').innerHTML = `Centrado: izquierda-derecha <strong>${ratio(ent.res.lr)}</strong> · arriba-abajo <strong>${ratio(ent.res.tb)}</strong>`
+    if (ent && ent.incoherente && side === 'front') $('centTxt').innerHTML = `⚠️ <strong>No pude medir bien las franjas de esta carta</strong>: el borde no cuadra (brillos holo o texto que se confunden con el dibujo). ${c.ident ? 'Revisa que la versión elegida sea la exacta, o repite' : 'Elige la carta exacta arriba, o repite'} la foto más de cerca sobre algo oscuro y liso.`;
+    else if (ent) $('centTxt').innerHTML = `Centrado: izquierda-derecha <strong>${ratio(ent.res.lr)}</strong> · arriba-abajo <strong>${ratio(ent.res.tb)}</strong>`
       + `<span class="leyenda"><span class="ley canto"></span>canto de la carta <span class="ley fin"></span>fin del borde · comparo lo ancho del borde (amarillo) en cada lado</span>`;
   }
 
@@ -1759,7 +1766,12 @@ if (typeof document !== 'undefined') {
     if (malos.length) avisos.push(`${malos.length} detalle${malos.length > 1 ? 's' : ''} que baja${malos.length > 1 ? 'n' : ''} la nota (mira “Dónde están los detalles”).`);
     if (leves.length) avisos.push(`${leves.length} detalle${leves.length > 1 ? 's' : ''} leve${leves.length > 1 ? 's' : ''} por confirmar: míralo${leves.length > 1 ? 's' : ''} tú con una lámpara de lado.`);
     const decision = { enviar: ['ok', '✅ Sí, la mandaría a gradear'], dudosa: ['mid', '🤔 Solo si te conviene un 9'], no: ['bad', '❌ No la mandaría'], falta: ['mid', '📷 Falta la foto del dorso'], limite: ['mid', '⚖️ En el límite: puede salir 10 o 9'] }[rec.estado];
-    const veredicto = reconociendo
+    const medidaMala = c.sides.front.incoherente && !rev.combinado;
+    const veredicto = medidaMala
+      ? `<div class="box veredicto bad"><h3>Mi recomendación</h3><p><strong>No pude medir bien el centrado del frente de esta carta</strong>, así que no te doy una nota: prefiero decirte eso a darte un número falso.</p>
+          <p class="tiny">Lo noto porque el borde impreso de una carta mide lo mismo a los cuatro lados, y en tu foto no cuadra: casi siempre es un borde con brillos holográficos o con texto que se confunde con el dibujo.</p>
+          <ul class="avisos"><li>${c.ident ? 'Revisa que la versión elegida arriba sea la exacta (mira el logo y el número de abajo).' : 'Elige la carta exacta arriba con “Buscar por nombre”: con su imagen oficial la mido calcándola.'}</li><li>Toma la foto más de cerca, sin funda, sobre algo oscuro y liso (no sobre la piel o la ropa) y con luz pareja.</li></ul></div>`
+      : reconociendo
       ? `<div class="box veredicto mid"><h3>Mi recomendación</h3><p><strong>Todavía estoy reconociendo tu carta…</strong> En unos segundos te doy la nota final: sin saber cuál es no puedo medir sus franjas con precisión.</p></div>`
       : sinCarta
         ? `<div class="box veredicto bad"><h3>Mi recomendación</h3><p><strong>No pude reconocer cuál carta es</strong>, así que no te doy una nota final: sin su imagen oficial las franjas y el blanqueado se miden mal y el número podría salir distinto cada vez.</p><p>Elígela arriba con <strong>“¿No es? Cambiar”</strong> o en el buscador, o repite la foto del frente con más luz y la carta entera.</p></div>`
@@ -1782,7 +1794,7 @@ if (typeof document !== 'undefined') {
         <div class="ring" style="margin-top:16px">
           ${ring(ap.nota, tone(ap.nota))}
           <div><span class="chip ${tone(ap.nota)}">${palabra(ap.nota)}</span>
-            <div class="verdict" style="color:${toneColor(sinCarta || reconociendo ? 'mid' : t)}">${sinCarta ? 'Nota provisional' : reconociendo ? 'Calculando…' : esc(rec.titulo)}</div>
+            <div class="verdict" style="color:${toneColor(medidaMala ? 'bad' : sinCarta || reconociendo ? 'mid' : t)}">${medidaMala ? 'Centrado sin medir' : sinCarta ? 'Nota provisional' : reconociendo ? 'Calculando…' : esc(rec.titulo)}</div>
             <p class="tiny">Nota estimada ${ap.rango[0].toFixed(1)}–${ap.rango[1].toFixed(1)}${ap.sinDorso ? ' · sin dorso es menos precisa' : ''}</p></div>
         </div>
       </div>
