@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;600;700;800;900&display=swap">
-<link rel="stylesheet" href="estilo.css?v=37">
+<link rel="stylesheet" href="estilo.css?v=38">
 <title>Pre-gradeador</title>
 </head>
 <body>
@@ -106,22 +106,30 @@
         <p class="soft" style="margin-top:8px">Con eso yo reconozco cuál carta es, la recorto, mido el centrado y reviso esquinas, bordes y superficie. Tú no tienes que ajustar nada.</p>
         </details>
       </div>
-      <div class="cam live" id="camBox">
+      <div class="cam live" id="camBox" hidden>
         <video id="vid" autoplay playsinline muted></video>
         <canvas id="ov"></canvas>
         <div class="guide" id="guia"></div>
         <div class="empty" id="camVacia" hidden>No se pudo abrir la cámara.<br>Usa “Subir una foto”.</div>
       </div>
-      <div class="cam-msg" id="camMsg">Encuadra la carta</div>
+      <div class="cam-msg" id="camMsg"></div>
 
       <div id="modoCaptura">
-        <button class="shutter" id="capture" aria-label="Tomar foto ahora" disabled><span></span></button>
-        <p class="tiny" style="text-align:center;margin:0">Se toma sola cuando la carta está quieta 📸 También puedes tocar el botón.</p>
+        <!-- La foto la saca la cámara del teléfono (calidad completa, enfoque y luz automáticos); la app
+             encuentra la carta, la recorta y la mide sola. La cámara en vivo medía sobre cuadros de video
+             borrosos y de baja resolución y el centrado cambiaba de una vez a otra. -->
+        <label class="tomar-foto" for="fileCam">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>
+          <span id="tomarTxt">Tomar la foto del frente</span>
+        </label>
+        <input type="file" id="fileCam" accept="image/*" capture="environment">
+        <p class="tiny" style="text-align:center;margin:6px 0 0">Se abre la cámara de tu teléfono. Saca la foto con la carta entera y yo hago todo lo demás: la encuentro, la recorto y la mido.</p>
         <label class="file-btn" for="file">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>
-          Subir una foto de la carta
+          O elegir una foto de la galería
         </label>
         <input type="file" id="file" accept="image/*">
+        <button class="shutter" id="capture" aria-label="Tomar foto ahora" disabled hidden><span></span></button>
       </div>
 
       <div id="modoRevision" hidden>
@@ -132,7 +140,7 @@
         </div>
         <div id="calidad"></div>
         <div class="row" style="margin-top:12px">
-          <button class="light" id="retake">Escanear de nuevo</button>
+          <button class="light" id="retake">Tomar otra foto</button>
           <button id="siguiente">Siguiente →</button>
         </div>
         <button class="ghost" id="girar" style="display:block;margin:6px auto 0">↻ Está de cabeza: girarla</button>
@@ -184,7 +192,7 @@
   <button id="tabCartas"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="12" height="16" rx="2"/><path d="M7 3h11a2 2 0 0 1 2 2v13"/></svg>Mis cartas</button>
 </nav>
 
-<script src="core.js?v=37"></script>
-<script src="app.js?v=37"></script>
+<script src="core.js?v=38"></script>
+<script src="app.js?v=38"></script>
 </body>
 </html>

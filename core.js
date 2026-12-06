@@ -1204,8 +1204,9 @@ const APPROX_SURF = [[0, 9.5], [0.01, 9.0], [0.02, 8.5], [0.04, 8.0], [0.07, 7.0
 // Nota de una cara (frente o dorso) con decimales.
 function approxSide(s) {
   const c = interp(Math.max(s.res.lr, s.res.tb), APPROX_CENTER);
-  const k = interp(Math.max(...s.res.corners), APPROX_BAND);
-  const e = interp(Math.max(...s.res.edges), APPROX_BAND);
+  const lista = v => Array.isArray(v) && v.length ? v : [0];
+  const k = interp(Math.max(...lista(s.res.corners)), APPROX_BAND);
+  const e = interp(Math.max(...lista(s.res.edges)), APPROX_BAND);
   const u = interp(s.res.noise, APPROX_SURF);
   return { centrado: c, esquinas: k, bordes: e, superficie: u };
 }

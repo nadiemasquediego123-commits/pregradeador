@@ -539,3 +539,17 @@ Probado en el navegador: un archivo roto da el aviso y no se traba; la misma fot
 - Regla física del frente: el borde impreso mide lo mismo en mm a los cuatro lados, así que izquierda+derecha = arriba+abajo (comprobado a mano: Pikachu 99,5 vs 102 px, Kecleon 99,5 vs 97,5). `measureCentering(..., igual=true)` y el calco oficial marcan `incoherente` si no cuadra (>0,6 mm). Intentar "corregir" eligiendo otros saltos que cuadren se probó y falla (Pikachu daba 75/25): solo se avisa. No se aplica al dorso (su borde no es igual a los 4 lados).
 - Si la medida no cuadra, no se da nota: "No pude medir bien el centrado del frente de esta carta… prefiero decirte eso a darte un número falso", con qué hacer (versión exacta, foto más cerca sobre fondo oscuro). También en el paso de revisión.
 - Pendiente: el reconocimiento (OCR) no lee el nombre en ese borde de brillos; elegir la carta en el paso 1 (la búsqueda "Zacian v 138/202" sí la encuentra).
+
+## 32. v38 — Foto con la cámara del teléfono, todo lo demás lo hace la app
+
+**Pedido de Diego:** "yo quiero tomar la foto y que tú internamente hagas todo el proceso… con la cámara se da muy mal, me tiras 90-10, 60-30, cuando antes me daba 55-44".
+
+**Causa:** el escáner en vivo medía sobre fotogramas de video (baja resolución, desenfocados, con compresión). Con eso el canto de la carta y el fin del borde se confunden y el centrado salta. Las fotos subidas (resolución completa) daban resultados estables.
+
+**Cambio:**
+- Se quitó la cámara en vivo del flujo. El paso Frente/Dorso tiene un botón grande "Tomar la foto del frente/dorso" (`<input type="file" accept="image/*" capture="environment">`, id `fileCam`) que abre la cámara nativa del iPhone: foto a resolución completa, enfoque y exposición del sistema.
+- La foto pasa por el mismo camino que la galería (`cargarFoto`: achica a 2000 px → autoDetect): encuentra la carta, la recorta, completa la proporción 63×88 y mide sola. Sin marcos manuales.
+- Sigue el enlace "O elegir una foto de la galería" (`#file`).
+- `approxSide` tolera escaneos guardados sin esquinas/bordes (antes rompía la lista de inicio).
+
+**Prueba (navegador, local):** Kecleon 50/50 · 54/46 (antes 50,5/54,2); Pikachu MEP 107 56/44 · 54/46 (antes 55,6/54,2). Pruebas Deno: todo OK.

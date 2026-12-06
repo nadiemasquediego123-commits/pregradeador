@@ -99,7 +99,9 @@ input.plain { width: 100%; font: inherit; padding: 13px 14px; border-radius: 14p
 .shutter { width: 76px; height: 76px; border-radius: 50%; padding: 0; background: #fff; border: 6px solid var(--brand); margin: 14px auto 4px; display: block; box-shadow: var(--shadow); }
 .shutter:disabled { border-color: #ccc; }
 .file-btn { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--brand); font-weight: 650; padding: 12px; cursor: pointer; }
-#file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+#file, #fileCam { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+.tomar-foto { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 6px 0 4px; padding: 18px; border-radius: 18px; background: linear-gradient(135deg, var(--brand), #8b6cff); color: #fff; font-weight: 750; font-size: 19px; cursor: pointer; box-shadow: 0 8px 22px rgba(109,74,255,.35); }
+.tomar-foto:active { transform: scale(.98); }
 
 /* Avisos */
 .note { border-radius: 14px; padding: 12px 14px; font-size: 14px; display: flex; gap: 10px; align-items: flex-start; }
@@ -348,3 +350,4 @@ button:active { transform: scale(.96); }
 .ptabla .links-compra { margin-top: 4px; }
 .btn-link { display: inline-block; padding: 7px 12px; border-radius: 999px; background: #fff; border: 1.5px solid rgba(124, 58, 237, .35); color: #6d28d9; font-weight: 700; text-decoration: none; font-size: 14px; }
 .btn-link:active { transform: scale(.97); }
+.cam-msg:empty { display: none; }

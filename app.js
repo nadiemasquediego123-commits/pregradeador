@@ -168,8 +168,9 @@ if (typeof document !== 'undefined') {
     const front = s === 'front';
     $('fotoTitulo').textContent = front ? 'Primero, el frente 📸' : '¡Ahora el dorso! 🔄';
     $('fotoAyuda').textContent = front
-      ? 'Pon la carta sobre algo oscuro y apunta desde arriba. Yo saco la foto solita.'
-      : 'Dale la vuelta a la carta y apunta igual. Ya casi terminamos.';
+      ? 'Pon la carta sobre algo oscuro y liso, y saca la foto desde arriba con la cámara de tu teléfono.'
+      : 'Dale la vuelta a la carta y saca la foto igual. Ya casi terminamos.';
+    $('tomarTxt').textContent = front ? 'Tomar la foto del frente' : 'Tomar la foto del dorso';
     $('saltarDorso').hidden = front;
     $('guiaFoto').open = front && !localStorage.getItem('pregrade_guia_vista');
     if (front && !c.ident) { lector().catch(() => {}); dexSets().catch(() => {}); }   // se adelanta la carga del lector
@@ -180,10 +181,8 @@ if (typeof document !== 'undefined') {
     if (ent && baseMem[c.id + ':' + s]) { showReview(); return; }
     frozen = false; pts = [];
     $('modoCaptura').hidden = false; $('modoRevision').hidden = true;
-    $('camBox').hidden = false; $('guia').hidden = false;
-    $('camBox').classList.add('live');
-    fitCam(3, 4);
-    startCam();
+    // sin cámara en vivo: la foto la saca la cámara del teléfono (ver #fileCam)
+    $('camBox').hidden = true; stopCam(); camMsg('');
   }
 
   let camAR = [3, 4], bigQ = null, mesaColor = null;   // mesaColor: color de la mesa de la última foto
@@ -1970,7 +1969,7 @@ if (typeof document !== 'undefined') {
   // memoria y no se dispara sola al volver), la foto elegida se suelta del campo enseguida (si no,
   // elegir la misma otra vez no avisa nada) y si no se puede abrir se dice y se vuelve a la cámara.
   let eligiendoFoto = false, cargandoFoto = false;
-  const reanudarCamara = () => { if (step === 2 || step === 3) { if (!frozen && !stream && !cargandoFoto) startCam(); } };
+  const reanudarCamara = () => { };   // ya no hay cámara en vivo que reanudar
   $('file').closest('#modoCaptura').querySelector('label[for="file"]').addEventListener('click', () => {
     if (cargandoFoto) return;
     eligiendoFoto = true; stopCam(); camMsg('Elige la foto de la carta 🖼️');
@@ -2000,7 +1999,7 @@ if (typeof document !== 'undefined') {
     });
   }
 
-  $('file').onchange = async e => {
+  const cargarFoto = async e => {
     const fl = e.target.files && e.target.files[0];
     e.target.value = '';              // soltar ya: así elegir la misma foto otra vez sí funciona
     eligiendoFoto = false;
@@ -2032,6 +2031,10 @@ if (typeof document !== 'undefined') {
       cargandoFoto = false;
     }
   };
+
+  $('file').onchange = cargarFoto;
+  $('fileCam').onchange = cargarFoto;
+  $('fileCam').addEventListener('cancel', () => camMsg(''));
 
   // Arranque.
   writeSliders(FRAME0);
