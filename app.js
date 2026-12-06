@@ -539,6 +539,14 @@ if (typeof document !== 'undefined') {
     cancelAnimationFrame(interiorRaf);
     if (!base) { wctx.clearRect(0, 0, W, H); interiorVisto = null; return; }
     const img = new ImageData(base, W, H);
+    // el frente se mide con la imagen oficial: mientras se reconoce la carta no se muestra una
+    // medición provisional (era la que se veía "corrida" si se avanzaba antes de tiempo)
+    const ie = identEstado[c.id];
+    if (side === 'front' && !c.ident && (!ie || ie.st === 'buscando')) {
+      wctx.putImageData(img, 0, 0); interiorVisto = null;
+      $('centTxt').innerHTML = 'Reconociendo tu carta para medir sus franjas con su imagen oficial… 🔎';
+      return;
+    }
     const f = pxFrame(readSliders());
     const hasta = [f.l, f.t, W - f.r, H - f.b];
     const desde = desdeCanto || !interiorVisto ? [0, 0, W, H] : interiorVisto;
@@ -641,7 +649,7 @@ if (typeof document !== 'undefined') {
     try {
       const det = await fetchJSON(`${TCGDEX}/cards/${encodeURIComponent(id)}`, 2);
       const v = (det.variants_detailed || []).find(x => x.thirdParty && x.thirdParty.tcgplayer);
-      if (v) { const b = 'https://tcgplayer-cdn.tcgplayer.com/product/' + v.thirdParty.tcgplayer; out = { low: b + '_200w.jpg', high: b + '_400w.jpg' }; }
+      if (v) { const b = 'https://tcgplayer-cdn.tcgplayer.com/product/' + v.thirdParty.tcgplayer; out = { low: b + '_200w.jpg', high: b + '_in_1000x1000.jpg' }; }
     } catch (e) { return out; }   // falló internet: no se guarda, la próxima vez se vuelve a intentar
     return (tcgpImg[id] = out);
   }
@@ -747,6 +755,7 @@ if (typeof document !== 'undefined') {
     const e = identEstado[c.id];
     if (e && e.st !== 'ok' && !c.identManual && !c.ident) await reconocer1(c);
     if (c.id === curId && step === 4) renderResult();
+    if (c.id === curId && side === 'front' && !c.ident) drawWarp();   // no se reconoció: se muestra lo medido
   }
   async function reconocer1(c) {
     const foto = fotoFrente[c.id];
@@ -800,6 +809,53 @@ if (typeof document !== 'undefined') {
     } catch (e) { identEstado[c.id] = { st: 'nada' }; }
     pintarIdent();
   }
+  // ¿Cuál versión exacta? Muchas cartas se reimprimen con el MISMO dibujo (otra expansión, otro
+  // número). Con el recorte ya bueno: se lee el número otra vez, se calca el dibujo de cada versión
+  // parecida sobre la foto y se compara la franja de abajo (número, símbolo y código de expansión).
+  const versionVista = {};
+  async function confirmarVersion(c) {
+    const foto = fotoFrente[c.id];
+    if (!foto || !c.ident || c.identManual || versionVista[c.id] === c.ident.id) return;
+    versionVista[c.id] = c.ident.id;
+    const actual = c.ident;
+    try {
+      let num = null;
+      try { num = parseCardText('', await leerNumero(foto.data, foto.w, foto.h, foto.pts)).number; } catch (e) { /* sin número */ }
+      if (num) identEstado[c.id] = { ...(identEstado[c.id] || {}), numLeido: num };
+      const [lista, sets] = await Promise.all([fetchJSON(`${TCGDEX}/cards?name=${encodeURIComponent(actual.name)}`, 2).catch(() => []), dexSets().catch(() => ({}))]);
+      const setDe = x => sets[x.id.slice(0, x.id.lastIndexOf('-'))] || {};
+      const mismas = (lista || []).filter(x => x.name.toLowerCase() === actual.name.toLowerCase() && !(x.image ? x.image.includes('/tcgp/') : /^(A\d|B\d|P-A)/i.test(x.id)));
+      if (!mismas.some(x => x.id === actual.id)) mismas.push({ id: actual.id, localId: actual.number, name: actual.name, image: actual.image && actual.image.includes('assets.tcgdex') ? actual.image.replace(/\/low\.webp$/, '') : undefined, imgAlt: actual.image });
+      const firma = quadSignature(foto.data, foto.w, foto.h, foto.pts);
+      const sims = await compararImagenes(firma, mismas.map(x => ({ c: x, st: setDe(x) })), { number: num });
+      const simAct = (sims.find(r => r.c.id === actual.id) || { sim: 0 }).sim;
+      const hermanas = sims.filter(r => r.sim >= simAct - 0.1).slice(0, 7);
+      if (!hermanas.some(r => r.c.id === actual.id)) hermanas.push({ c: mismas.find(x => x.id === actual.id), st: {} });
+      if (hermanas.length < 2) return;
+      const a = new Uint8ClampedArray(warpImage(foto.data, foto.w, foto.h, foto.pts));
+      const res = [];
+      for (const r of hermanas) {
+        const id = r.c.id === actual.id ? actual : identDe(r.c, r.st);
+        await loadRef({ ident: id });
+        const ref = refMem[id.id]; if (!ref || ref === 'cargando' || !ref.base) continue;
+        const reg = artRegister(a, ref.base, foto.data, foto.w, foto.h, foto.pts);
+        if (!reg) { res.push({ id, p: 0 }); continue; }
+        const abajo = parecidoZona(foto.data, foto.w, foto.h, reg.aFoto, ref.base, [0.03, 0.9, 0.97, 0.985]);
+        const p = reg.score + abajo + (num && sameNumber(id.number, num) ? 0.15 : 0);
+        res.push({ id, p, n: reg.n, abajo });
+      }
+      res.sort((x, y) => y.p - x.p);
+      const yo = res.find(x => x.id.id === actual.id);
+      const mejor = res[0];
+      if (mejor && mejor.id.id !== actual.id && (!yo || mejor.p > yo.p + 0.06) && mejor.n >= 12 && c.ident === actual && !c.identManual) {
+        identEstado[c.id] = { ...(identEstado[c.id] || {}), st: 'ok', top: [{ ident: mejor.id }], version: `Es la de ${mejor.id.setName} #${mejor.id.number} (comparé ${res.length} versiones con el mismo dibujo)` };
+        fijarCarta(c, mejor.id, false);
+      } else if (res.length > 1) {
+        identEstado[c.id] = { ...(identEstado[c.id] || {}), version: `Comparé ${res.length} versiones con el mismo dibujo: es esta` };
+        pintarIdent();
+      }
+    } catch (e) { /* si falla, queda la elegida */ }
+  }
   async function calcarCandidatas(foto, top) {
     const res = [];
     for (const t of top.slice(0, 3)) {
@@ -836,7 +892,7 @@ if (typeof document !== 'undefined') {
     if (m && m.sim > 0.3) foto.pts = m.pts;
     foto.pts = procesar(c, 'front', foto.data, foto.w, foto.h, foto.pts, foto.mesa);
     if (c.id === curId) {
-      if (side === 'front' && fzCard === c.id && fzSide === 'front') { pts = foto.pts; if (!$('modoRevision').hidden) { showFrozen(); drawWarp(); renderQuality(); } }
+      if (side === 'front' && fzCard === c.id && fzSide === 'front') { pts = foto.pts; if (!$('modoRevision').hidden) { showFrozen(); renderQuality(); } dibujarMarcoInterior(true); }
       const ent = c.sides.front;
       if (esperaAvance === c.id && step === 2 && side === 'front' && ent && !ent.quality.issues.length && ent.frameAuto && ent.frameSeguro) {
         esperaAvance = null;
@@ -846,6 +902,7 @@ if (typeof document !== 'undefined') {
       }
       if (step === 4) renderResult();
     }
+    confirmarVersion(c);
   }
   function girarFrente(c) {
     const foto = fotoFrente[c.id]; if (!foto) return;
@@ -876,7 +933,7 @@ if (typeof document !== 'undefined') {
     if (box.hidden) return;
     const cambiar = `<button class="ghost" id="identOtra" style="flex:none">¿No es? Cambiar</button>`;
     if (e && e.st === 'buscando') box.innerHTML = `<div class="note info buscando"><span class="lupa">🔎</span><div><strong>Déjame ver qué carta es…</strong><br>Leo su nombre y la comparo con las cartas oficiales.</div></div>`;
-    else if (c.ident && (!e || e.st === 'ok')) box.innerHTML = `<div class="ident">${c.ident.image ? `<img src="${esc(c.ident.image)}" alt="">` : ''}<div><span class="soft tiny">¡La encontré! Es</span><br><strong>${esc(c.ident.name)}</strong><br><span class="soft">#${esc(c.ident.number)}${c.ident.printedTotal ? '/' + esc(c.ident.printedTotal) : ''} · ${esc(c.ident.setName)}</span></div>${cambiar}</div>`;
+    else if (c.ident && (!e || e.st === 'ok')) box.innerHTML = `<div class="ident">${c.ident.image ? `<img src="${esc(c.ident.image)}" alt="">` : ''}<div><span class="soft tiny">¡La encontré! Es</span><br><strong>${esc(c.ident.name)}</strong><br><span class="soft">#${esc(c.ident.number)}${c.ident.printedTotal ? '/' + esc(c.ident.printedTotal) : ''} · ${esc(c.ident.setName)}</span>${e && (e.version || e.numLeido) ? `<br><span class="tiny soft">${e.numLeido ? `Número leído en tu foto: ${esc(e.numLeido)}` : ''}${e.version && e.numLeido ? ' · ' : ''}${e.version ? esc(e.version) : ''}</span>` : ''}</div>${cambiar}</div>`;
     else if (e && e.st === 'dudas') box.innerHTML = `<div class="note mid"><span>🤔</span><div><strong>Hay varias muy parecidas.</strong> ¿Cuál es la tuya? Tócala.</div></div><div class="picks" style="margin-top:8px">${e.top.map((t, i) => `<button class="pick" data-k="${i}"><img src="${esc(t.ident.image)}" alt="" loading="lazy"><strong>${esc(t.ident.name)}</strong><span>${esc(t.ident.setName)}</span><span class="num">#${esc(t.ident.number)}</span></button>`).join('')}</div><button class="ghost" id="identOtra" style="display:block;margin:8px auto 0">No está: buscar por nombre</button>`;
     else if (e && e.st === 'nombre') box.innerHTML = `<div class="ident"><div><span class="soft tiny">Carta</span><br><strong>${esc(c.nombre)}</strong></div>${cambiar}</div>`;
     else box.innerHTML = `<div class="note mid"><span>🔎</span><div><strong>Esta vez no la reconocí.</strong> Escríbeme su nombre y la busco enseguida.</div></div><button class="light" id="identOtra" style="margin-top:8px">Buscar por nombre</button>`;
@@ -1045,7 +1102,19 @@ if (typeof document !== 'undefined') {
       const gm = cm.getContext('2d', { willReadFrequently: true }); gm.fillStyle = '#111'; gm.fillRect(0, 0, cm.width, cm.height); gm.drawImage(im, P, P);
       const mo = measureCentering(gm.getImageData(0, 0, cm.width, cm.height).data, cm.width, cm.height,
         [[P, P], [P + cnv.width, P], [P + cnv.width, P + cnv.height], [P, P + cnv.height]], FRAME_FALLBACK, 3.5);
-      const fino = mo && Object.values(mo.frame).every(v => v > 0.8 && v < 20) ? mo.frame : null;
+      const fino0 = mo && Object.values(mo.frame).every(v => v > 0.8 && v < 20) ? { ...mo.frame } : null;
+      // en la imagen oficial (limpia) el borde se mide mejor por su color; el diseño digital está
+      // centrado, así que una diferencia de un píxel entre lados es de la imagen, no de la carta
+      const limpio = bordeOficial(data, cnv.width, cnv.height);
+      let fino = null;
+      if (['iL', 'iR', 'iT', 'iB'].every(k => limpio[k] != null && limpio[k] > 0.8 && limpio[k] < 20)) fino = { iL: limpio.iL, iR: limpio.iR, iT: limpio.iT, iB: limpio.iB };
+      else if (fino0) {
+        fino = fino0;
+        for (const [a, b] of [['iL', 'iR'], ['iT', 'iB']]) {
+          if (limpio[a] != null && limpio[b] != null) { fino[a] = limpio[a]; fino[b] = limpio[b]; }
+          else if (Math.abs(fino[a] - fino[b]) <= 0.5) fino[a] = fino[b] = (fino[a] + fino[b]) / 2;
+        }
+      }
       refMem[k] = { base: rb, sig: quadSignature(data, cnv.width, cnv.height, box), frame: fino || detectFrame(rb), frameFino: fino };
     } catch (e) { refMem[k] = null; fin(); return; }
     // si el frente ya estaba escaneado, se vuelve a medir con la oficial
@@ -1263,13 +1332,37 @@ if (typeof document !== 'undefined') {
     const otros = Object.keys(table).filter(g => !['Sin graduar', 'PSA 10', 'BGS 10 Black Label'].includes(g))
       .sort((x, y) => GRADES.indexOf(x) - GRADES.indexOf(y));
     const keyForm = '';
+    // Sin graduar: todos los promedios que da TCGdex (TCGplayer y Cardmarket) y dónde comprarla
+    const qq = `${c.ident.name} ${c.ident.number}${c.ident.printedTotal ? '/' + c.ident.printedTotal : ''}`;
+    const ebayQ = (extra, modo) => `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(qq + ' ' + c.ident.setName + (extra ? ' ' + extra : ''))}${modo === 'vendidas' ? '&LH_Sold=1&LH_Complete=1' : '&LH_BIN=1'}`;
+    const usd = x => x != null ? money(x) : '—', eu = x => x != null ? eurMoney(x) : '—';
+    const lnk = (href, txt) => `<a class="btn-link" href="${href}" target="_blank" rel="noopener">${txt}</a>`;
+    const compraHtml = `
+      <h3 style="margin:16px 0 8px">Sin graduar: promedios y dónde comprar</h3>
+      ${v ? `<div class="ptabla">
+        <div><span class="soft">TCGplayer (EE. UU.)</span><span>Precio de mercado <strong>${usd(v.usd)}</strong></span><span>Más barato ${usd(v.usdLow)} · Medio ${usd(v.usdMid)}${v.usdDirect != null ? ' · Direct ' + usd(v.usdDirect) : ''}</span></div>
+        <div><span class="soft">Cardmarket (Europa)</span><span>Promedio del último día <strong>${eu(v.eur1)}</strong></span><span>Últimos 7 días ${eu(v.eur7)} · Últimos 30 días ${eu(v.eur30)}</span><span>Tendencia ${eu(v.eur)} · Más barato ${eu(v.eurLow)}</span></div>
+      </div>` : '<p class="soft">TCGdex no tiene precios sin graduar de esta carta.</p>'}
+      <div class="links-compra">
+        ${v && v.tcgplayerId ? lnk(`https://www.tcgplayer.com/product/${v.tcgplayerId}`, '🛒 Comprar en TCGplayer') : ''}
+        ${lnk(`https://www.cardmarket.com/en/Pokemon/Products/Search?searchString=${encodeURIComponent(c.ident.name + ' ' + c.ident.number)}`, '🛒 Comprar en Cardmarket')}
+        ${lnk(ebayQ('', 'comprar'), '🛒 Comprar en eBay')}
+        ${lnk(ebayQ('', 'vendidas'), '📈 Vendidas en eBay')}
+      </div>
+      <h3 style="margin:16px 0 8px">Graduadas: PSA 10 y BGS 10 Black Label</h3>
+      <div class="ptabla">
+        <div><span class="soft">💎 PSA 10</span><span class="links-compra">${lnk(ebayQ('PSA 10', 'vendidas'), '📈 Vendidas')} ${lnk(ebayQ('PSA 10', 'comprar'), '🛒 Comprar')}</span></div>
+        <div><span class="soft">🖤 BGS 10 Black Label</span><span class="links-compra">${lnk(ebayQ('BGS 10 Black Label', 'vendidas'), '📈 Vendidas')} ${lnk(ebayQ('BGS 10 Black Label', 'comprar'), '🛒 Comprar')}</span></div>
+        <div><span class="soft">Historial y ventas por semana/mes/año</span><span class="links-compra">${lnk(pcUrl, '📊 PriceCharting')}</span></div>
+      </div>
+      <p class="tiny">“Vendidas” muestra el precio real al que se vendió cada copia y cuántas se vendieron (eBay guarda los últimos 90 días). PriceCharting muestra el promedio y el volumen de ventas de cada grado por semana, mes y año. Esos números no los puedo traer a la app: ninguna fuente gratis y sin cuenta los entrega.</p>`;
 
     box.innerHTML = `
       <div class="row" style="align-items:center"><h3>💰 Cuánto vale</h3>${vars.length > 1 ? `<select id="pVar" class="plain" style="flex:none;width:auto;padding:6px 8px">${vars.map((x, i) => `<option value="${i}"${i === st.variant ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>` : ''}</div>
       ${ests.length ? `<div class="note ok" style="margin:10px 0"><span>💡</span><div>Según tu nota estimada: ${ests.map(x => `si sale <strong>PSA ${x.g}</strong> valdría cerca de <strong>${money(table[x.k].usd)}</strong>`).join('; ')}${table['Sin graduar'] ? `. Sin graduar vale ${money(table['Sin graduar'].usd)}` : ''}.</div></div>` : ''}
       <div class="ptop">${grande('Sin graduar', 'Raw', '🃏', 'sin graduar')}${grande('PSA 10', 'PSA 10', '💎', 'Gem Mint')}${grande('BGS 10 Black Label', 'BGS 10', '🖤', 'Black Label')}</div>
       ${otros.length ? `<details class="fine" style="margin-top:10px"><summary>Ver otros grados (${otros.length})</summary><div class="ptiles">${otros.map(tile).join('')}</div></details>` : ''}
-      ${v && (v.eur || v.eur7) ? `<p class="tiny" style="margin-top:8px">Europa (Cardmarket): ${v.eur ? eurMoney(v.eur) + " · " : ""}promedio 7 días ${eurMoney(v.eur7)} · 30 días ${eurMoney(v.eur30)}</p>` : ''}
+      ${compraHtml}
       ${gErr ? `<div class="note mid" style="margin-top:10px"><span>⚠️</span><div>${esc(gErr)}</div></div>` : ''}
       ${opciones.length ? `<h3 style="margin:16px 0 8px">Cómo ha cambiado</h3>
         <div class="chips">${opciones.map(g => `<button class="chipb${g === st.grade ? ' on' : ''}" data-g="${esc(g)}">${esc(g)}</button>`).join('')}</div>
@@ -1477,9 +1570,10 @@ if (typeof document !== 'undefined') {
     const peor = partes[0];
     const centF = Math.max(f.lr, f.tb), centD = d ? Math.max(d.lr, d.tb) : null;
     const avisos = [];
-    if (centF > 55.5) avisos.push(`El centrado del frente (${ratio(centF)}) pasa el límite de PSA 10 (55/45).`);
-    else if (centF >= 53.5) avisos.push(`El centrado del frente (${ratio(centF)}) está cerca del límite de PSA 10 (55/45): con 1 punto más ya no sería 10.`);
-    if (centD != null && centD > 75) avisos.push(`El centrado del dorso (${ratio(centD)}) pasa el límite de PSA 10 (75/25).`);
+    const r1 = x => `${x.toFixed(1)}/${(100 - x).toFixed(1)}`;
+    if (centF > 55) avisos.push(`El centrado del frente es ${r1(centF)}: pasa el límite de PSA 10 (55/45)${centF < 56.5 ? ' por muy poco' : ''}. Por eso no la veo como 10 en PSA.`);
+    else if (centF >= 53.5) avisos.push(`El centrado del frente es ${r1(centF)}: entra en PSA 10 (55/45), pero muy justo.`);
+    if (centD != null && centD > 75) avisos.push(`El centrado del dorso es ${r1(centD)}: pasa el límite de PSA 10 (75/25).`);
     const marcas = ['front', 'back'].flatMap(kk => (c.sides[kk] && c.sides[kk].marks) || []).filter(x => !/Centrado/.test(x.tipo || ''));
     const malos = marcas.filter(x => x.sev === 'bad'), leves = marcas.filter(x => x.sev !== 'bad');
     if (malos.length) avisos.push(`${malos.length} detalle${malos.length > 1 ? 's' : ''} que baja${malos.length > 1 ? 'n' : ''} la nota (mira “Dónde están los detalles”).`);
@@ -1493,7 +1587,8 @@ if (typeof document !== 'undefined') {
             <h3>Mi recomendación</h3>
             <div class="decision" style="color:${toneColor(decision[0])}">${decision[1]}</div>
             <p>Nota que espero: <strong>PSA ${esc(notaDe(p))} · BGS ${esc(notaDe(b))} · CGC ${esc(notaDe(k))}</strong> <span class="soft">(general ${ap.nota.toFixed(1)}, entre ${ap.rango[0].toFixed(1)} y ${ap.rango[1].toFixed(1)})</span></p>
-            ${peor && peor[1] < 9.95 ? `<p>Lo que más le baja la nota: <strong>${nomParte[peor[0]] || peor[0]} (${peor[1].toFixed(1)})</strong>.</p>` : '<p>No vi nada que le baje la nota.</p>'}
+            ${centF > 55 || (centD != null && centD > 75) ? `<p>Lo que la deja sin 10: <strong>el centrado${centF > 55 ? ' del frente' : ' del dorso'}</strong>.</p>`
+              : peor && peor[1] < 9.95 ? `<p>Lo que más le baja la nota: <strong>${nomParte[peor[0]] || peor[0]} (${peor[1].toFixed(1)})</strong>.</p>` : '<p>No vi nada que le baje la nota.</p>'}
             ${avisos.length ? `<ul class="avisos">${avisos.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
             <p class="tiny">Es lo que se ve en tus fotos. Los rayones finos de la superficie no salen en foto: revísala con luz de lado antes de mandarla.</p>
           </div>`;
@@ -1536,8 +1631,8 @@ if (typeof document !== 'undefined') {
         <div class="box">
           <h3 style="margin-bottom:10px">Centrado</h3>
           <div class="cent">
-            <div><div class="soft">Frente</div><div class="v">${ratio(Math.max(f.lr, f.tb))}</div><div class="tiny">PSA 10 pide 55/45 o mejor</div></div>
-            <div><div class="soft">Dorso</div><div class="v">${d ? ratio(Math.max(d.lr, d.tb)) : '—'}</div><div class="tiny">PSA 10 pide 75/25 o mejor</div></div>
+            <div><div class="soft">Frente</div><div class="v">${r1(Math.max(f.lr, f.tb))}</div><div class="tiny">izq-der ${r1(f.lr)} · arriba-abajo ${r1(f.tb)}<br>PSA 10 pide 55/45 o mejor</div></div>
+            <div><div class="soft">Dorso</div><div class="v">${d ? r1(Math.max(d.lr, d.tb)) : '—'}</div>${d ? `<div class="tiny">izq-der ${r1(d.lr)} · arriba-abajo ${r1(d.tb)}</div>` : ''}<div class="tiny">PSA 10 pide 75/25 o mejor</div></div>
           </div>
         </div>
       </div>

@@ -485,3 +485,18 @@ Probado en el navegador: un archivo roto da el aviso y no se traba; la misma fot
 - Precios: sin candado ni formulario de clave. PSA 10 y BGS 10 abren las ventas vendidas en eBay y PriceCharting (no hay fuente gratis de precios graduados que la app pueda leer: PriceCharting pide clave pagada y su web bloquea lecturas).
 
 **Resultado:** real1 + real2 tres veces seguidas y tras recargar la página: siempre 4,06/4,11/2,62/3,14 frente, 4,96/5/3,66/4,26 dorso, 1 marca leve, "Solo si te conviene un 9 — PSA 9 · BGS 9 · CGC 9".
+
+## 27. v=33 — Franjas del frente bien medidas, versión exacta por número, precios y dónde comprar
+
+**Pedido:** el dorso está bien; el frente "no está centrando bien y distorsiona el largo de la franja". Reconocer la carta exacta entre cartas parecidas (por su número). Precios con links de compra, promedios, ventas por semana/mes/año, PSA 10 y BGS 10 Black Label.
+
+**Frente:**
+- El grosor de cada franja se toma de la imagen oficial; `measureCentering` medía mal esas imágenes (p. ej. sm12-1: 2,8/1,75 cuando es 1,67/1,67; sv02-050: 3,68/4,01). Nuevo `bordeOficial` (core.js): color del borde junto al canto y primer cambio fuerte en 60 líneas por lado, mediana; si el par difiere ≤ 0,5 % (un píxel: diseño digital centrado) se promedia. Las imágenes de TCGplayer ahora en 660×920 (`_in_1000x1000`).
+- El paso del frente ya no muestra la medición provisional (sin imagen oficial) mientras se reconoce la carta: era la que se veía "corrida" si se avanzaba antes de tiempo; al terminar se redibuja siempre.
+- Resultado y veredicto con un decimal (55,2/44,8) y cuál lado; si el centrado deja sin 10, lo dice ("Lo que la deja sin 10: el centrado del frente").
+
+**Versión exacta (`confirmarVersion` en app.js, `parecidoZona` en core.js):** con el recorte ya bueno se vuelve a leer el número; se buscan las cartas con el mismo nombre y dibujo parecido; a cada una se le calca el dibujo sobre la foto y se compara la franja de abajo (número, símbolo y código de expansión). Charizard base1-4 / base4-4 / lc-3 (mismo dibujo): las tres bien. El número leído y la comparación se muestran bajo el nombre.
+
+**Precios:** sección "Sin graduar: promedios y dónde comprar" con TCGplayer (mercado, más barato, medio, direct) y Cardmarket (promedio último día, 7 días, 30 días, tendencia, más barato), botones Comprar en TCGplayer/Cardmarket/eBay y Vendidas en eBay; PSA 10 y BGS 10 Black Label con Vendidas y Comprar en eBay, y PriceCharting para historial y volumen por semana/mes/año. No existe fuente gratis y sin cuenta que entregue precios graduados ni volumen a la app (PokemonPriceTracker, PriceCharting, PokeTrace piden clave); leer PriceCharting fingiendo un navegador fue bloqueado y no se hace.
+
+**Resultado (real1 + real2, dos veces, igual):** frente 53,6/46,4 y 55,2/44,8 → PSA 9 por centrado del frente (pasa 55/45 por muy poco); dorso 50,2/49,8 y 53,8/46,2; sin marcas de defectos. Pruebas: todas bien (+ `bordeOficial` en prueba_dibujo.ts).

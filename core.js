@@ -470,6 +470,81 @@ function cantoPorDibujo(data, sw, sh, aFoto, maxX = 24, maxY = 28) {
   return { x: buscar(true, W, maxX), y: buscar(false, H, maxY) };
 }
 
+// Cuánto se parece una zona de la foto (ya calcada con aFoto: oficial → foto) a la misma zona de una
+// imagen oficial (W×H). box en fracciones [x0, y0, x1, y1]. Compara el detalle (letras, números,
+// símbolos), así sirve para distinguir reimpresiones con el mismo dibujo por su franja de abajo.
+function parecidoZona(data, sw, sh, aFoto, base, box) {
+  const [x0, y0, x1, y1] = box, w = Math.round((x1 - x0) * W), h = Math.round((y1 - y0) * H);
+  const A = new Float32Array(w * h), B = new Float32Array(w * h);
+  const L = q => 0.299 * data[q] + 0.587 * data[q + 1] + 0.114 * data[q + 2];
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const u = x0 * W + i + 0.5, v = y0 * H + j + 0.5;
+    const [x, y] = aFoto(u, v);
+    let la = 0;
+    if (x >= 0 && y >= 0 && x < sw - 1 && y < sh - 1) {
+      const xi = x | 0, yi = y | 0, fx = x - xi, fy = y - yi, k = (yi * sw + xi) * 4, k2 = k + sw * 4;
+      la = (L(k) * (1 - fx) + L(k + 4) * fx) * (1 - fy) + (L(k2) * (1 - fx) + L(k2 + 4) * fx) * fy;
+    }
+    A[j * w + i] = la;
+    const ui = Math.min(W - 1, Math.floor(u)), vi = Math.min(H - 1, Math.floor(v));
+    B[j * w + i] = lum(base, (vi * W + ui) * 4);
+  }
+  // detalle: menos el promedio local
+  const det = M => {
+    const o = new Float32Array(w * h), r = 4;
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      let s = 0, n = 0;
+      for (let dj = -r; dj <= r; dj += 2) for (let di = -r; di <= r; di += 2) {
+        const jj = j + dj, ii = i + di; if (jj < 0 || ii < 0 || jj >= h || ii >= w) continue; s += M[jj * w + ii]; n++;
+      }
+      o[j * w + i] = M[j * w + i] - s / n;
+    }
+    return o;
+  };
+  const a = det(A), b = det(B);
+  let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0; const n = w * h;
+  for (let i = 0; i < n; i++) { sa += a[i]; sb += b[i]; saa += a[i] * a[i]; sbb += b[i] * b[i]; sab += a[i] * b[i]; }
+  const va = saa / n - (sa / n) ** 2, vb = sbb / n - (sb / n) ** 2;
+  return va > 1e-6 && vb > 1e-6 ? (sab / n - (sa / n) * (sb / n)) / Math.sqrt(va * vb) : 0;
+}
+
+// Grosor de cada franja en la IMAGEN OFICIAL (limpia, sin luz ni funda): en 60 líneas por lado se
+// toma el color del borde junto al canto y se busca dónde cambia de verdad; mediana de las líneas.
+// Las imágenes oficiales modernas son el diseño digital, centrado: si los dos lados de un par
+// difieren en menos de 0,5 % es solo el píxel de la imagen y se toma el promedio (medio píxel de
+// precisión). Si difieren más (escaneo de una carta real), se deja lo medido.
+function bordeOficial(d, w, h) {
+  const px = (x, y) => { const i = (y * w + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const lado = (n, largo, get) => {
+    const vals = [];
+    const k0 = Math.max(1, Math.round(n * 0.006)), k1 = Math.max(k0 + 1, Math.round(n * 0.015));
+    for (let s = 0; s < 60; s++) {
+      const t = Math.round(largo * (0.15 + 0.7 * s / 59));
+      const ref = [0, 0, 0]; let c = 0;
+      for (let k = k0; k <= k1; k++) { const p = get(t, k); ref[0] += p[0]; ref[1] += p[1]; ref[2] += p[2]; c++; }
+      ref[0] /= c; ref[1] /= c; ref[2] /= c;
+      for (let k = k1 + 1; k < n * 0.12; k++) {
+        if (dist(get(t, k), ref) > 55 && dist(get(t, k + 1), ref) > 55 && dist(get(t, k + 2), ref) > 55) { vals.push(k); break; }
+      }
+    }
+    if (vals.length < 30) return null;
+    vals.sort((a, b) => a - b);
+    const q1 = vals[Math.floor(vals.length * 0.25)], q3 = vals[Math.floor(vals.length * 0.75)];
+    if (q3 - q1 > Math.max(2, n * 0.004)) return null;          // líneas que no coinciden: no es un borde liso
+    return vals[Math.floor(vals.length / 2)] / n * 100;
+  };
+  const f = {
+    iL: lado(w, h, (t, k) => px(k, t)), iR: lado(w, h, (t, k) => px(w - 1 - k, t)),
+    iT: lado(h, w, (t, k) => px(t, k)), iB: lado(h, w, (t, k) => px(t, h - 1 - k)),
+  };
+  for (const [a, b, n] of [['iL', 'iR', w], ['iT', 'iB', h]]) {
+    if (f[a] != null && f[b] != null && Math.abs(f[a] - f[b]) <= 0.5) f[a] = f[b] = (f[a] + f[b]) / 2;
+    else if (f[a] != null && f[b] != null && Math.abs(f[a] - f[b]) > 0.5) { f.escaneo = true; }
+  }
+  return f;
+}
+
 // ---------- Medición ----------
 
 const lum = (d, i) => 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
@@ -2226,8 +2301,12 @@ function rawVariants(dex) {
     out.push({
       label: [...new Set(parts.filter(Boolean))].join(' · '),
       usd: t.marketPrice ?? t.midPrice ?? null, usdLow: t.lowPrice ?? null,
+      usdMid: t.midPrice ?? null, usdHigh: t.highPrice ?? null, usdDirect: t.directLowPrice ?? null,
       eur: eur('trend') ?? eur('avg'), eur1: eur('avg1'), eur7: eur('avg7'), eur30: eur('avg30'),
+      eurAvg: eur('avg'), eurLow: eur('low'),
       tcgplayerId: (v.thirdParty && v.thirdParty.tcgplayer) || t.productId || null,
+      cardmarketId: (v.thirdParty && v.thirdParty.cardmarket) || cm.idProduct || null,
+      cardtraderId: (v.thirdParty && v.thirdParty.cardtrader) || null,
       updated: tp.updated || cm.updated || null,
     });
   }
@@ -2467,5 +2546,5 @@ function recomendacion(p, b, k) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { artFit, artShift, artRegister, cantoPorDibujo, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
+  module.exports = { artFit, artShift, artRegister, cantoPorDibujo, bordeOficial, parecidoZona, parecidoZona, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
 }

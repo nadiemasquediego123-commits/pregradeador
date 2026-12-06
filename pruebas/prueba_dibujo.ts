@@ -75,4 +75,20 @@ for (const [sx, sy, dx, dy, n] of [
       k ? `zonas ${r.n}/${r.total}, canto ${k.x.e}/${k.y.e}` : "no calcó");
   }
 }
+
+// bordeOficial: imagen oficial limpia de 600×825 con borde amarillo de 24 px (izq/der) y 22 px
+// (arriba/abajo) y dibujo al azar adentro: debe dar 4 % y 2,67 % en cada lado
+{
+  const { bordeOficial } = await import("data:text/javascript," +
+    encodeURIComponent(Deno.readTextFileSync(new URL("../core.js", import.meta.url)) + "\nexport { bordeOficial };"));
+  const w = 600, h = 825, d = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = (y * w + x) * 4; d[o + 3] = 255;
+    if (x < 24 || x >= w - 24 || y < 22 || y >= h - 22) { d[o] = 240; d[o + 1] = 205; d[o + 2] = 50; continue; }
+    const val = tex(x, y); d[o] = val; d[o + 1] = 255 - val; d[o + 2] = 120;
+  }
+  const f = bordeOficial(d, w, h);
+  const ok2 = Math.abs(f.iL - 4) < 0.2 && Math.abs(f.iR - 4) < 0.2 && Math.abs(f.iT - 22 / 825 * 100) < 0.2 && Math.abs(f.iB - 22 / 825 * 100) < 0.2;
+  check("borde de la imagen oficial (4 % y 2,67 %)", ok2, JSON.stringify(f));
+}
 console.log(ok ? "TODO BIEN" : "HAY FALLAS");
