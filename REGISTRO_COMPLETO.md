@@ -553,3 +553,15 @@ Probado en el navegador: un archivo roto da el aviso y no se traba; la misma fot
 - `approxSide` tolera escaneos guardados sin esquinas/bordes (antes rompía la lista de inicio).
 
 **Prueba (navegador, local):** Kecleon 50/50 · 54/46 (antes 50,5/54,2); Pikachu MEP 107 56/44 · 54/46 (antes 55,6/54,2). Pruebas Deno: todo OK.
+
+## 33. v39 — Zacian con borde de brillos daba 69/31: medida por "lado entero"
+
+**Pedido de Diego:** captura del Zacian V 138/202 (30th Celebration, borde de brillos dorados), foto nueva con la cámara del iPhone: "Centrado 69/31 · 56/44" cuando a la vista está casi centrada.
+**Causa:** la medida general busca, línea por línea, el primer salto de color después del canto. En un borde de brillos cada puntito es un salto, así que cada lado tomaba un brillo distinto como "fin del borde". Además, la combinación equivocada a veces cumplía la regla izq+der = arr+abj y se creía segura. Banco nuevo con bordes de brillos simulados (`pruebas/banco_brillos.js`, 5 cartas × 3 niveles de brillo × 2 mesas × 2 giros): la general "estable" se equivocaba hasta 8 puntos en 9 de 40 casos.
+**Arreglo (core.js `medirAgregado`, `medirLadoEntero`):**
+- Por cada lado, ~80 líneas alineadas a su propio canto (recta ajustada por los cantos de cada línea) y se promedia (media recortada 20–80 %) la fuerza del salto. Los brillos, al azar, se borran; el fin del borde, que es una recta, queda.
+- Candidatos: picos ≥ 40 % del más fuerte, sin los que son texto dentro del borde (después del salto vuelve el color del borde, como el ©). Se elige la combinación de los 4 lados que cumple la regla física (desfase ≤ 0,6 mm) con más fuerza, restando el desfase (un salto algo más débil que cuadra exacto gana).
+- Segura solo si los 4 saltos elegidos son fuertes (≥ 75 % del máximo de su lado) y la ventana fina (1,2 px) y la ancha (2,5 px) dan lo mismo (±1,5 puntos). Se mide sobre el canto ya corregido por measureCentering.
+- En el banco de brillos: cuando es segura, error medio 0,17 y máximo 0,4 puntos (31 de 60 casos).
+**autoFrame (app.js):** si la general estable y el lado entero no coinciden (>1,5), la general deja de valer. Si hay calco oficial: confirma con la general o el lado entero; si el calco no cumple la regla, vale el lado entero. Sin calco: general estable → lado entero → lo de antes. Método `lado` cuenta como medida directa (no depende de reconocer la carta). Nota nueva: "Medido directo en tu foto, lado por lado entero".
+**Fotos reales:** Kecleon 49,8/45,9 (lado, igual que antes); Pikachu MEP 107 sigue por calco oficial 55,6/54,2 (el lado entero corregido da 48/45 ≈ la medida a mano 51,8/53,9, pero no siempre es estable). El fotograma borroso de video del Zacian (real6) queda "No pude medir bien" en vez de un número falso: la foto nativa nítida del iPhone es la que debe medir bien. Pruebas Deno: todas bien.

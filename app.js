@@ -465,7 +465,7 @@ if (typeof document !== 'undefined') {
     // solo se usa cuando hace falta (arte completo, borde que se confunde con el dibujo, foto dudosa).
     // Se mide desde dos puntos de partida distintos: si las dos medidas no coinciden, el borde de esta
     // carta engaña al método general (bordes con textura, holo, arte completo) y no se usa.
-    let gen = null;
+    let gen = null, lado = null;
     if (s === 'front') {
       const g0 = detectFrame(base), ms = [];
       for (const [guess, tol] of [[g0, 2], [FRAME_FALLBACK, 3.5]]) {
@@ -478,7 +478,21 @@ if (typeof document !== 'undefined') {
       const coherente = m => m.coherente !== false && Math.abs((m.frame.iL + m.frame.iR) * 0.63 - (m.frame.iT + m.frame.iB) * 0.88) <= 0.6;
       const estable = ms.length === 2 && difCentrado(ms[0].frame, ms[1].frame) <= 1 && coherente(ms[0]);
       if (ms.length) gen = { frame: ms[0].frame, fino: true, seguro: estable, dudosos: estable ? [] : ['centrado'], pts: ms[0].pts, metodo: 'general', estable, incoherente: !coherente(ms[0]) };
-      if (gen && estable && !(ro && ro.frameFino && ro.base)) return gen;
+      // Medida por LADO ENTERO (promedia ~80 líneas alineadas a su canto): los brillos del borde
+      // (glitter, holo) se borran y queda la recta donde termina el borde. En el banco de bordes con
+      // brillos, cuando es segura no falló nunca (error máx. 0,4), y la general "estable" se equivocaba
+      // hasta 8 puntos. Se mide sobre el canto ya corregido.
+      const ptsL = ms.length && ms[0].pts ? ms[0].pts : quad;
+      const le = medirLadoEntero(data, sw, sh, ptsL);
+      if (le && le.seguro) lado = { frame: le.frame, fino: true, seguro: true, dudosos: [], pts: ptsL, metodo: 'lado', estable: true, incoherente: false };
+      if (gen && estable && lado && difCentrado(gen.frame, lado.frame) > 1.5) {
+        // no coinciden: la general se dejó engañar por un brillo o un texto del borde
+        gen = { ...gen, estable: false, seguro: false, dudosos: ['centrado'] };
+      } else if (gen && estable && lado) gen = { ...gen, confirmada: true };
+      if (!(ro && ro.frameFino && ro.base)) {
+        if (gen && gen.estable) return gen;
+        if (lado) return lado;
+      }
     }
     if (ro && ro.frameFino && ro.base) {
       // 1) calcar el dibujo oficial por zonas (corrige recortes torcidos o comidos) y buscar el canto
@@ -497,10 +511,14 @@ if (typeof document !== 'undefined') {
           const seguro = reg.score >= 0.55 && k.x.claro >= 8 && k.y.claro >= 8 && cuadra;
           // la general manda si es estable y coincide con el calco oficial (±1,5 puntos)
           if (gen && gen.estable && difCentrado(gen.frame, frame) <= 1.5) return { ...gen, confirmada: true };
+          if (lado && difCentrado(lado.frame, frame) <= 1.5) return { ...lado, confirmada: true };
+          // el calco no cuadra con la regla del borde, pero el lado entero sí es seguro: vale el lado entero
+          if (lado && !cuadra) return lado;
           return { frame, fino: true, seguro, dudosos: [], pts, metodo: 'oficial', incoherente: !cuadra, dibujo: { dx: -k.x.e, dy: -k.y.e, sx: 1, sy: 1, score: reg.score, zonas: reg.n } };
         }
       }
       if (gen && gen.estable) return gen;
+      if (lado) return lado;
       // 2) si no se pudo calcar: comparar el dibujo entero (corrimiento y tamaño)
       const warpDe = q => new Uint8ClampedArray(warpImage(data, sw, sh, q));
       const m0 = measureCentering(data, sw, sh, quad, ro.frameFino, 3.5);
@@ -551,6 +569,7 @@ if (typeof document !== 'undefined') {
         }
       }
     }
+    if (lado) return lado;
     if (gen) return gen;                                   // general sin confirmar: queda como dudosa
     const tries = [];
     const g = detectFrame(base);
@@ -589,7 +608,7 @@ if (typeof document !== 'undefined') {
     // el frente se mide con la imagen oficial: mientras se reconoce la carta no se muestra una
     // medición provisional (era la que se veía "corrida" si se avanzaba antes de tiempo)
     const ie = identEstado[c.id];
-    const general = c.sides.front && c.sides.front.metodo === 'general' && c.sides.front.frameSeguro;
+    const general = c.sides.front && ['general', 'lado'].includes(c.sides.front.metodo) && c.sides.front.frameSeguro;
     if (side === 'front' && !c.ident && !general && (!ie || ie.st === 'buscando')) {
       wctx.putImageData(img, 0, 0); interiorVisto = null;
       $('centTxt').innerHTML = 'Reconociendo tu carta para medir sus franjas con su imagen oficial… 🔎';
@@ -1743,7 +1762,7 @@ if (typeof document !== 'undefined') {
     // ----- veredicto claro: ¿la mando o no? -----
     const ie = identEstado[c.id];
     // con la medida general la nota no depende de saber la carta; con la oficial, sí
-    const general = c.sides.front.metodo === 'general' && c.sides.front.frameSeguro;
+    const general = ['general', 'lado'].includes(c.sides.front.metodo) && c.sides.front.frameSeguro;
     const reconociendo = !general && !c.ident && ie && ie.st === 'buscando';
     const sinCarta = !general && !c.ident && !reconociendo;
     const notaDe = g => g.techo === null ? 'menos de 9' : (g.etiqueta || String(g.techo));
@@ -1829,7 +1848,7 @@ if (typeof document !== 'undefined') {
             <div><div class="soft">Frente</div><div class="v">${r1(Math.max(f.lr, f.tb))}</div><div class="tiny">izq-der ${r1(f.lr)} · arriba-abajo ${r1(f.tb)} · margen ±${MARGEN.toFixed(1).replace('.', ',')}<br>PSA 10 pide 55/45 o mejor</div></div>
             <div><div class="soft">Dorso</div><div class="v">${d ? r1(Math.max(d.lr, d.tb)) : '—'}</div>${d ? `<div class="tiny">izq-der ${r1(d.lr)} · arriba-abajo ${r1(d.tb)}</div>` : ''}<div class="tiny">PSA 10 pide 75/25 o mejor</div></div>
           </div>
-          <p class="tiny" style="margin-top:8px">${general ? '📏 Medido directo en tu foto: cada canto y dónde termina cada franja, igual para cualquier carta.' + (c.sides.front.confirmada ? ' Coincide con el calco de su imagen oficial ✓' : '') : c.sides.front.metodo === 'oficial' ? '🖼️ El borde de esta carta engaña a la medida general (textura o dibujo hasta el filo): lo medí calcando su imagen oficial, filo por filo.' : '⚠️ Medida aproximada: elige la carta arriba para confirmarla con su imagen oficial.'}</p>
+          <p class="tiny" style="margin-top:8px">${general ? (c.sides.front.metodo === 'lado' ? '📏 Medido directo en tu foto, lado por lado entero: así los brillos del borde no me engañan.' : '📏 Medido directo en tu foto: cada canto y dónde termina cada franja, igual para cualquier carta.') + (c.sides.front.confirmada ? ' Lo confirmé con una segunda medida ✓' : '') : c.sides.front.metodo === 'oficial' ? '🖼️ El borde de esta carta engaña a la medida general (textura o dibujo hasta el filo): lo medí calcando su imagen oficial, filo por filo.' : '⚠️ Medida aproximada: elige la carta arriba para confirmarla con su imagen oficial.'}</p>
         </div>
       </div>
 

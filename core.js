@@ -1072,6 +1072,112 @@ function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0, igual = f
   return { frame, widths, spread, support, pxPer, pts, outerRate, dudosos, seguro: !dudosos.length, coherente, corregidos };
 }
 
+// Medida "por lado entero" (frente): en bordes con brillos (holo, glitter, textura) cada línea suelta
+// ve saltos falsos por todas partes, pero el fin del borde es una RECTA que cruza el lado entero.
+// Se alinean ~80 líneas a su propio canto y se promedia la fuerza del salto: los brillos (al azar) se
+// borran y queda el fin del borde. Después se eligen, entre los saltos fuertes de cada lado, los que
+// cumplen la regla física del frente (el borde mide lo mismo en mm a los 4 lados: izq+der = arr+abj).
+function medirAgregado(d, sw, sh, pts, ventana = 1.2) {
+  const Hm = homography([[0, 0], [W, 0], [W, H], [0, H]], pts);
+  const map = (u, v) => { const den = Hm[6] * u + Hm[7] * v + 1; return [(Hm[0] * u + Hm[1] * v + Hm[2]) / den, (Hm[3] * u + Hm[4] * v + Hm[5]) / den]; };
+  const bil = (x, y) => {
+    x = Math.max(0, Math.min(sw - 1.001, x - 0.5)); y = Math.max(0, Math.min(sh - 1.001, y - 0.5));
+    const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = (y0 * sw + x0) * 4, j = i + sw * 4, o = [0, 0, 0];
+    for (let c = 0; c < 3; c++) o[c] = (d[i + c] * (1 - fx) + d[i + 4 + c] * fx) * (1 - fy) + (d[j + c] * (1 - fx) + d[j + 4 + c] * fx) * fy;
+    return o;
+  };
+  const pxPer = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]) / W;
+  const st = 0.25, n0 = -8, n1 = 62, N = Math.round((n1 - n0) / st);
+  const half = Math.max(3, Math.round(Math.max(ventana, 1.2 / pxPer) / st));
+  const kOf = n => Math.round((n - n0) / st);
+  const sides = {
+    iL: { span: H, at: (n, t) => map(n, t) }, iR: { span: H, at: (n, t) => map(W - n, t) },
+    iT: { span: W, at: (n, t) => map(t, n) }, iB: { span: W, at: (n, t) => map(t, H - n) },
+  };
+  const res = {};
+  for (const [key, S] of Object.entries(sides)) {
+    const L = 80, lineas = [];
+    for (let j = 0; j < L; j++) {
+      const t = S.span * (0.12 + 0.76 * j / (L - 1)), prof = [];
+      for (let k = 0; k <= N; k++) { const [x, y] = S.at(n0 + k * st, t); prof.push(bil(x, y)); }
+      const g = new Float32Array(prof.length);
+      for (let k = half; k < prof.length - half; k++) {
+        let s = 0;
+        for (let c = 0; c < 3; c++) { let a = 0, b = 0; for (let q = 1; q <= half; q++) { a += prof[k - q][c]; b += prof[k + q][c]; } s += Math.abs(a - b) / half; }
+        g[k] = s;
+      }
+      let bk = -1, bv = 0;
+      for (let k = kOf(-6); k <= kOf(6); k++) if (g[k] > bv) { bv = g[k]; bk = k; }
+      lineas.push({ t, prof, g, bk: bv >= 25 ? bk : -1 });
+    }
+    // canto: recta (en función de t) por los cantos de cada línea, sin los que se salen
+    let usa = lineas.filter(l => l.bk >= 0);
+    if (usa.length < L * 0.4) return null;
+    let a = 0, b = kOf(0);
+    for (let it = 0; it < 4; it++) {
+      const mt = usa.reduce((s, l) => s + l.t, 0) / usa.length, mk = usa.reduce((s, l) => s + l.bk, 0) / usa.length;
+      let sxx = 0, sxy = 0; for (const l of usa) { sxx += (l.t - mt) ** 2; sxy += (l.t - mt) * (l.bk - mk); }
+      a = sxx ? sxy / sxx : 0; b = mk - a * mt;
+      const r = usa.map(l => Math.abs(l.bk - (a * l.t + b))), lim = Math.max(2 / st * 0.5, 2.5 * [...r].sort((p, q) => p - q)[r.length >> 1]);
+      const nu = usa.filter((l, i) => r[i] <= lim);
+      if (nu.length < L * 0.3 || nu.length === usa.length) break;
+      usa = nu;
+    }
+    const M = kOf(54) - kOf(0), agg = new Float32Array(M), parecido = new Float32Array(M);
+    const cantoK = lineas.map(l => Math.round(a * l.t + b));
+    for (let m = 0; m < M; m++) {
+      const v = lineas.map((l, i) => l.g[cantoK[i] + m] || 0).sort((p, q) => p - q);
+      const lo = Math.floor(v.length * 0.2), hi = Math.ceil(v.length * 0.8);
+      let s = 0; for (let i = lo; i < hi; i++) s += v[i];
+      agg[m] = s / (hi - lo);
+    }
+    // ¿después del salto vuelve el color del borde? (texto o línea fina dentro del borde, como el ©)
+    const medio = (l, k0, k1) => { const o = [0, 0, 0]; let n = 0; for (let k = Math.max(0, k0); k <= Math.min(l.prof.length - 1, k1); k++) { o[0] += l.prof[k][0]; o[1] += l.prof[k][1]; o[2] += l.prof[k][2]; n++; } return n ? o.map(x => x / n) : null; };
+    const colB = lineas.map((l, i) => medio(l, cantoK[i] + Math.round(1.5 / st), cantoK[i] + Math.round(4 / st)));
+    const vuelveBorde = m => {
+      let si = 0, n = 0;
+      lineas.forEach((l, i) => { const c = medio(l, cantoK[i] + m + Math.round(3 / st), cantoK[i] + m + Math.round(9 / st)), cb = colB[i]; if (!c || !cb) return; n++; if (Math.abs(c[0] - cb[0]) + Math.abs(c[1] - cb[1]) + Math.abs(c[2] - cb[2]) < 40) si++; });
+      return n ? si / n : 0;
+    };
+    let mx = 0; for (let m = Math.round(5 / st); m < M - 1; m++) mx = Math.max(mx, agg[m]);
+    const cands = [];
+    for (let m = Math.round(5 / st); m < M - 1; m++) {
+      if (agg[m] < agg[m - 1] || agg[m] <= agg[m + 1] || agg[m] < mx * 0.4) continue;
+      const den = agg[m - 1] - 2 * agg[m] + agg[m + 1], off = den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (agg[m - 1] - agg[m + 1]) / den)) : 0;
+      const vb = vuelveBorde(m);
+      cands.push({ w: (m + off) * st, v: agg[m] / mx, texto: vb > 0.5 });
+    }
+    const buenos = cands.filter(c => !c.texto);
+    res[key] = (buenos.length ? buenos : cands).sort((p, q) => q.v - p.v).slice(0, 5);
+    if (!res[key].length) return null;
+  }
+  // combinación más fuerte que cumpla izq+der = arr+abj (en mm; 1 px normalizado ≈ 0,105 mm)
+  let mejor = null, mejorCualquiera = null;
+  for (const l of res.iL) for (const r of res.iR) for (const t of res.iT) for (const b of res.iB) {
+    // cuanto más exacto cuadre, mejor: un salto algo más débil que cuadra justo le gana a uno más
+    // fuerte que apenas cuadra (en la carta real la diferencia es ~0,2 mm)
+    const desf = Math.abs(l.w + r.w - t.w - b.w) * 0.105, fuerza = l.v + r.v + t.v + b.v - desf;
+    const o = { w: { iL: l.w, iR: r.w, iT: t.w, iB: b.w }, desf, fuerza };
+    if (desf <= 0.6 && (!mejor || fuerza > mejor.fuerza)) mejor = o;
+    if (!mejorCualquiera || fuerza > mejorCualquiera.fuerza) mejorCualquiera = o;
+  }
+  const el = mejor || mejorCualquiera, w = el.w;
+  const frame = { iL: +(w.iL / W * 100).toFixed(2), iR: +(w.iR / W * 100).toFixed(2), iT: +(w.iT / H * 100).toFixed(2), iB: +(w.iB / H * 100).toFixed(2) };
+  // segura si los 4 saltos elegidos son los más fuertes de su lado (o casi) y cuadra
+  const fuerte = ['iL', 'iR', 'iT', 'iB'].every(k => res[k].find(c => c.w === w[k]).v >= 0.75);
+  return { frame, coherente: !!mejor, fuerza: el.fuerza, seguro: !!mejor && fuerte, cands: res };
+}
+
+// Lado entero con dos ventanas (fina y ancha): solo es segura si las dos dan lo mismo (±1,5 puntos).
+// Conviene pasarle el recorte ya corregido por measureCentering (el canto real).
+function medirLadoEntero(d, sw, sh, pts) {
+  const a = medirAgregado(d, sw, sh, pts, 1.2), b = medirAgregado(d, sw, sh, pts, 2.5);
+  if (!a || !b) return null;
+  const r = (p, q) => p / (p + q) * 100;
+  const dif = Math.max(Math.abs(r(a.frame.iL, a.frame.iR) - r(b.frame.iL, b.frame.iR)), Math.abs(r(a.frame.iT, a.frame.iB) - r(b.frame.iT, b.frame.iB)));
+  return { frame: a.frame, seguro: a.seguro && b.seguro && dif <= 1.5, coherente: a.coherente, dif };
+}
+
 // ---------- Puntuación ----------
 
 function centeringPct(a, b) {
