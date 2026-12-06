@@ -114,7 +114,8 @@ if (typeof document !== 'undefined') {
     const c = makeCard(`Carta ${cards.length + 1}`);
     cards.push(c); curId = c.id; save();
     $('buscar').value = ''; setSug('');
-    go('escanear'); goStep(2);
+    // primero se elige la carta (o se salta): con la carta conocida la medida no depende de adivinarla
+    volverA = 2; go('escanear'); goStep(1);
   }
 
   function openCard(id) {
@@ -316,6 +317,7 @@ if (typeof document !== 'undefined') {
     processSide();
     const c = cur(), ent = c && c.sides[side];
     if (side === 'front' && c && !c.identManual) reconocer(c);
+    else if (side === 'front' && c && c.ident) { recordarCarta(c); Promise.resolve(loadRef(c)).then(() => rehacerFrente(c)).catch(() => {}); }
     const forma = found ? cardShape(pts) : null;
     const estirada = !!(forma && forma.ratioErr > 0.04);
     const limpio = found && !estirada && ent && !ent.quality.issues.length && ent.frameAuto && ent.frameSeguro;
@@ -423,7 +425,7 @@ if (typeof document !== 'undefined') {
     if (s === side) writeSliders(frame);
     const res = analyze(base, pxFrame(frame), ref, mesa);
     c.sides[s] = { res, quality: qualityCheck(base, ref), frame, frameAuto: !!(auto && auto.fino),
-      frameSeguro: !!(auto && auto.fino && auto.seguro), frameDudosos: auto && auto.dudosos || [], mesa,
+      frameSeguro: !!(auto && auto.fino && auto.seguro), confirmada: !!(auto && auto.confirmada), frameDudosos: auto && auto.dudosos || [], mesa, metodo: auto && auto.metodo || 'aprox',
       dibujo: auto && auto.dibujo ? { dx: +auto.dibujo.dx.toFixed(2), dy: +auto.dibujo.dy.toFixed(2), sx: auto.dibujo.sx, sy: auto.dibujo.sy, score: +auto.dibujo.score.toFixed(3) } : null,
       marks: defectMap(base, res, pxFrame(frame), ref, mesa), thumb: miniatura(base) };
     baseMem[c.id + ':' + s] = base;
@@ -435,26 +437,53 @@ if (typeof document !== 'undefined') {
   // idea; 2) measureCentering lo mide en la foto original con precisión de fracción de píxel. Si la
   // primera idea falla, se usa como guía dónde está el borde interior en la imagen oficial de esa carta
   // (con más tolerancia, porque cada impresión está corrida distinto) y, en último caso, el típico.
+  // Diferencia (en puntos de centrado, p. ej. 54 vs 56 = 2) entre dos medidas, en el peor eje.
+  function difCentrado(a, b) {
+    const r = (p, q) => p / (p + q) * 100;
+    return Math.max(Math.abs(r(a.iL, a.iR) - r(b.iL, b.iR)), Math.abs(r(a.iT, a.iB) - r(b.iT, b.iB)));
+  }
   function autoFrame(c, s, data, sw, sh, quad, base) {
     // Con la imagen oficial: el dibujo mide siempre lo mismo y al imprimirse solo se corre. Cuánto se
     // corrió respecto a la oficial dice el grosor de cada franja, aunque el borde se confunda con el
     // dibujo (arte completo, plateadas, holo). El canto visible solo afina si coincide.
     const ro = s === 'front' ? refOf(c) : null;
+    // 0) medida GENERAL, igual para cualquier carta: en la foto original se busca cada canto y dónde
+    // termina cada franja de color, por separado. Si queda segura, es la que vale; la imagen oficial
+    // solo se usa cuando hace falta (arte completo, borde que se confunde con el dibujo, foto dudosa).
+    // Se mide desde dos puntos de partida distintos: si las dos medidas no coinciden, el borde de esta
+    // carta engaña al método general (bordes con textura, holo, arte completo) y no se usa.
+    let gen = null;
+    if (s === 'front') {
+      const g0 = detectFrame(base), ms = [];
+      for (const [guess, tol] of [[g0, 2], [FRAME_FALLBACK, 3.5]]) {
+        if (!guess) continue;
+        const m = measureCentering(data, sw, sh, quad, guess, tol);
+        if (m && m.seguro && Object.values(m.frame).every(v => v > 0.8 && v < 20)) ms.push(m);
+      }
+      const estable = ms.length === 2 && difCentrado(ms[0].frame, ms[1].frame) <= 1;
+      if (ms.length) gen = { frame: ms[0].frame, fino: true, seguro: estable, dudosos: estable ? [] : ['centrado'], pts: ms[0].pts, metodo: 'general', estable };
+      if (gen && estable && !(ro && ro.frameFino && ro.base)) return gen;
+    }
     if (ro && ro.frameFino && ro.base) {
       // 1) calcar el dibujo oficial por zonas (corrige recortes torcidos o comidos) y buscar el canto
       const reg = artRegister(base, ro.base, data, sw, sh, quad);
       if (reg && reg.n >= 10 && reg.score >= 0.5) {
         const k = cantoPorDibujo(data, sw, sh, reg.aFoto);
         const rf = ro.frameFino;
-        const frame = { iL: rf.iL - k.x.e / W * 100, iR: rf.iR + k.x.e / W * 100, iT: rf.iT - k.y.e / H * 100, iB: rf.iB + k.y.e / H * 100 };
+        // cada canto por separado (k.x.a / k.x.b): la carta real puede medir 1–3 px distinto de la oficial
+        const ax = k.x.a ?? k.x.e, bx = k.x.b ?? k.x.e, ay = k.y.a ?? k.y.e, by = k.y.b ?? k.y.e;
+        const frame = { iL: rf.iL - ax / W * 100, iR: rf.iR + bx / W * 100, iT: rf.iT - ay / H * 100, iB: rf.iB + by / H * 100 };
         const bien = k.x.fuerza >= 12 && k.y.fuerza >= 12 && Object.values(frame).every(v => v > 0.3 && v < 20);
         if (bien) {
           for (const kk in frame) frame[kk] = +frame[kk].toFixed(2);
-          const pts = [[k.x.e, k.y.e], [W + k.x.e, k.y.e], [W + k.x.e, H + k.y.e], [k.x.e, H + k.y.e]].map(([u, v]) => reg.aFoto(u, v));
+          const pts = [[ax, ay], [W + bx, ay], [W + bx, H + by], [ax, H + by]].map(([u, v]) => reg.aFoto(u, v));
           const seguro = reg.score >= 0.55 && k.x.claro >= 8 && k.y.claro >= 8;
-          return { frame, fino: true, seguro, dudosos: [], pts, dibujo: { dx: -k.x.e, dy: -k.y.e, sx: 1, sy: 1, score: reg.score, zonas: reg.n } };
+          // la general manda si es estable y coincide con el calco oficial (±1,5 puntos)
+          if (gen && gen.estable && difCentrado(gen.frame, frame) <= 1.5) return { ...gen, confirmada: true };
+          return { frame, fino: true, seguro, dudosos: [], pts, metodo: 'oficial', dibujo: { dx: -k.x.e, dy: -k.y.e, sx: 1, sy: 1, score: reg.score, zonas: reg.n } };
         }
       }
+      if (gen && gen.estable) return gen;
       // 2) si no se pudo calcar: comparar el dibujo entero (corrimiento y tamaño)
       const warpDe = q => new Uint8ClampedArray(warpImage(data, sw, sh, q));
       const m0 = measureCentering(data, sw, sh, quad, ro.frameFino, 3.5);
@@ -505,6 +534,7 @@ if (typeof document !== 'undefined') {
         }
       }
     }
+    if (gen) return gen;                                   // general sin confirmar: queda como dudosa
     const tries = [];
     const g = detectFrame(base);
     if (g) tries.push([g, 2]);
@@ -542,7 +572,8 @@ if (typeof document !== 'undefined') {
     // el frente se mide con la imagen oficial: mientras se reconoce la carta no se muestra una
     // medición provisional (era la que se veía "corrida" si se avanzaba antes de tiempo)
     const ie = identEstado[c.id];
-    if (side === 'front' && !c.ident && (!ie || ie.st === 'buscando')) {
+    const general = c.sides.front && c.sides.front.metodo === 'general' && c.sides.front.frameSeguro;
+    if (side === 'front' && !c.ident && !general && (!ie || ie.st === 'buscando')) {
       wctx.putImageData(img, 0, 0); interiorVisto = null;
       $('centTxt').innerHTML = 'Reconociendo tu carta para medir sus franjas con su imagen oficial… 🔎';
       return;
@@ -1061,6 +1092,7 @@ if (typeof document !== 'undefined') {
     goStep(volverA || 2);
   }
 
+  if ($('saltarCarta')) $('saltarCarta').onclick = () => { found = []; setSug(''); $('buscar').value = ''; goStep(volverA || 2); };
   $('buscar').addEventListener('input', e => {
     clearTimeout(searchTimer);
     const term = e.target.value;
@@ -1595,38 +1627,99 @@ if (typeof document !== 'undefined') {
     box.querySelectorAll('.mk, .legend li').forEach(el => el.onclick = () => { const i = +el.dataset.i; diagSel = diagSel === i ? -1 : i; redraw(); });
   }
 
+  // Todas las fotos guardadas de la misma carta (mismo id oficial).
+  function revisiones(c) {
+    const vacio = { combinado: false, html: '', sides: c.sides, n: 1 };
+    if (!c.ident) return vacio;
+    // solo fotos medidas con la versión actual (las de antes usaban otra medida y no se mezclan)
+    const todas = cards.filter(x => x.ident && x.ident.id === c.ident.id && x.sides.front && x.sides.front.res && x.sides.front.metodo);
+    if (todas.length < 2) return vacio;
+    const cF = x => Math.max(x.sides.front.res.lr, x.sides.front.res.tb);
+    const lrs = todas.map(x => x.sides.front.res.lr), tbs = todas.map(x => x.sides.front.res.tb);
+    const abre = a => Math.max(...a) - Math.min(...a);
+    // Hasta 2,5 puntos de diferencia es la misma copia fotografiada otra vez; más, son copias distintas.
+    const misma = abre(lrs) <= 2.5 && abre(tbs) <= 2.5;
+    const med = a => a.reduce((s, v) => s + v, 0) / a.length;
+    const r1 = x => `${x.toFixed(1)}/${(100 - x).toFixed(1)}`;
+    const conDorso = todas.filter(x => x.sides.back && x.sides.back.res);
+    let sides = c.sides;
+    if (misma) {
+      const front = { ...c.sides.front, res: { ...c.sides.front.res, lr: med(lrs), tb: med(tbs) } };
+      let back = c.sides.back;
+      if (conDorso.length) {
+        const base = back || conDorso[conDorso.length - 1].sides.back;
+        back = { ...base, res: { ...base.res, lr: med(conDorso.map(x => x.sides.back.res.lr)), tb: med(conDorso.map(x => x.sides.back.res.tb)) } };
+      }
+      sides = { front, back };
+    }
+    const mejor = todas.reduce((m, x) => cF(x) < cF(m) ? x : m, todas[0]);
+    const filas = todas.map(x => {
+      const pp = gradePSA(x.sides.back ? x.sides : { front: x.sides.front, back: { res: { ...x.sides.front.res, lr: 50, tb: 50 } } });
+      return `<tr${x.id === c.id ? ' style="font-weight:700"' : ''}><td>${esc(x.fecha.slice(5))}${x.id === c.id ? ' (esta)' : ''}</td><td>${r1(cF(x))}</td><td>${x.sides.back && x.sides.back.res ? r1(Math.max(x.sides.back.res.lr, x.sides.back.res.tb)) : '—'}</td><td>${pp && pp.techo ? 'PSA ' + pp.techo : 'menos de 9'}${!misma && x.id === mejor.id ? ' ⭐' : ''}</td></tr>`;
+    }).join('');
+    const pie = misma
+      ? `<p class="tiny">Miden casi igual, así que son fotos de la <strong>misma carta</strong>: uso el promedio (frente ${r1(Math.max(med(lrs), med(tbs)))}) para tu nota. Así no importa cuál foto salió un poquito mejor o peor.</p>`
+      : `<p class="tiny">Miden muy distinto, así que parecen <strong>copias distintas</strong> de la carta. La mejor centrada es la del ⭐ (${esc(mejor.fecha.slice(5))}): esa es la que mandaría.</p>`;
+    const html = `<div class="box"><h3>Tus fotos de esta carta (${todas.length})</h3>
+      <table class="ptabla"><tr><th>Foto</th><th>Frente</th><th>Dorso</th><th>Nota</th></tr>${filas}</table>${pie}</div>`;
+    return { combinado: misma, html, sides, n: todas.length };
+  }
+
   function renderResult() {
     const c = cur(), out = $('resultado');
     if (!c || !c.sides.front) { out.innerHTML = '<div class="box"><p>Falta la foto del frente.</p></div>'; return; }
     const issues = [];
     ['front', 'back'].forEach(k => { const s = c.sides[k]; if (s) s.quality.issues.forEach(i => issues.push((k === 'front' ? 'Frente: ' : 'Dorso: ') + i.msg)); });
-    const p = gradePSA(c.sides), b = gradeBGS(c.sides), k = gradeCGC(c.sides);
-    const rec = recomendacion(p, b, k);
-    const ap = approxScore(c.sides);
-    const t = { enviar: 'ok', dudosa: 'mid', no: 'bad', falta: 'mid' }[rec.estado];
-    const f = c.sides.front.res, d = c.sides.back ? c.sides.back.res : null;
+    // Varias fotos de la misma carta: si miden casi igual son la MISMA copia y se promedian (más
+    // fotos = medida más segura); si difieren mucho son copias distintas y se dice cuál mandar.
+    const rev = revisiones(c);
+    const sidesUsar = rev.combinado ? rev.sides : c.sides;
+    // Sin dorso: nota provisional "si el dorso sale bien" (el dorso casi nunca limita: PSA 10 pide 75/25).
+    const sidesProv = sidesUsar.back ? sidesUsar : { front: sidesUsar.front, back: { res: { ...sidesUsar.front.res, lr: 50, tb: 50 } } };
+    const sinDorsoAun = !sidesUsar.back;
+    const p = gradePSA(sidesProv), b = gradeBGS(sidesProv), k = gradeCGC(sidesProv);
+    const rec0 = sinDorsoAun ? recomendacion(gradePSA(sidesUsar), gradeBGS(sidesUsar), gradeCGC(sidesUsar)) : recomendacion(p, b, k);
+    const ap = approxScore(sidesUsar);
+    const f = sidesUsar.front.res, d = sidesUsar.back ? sidesUsar.back.res : null;
+    // Margen de la medida: entre fotos distintas de la misma carta el centrado varía ~±0,6 puntos.
+    const MARGEN = rev.combinado ? 0.6 : 1.0;
+    const centF0 = Math.max(f.lr, f.tb);
+    const limite = centF0 > 55 - MARGEN && centF0 <= 55 + MARGEN;
+    let rec = rec0;
+    if (!sinDorsoAun && limite && (rec.estado === 'enviar' || rec.estado === 'dudosa')) {
+      rec = { estado: 'limite', titulo: 'En el límite del 10 en PSA',
+        pasos: [`El centrado del frente (${centF0.toFixed(1)}/${(100 - centF0).toFixed(1)}) está justo en la raya de PSA 10 (55/45): puede salir 10 o 9.`,
+          'Mándala si un 9 también te sirve; si solo te vale un 10, busca otra copia mejor centrada.', ...rec0.pasos.slice(1)] };
+    }
+    const t = { enviar: 'ok', dudosa: 'mid', no: 'bad', falta: 'mid', limite: 'mid' }[rec.estado];
     const defs = [];
     ['front', 'back'].forEach(kk => { const s = c.sides[kk]; if (s) defects(s.res).forEach(x => defs.push({ lado: kk === 'front' ? 'Frente' : 'Dorso', ...x })); });
 
     // ----- veredicto claro: ¿la mando o no? -----
     const ie = identEstado[c.id];
-    const reconociendo = !c.ident && ie && ie.st === 'buscando';
-    const sinCarta = !c.ident && !reconociendo;
+    // con la medida general la nota no depende de saber la carta; con la oficial, sí
+    const general = c.sides.front.metodo === 'general' && c.sides.front.frameSeguro;
+    const reconociendo = !general && !c.ident && ie && ie.st === 'buscando';
+    const sinCarta = !general && !c.ident && !reconociendo;
     const notaDe = g => g.techo === null ? 'menos de 9' : (g.etiqueta || String(g.techo));
+    const notaLinea = sinDorsoAun
+      ? `<p>Si el dorso sale bien centrado: <strong>PSA ${esc(notaDe(p))} · BGS ${esc(notaDe(b))} · CGC ${esc(notaDe(k))}</strong>. <span class="soft">Súbelo para la nota final.</span></p>`
+      : `<p>Nota que espero: <strong>PSA ${esc(notaDe(p))} · BGS ${esc(notaDe(b))} · CGC ${esc(notaDe(k))}</strong> <span class="soft">(general ${ap.nota.toFixed(1)}, entre ${ap.rango[0].toFixed(1)} y ${ap.rango[1].toFixed(1)})</span></p>`;
     const partes = Object.entries(ap.partes).filter(([, v]) => v != null).sort((x, y) => x[1] - y[1]);
     const nomParte = { centrado: 'el centrado', esquinas: 'las esquinas', bordes: 'los bordes', superficie: 'la superficie' };
     const peor = partes[0];
     const centF = Math.max(f.lr, f.tb), centD = d ? Math.max(d.lr, d.tb) : null;
     const avisos = [];
     const r1 = x => `${x.toFixed(1)}/${(100 - x).toFixed(1)}`;
-    if (centF > 55) avisos.push(`El centrado del frente es ${r1(centF)}: pasa el límite de PSA 10 (55/45)${centF < 56.5 ? ' por muy poco' : ''}. Por eso no la veo como 10 en PSA.`);
-    else if (centF >= 53.5) avisos.push(`El centrado del frente es ${r1(centF)}: entra en PSA 10 (55/45), pero muy justo.`);
+    if (limite) avisos.push(`El centrado del frente es ${r1(centF)} (±${MARGEN.toFixed(1).replace('.', ',')}): está justo en la raya de PSA 10 (55/45). Fotos distintas de la misma carta pueden variar hasta un punto; el gradeador también la ve en el límite.`);
+    else if (centF > 55) avisos.push(`El centrado del frente es ${r1(centF)}: pasa el límite de PSA 10 (55/45). Por eso no la veo como 10 en PSA.`);
+    else if (centF >= 53.5) avisos.push(`El centrado del frente es ${r1(centF)}: entra en PSA 10 (55/45), pero justo.`);
     if (centD != null && centD > 75) avisos.push(`El centrado del dorso es ${r1(centD)}: pasa el límite de PSA 10 (75/25).`);
     const marcas = ['front', 'back'].flatMap(kk => (c.sides[kk] && c.sides[kk].marks) || []).filter(x => !/Centrado/.test(x.tipo || ''));
     const malos = marcas.filter(x => x.sev === 'bad'), leves = marcas.filter(x => x.sev !== 'bad');
     if (malos.length) avisos.push(`${malos.length} detalle${malos.length > 1 ? 's' : ''} que baja${malos.length > 1 ? 'n' : ''} la nota (mira “Dónde están los detalles”).`);
     if (leves.length) avisos.push(`${leves.length} detalle${leves.length > 1 ? 's' : ''} leve${leves.length > 1 ? 's' : ''} por confirmar: míralo${leves.length > 1 ? 's' : ''} tú con una lámpara de lado.`);
-    const decision = { enviar: ['ok', '✅ Sí, la mandaría a gradear'], dudosa: ['mid', '🤔 Solo si te conviene un 9'], no: ['bad', '❌ No la mandaría'], falta: ['mid', '📷 Falta una foto'] }[rec.estado];
+    const decision = { enviar: ['ok', '✅ Sí, la mandaría a gradear'], dudosa: ['mid', '🤔 Solo si te conviene un 9'], no: ['bad', '❌ No la mandaría'], falta: ['mid', '📷 Falta la foto del dorso'], limite: ['mid', '⚖️ En el límite: puede salir 10 o 9'] }[rec.estado];
     const veredicto = reconociendo
       ? `<div class="box veredicto mid"><h3>Mi recomendación</h3><p><strong>Todavía estoy reconociendo tu carta…</strong> En unos segundos te doy la nota final: sin saber cuál es no puedo medir sus franjas con precisión.</p></div>`
       : sinCarta
@@ -1634,8 +1727,9 @@ if (typeof document !== 'undefined') {
         : `<div class="box veredicto ${decision[0]}">
             <h3>Mi recomendación</h3>
             <div class="decision" style="color:${toneColor(decision[0])}">${decision[1]}</div>
-            <p>Nota que espero: <strong>PSA ${esc(notaDe(p))} · BGS ${esc(notaDe(b))} · CGC ${esc(notaDe(k))}</strong> <span class="soft">(general ${ap.nota.toFixed(1)}, entre ${ap.rango[0].toFixed(1)} y ${ap.rango[1].toFixed(1)})</span></p>
-            ${centF > 55 || (centD != null && centD > 75) ? `<p>Lo que la deja sin 10: <strong>el centrado${centF > 55 ? ' del frente' : ' del dorso'}</strong>.</p>`
+            ${notaLinea}
+            ${rev.combinado ? `<p class="tiny">✓ Medida con tus ${rev.n} fotos de esta carta (promedio): más fotos, más segura.</p>` : ''}
+            ${rec.estado === 'limite' ? `<p>Lo que decide entre 10 y 9: <strong>el centrado del frente</strong>.</p>` : centF > 55 || (centD != null && centD > 75) ? `<p>Lo que la deja sin 10: <strong>el centrado${centF > 55 ? ' del frente' : ' del dorso'}</strong>.</p>`
               : peor && peor[1] < 9.95 ? `<p>Lo que más le baja la nota: <strong>${nomParte[peor[0]] || peor[0]} (${peor[1].toFixed(1)})</strong>.</p>` : '<p>No vi nada que le baje la nota.</p>'}
             ${avisos.length ? `<ul class="avisos">${avisos.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
             <p class="tiny">Es lo que se ve en tus fotos. Los rayones finos de la superficie no salen en foto: revísala con luz de lado antes de mandarla.</p>
@@ -1656,6 +1750,8 @@ if (typeof document !== 'undefined') {
 
       ${veredicto}
 
+      ${rev.html}
+
       ${colBox(c)}
 
       <div class="box" id="precioBox"></div>
@@ -1667,6 +1763,7 @@ if (typeof document !== 'undefined') {
 
       <h3 style="margin:4px 4px 10px">Lo que podría sacar en cada empresa</h3>
       <div class="cos" style="margin-bottom:14px">${coTile('PSA', p)}${coTile('BGS', b)}${coTile('CGC', k)}</div>
+      ${sinDorsoAun ? '<p class="tiny" style="margin:-6px 4px 14px">Provisional: supone que el dorso sale bien centrado. Súbelo para confirmarlo.</p>' : ''}
 
       <div class="grid2">
         <div class="box">
@@ -1679,9 +1776,10 @@ if (typeof document !== 'undefined') {
         <div class="box">
           <h3 style="margin-bottom:10px">Centrado</h3>
           <div class="cent">
-            <div><div class="soft">Frente</div><div class="v">${r1(Math.max(f.lr, f.tb))}</div><div class="tiny">izq-der ${r1(f.lr)} · arriba-abajo ${r1(f.tb)}<br>PSA 10 pide 55/45 o mejor</div></div>
+            <div><div class="soft">Frente</div><div class="v">${r1(Math.max(f.lr, f.tb))}</div><div class="tiny">izq-der ${r1(f.lr)} · arriba-abajo ${r1(f.tb)} · margen ±${MARGEN.toFixed(1).replace('.', ',')}<br>PSA 10 pide 55/45 o mejor</div></div>
             <div><div class="soft">Dorso</div><div class="v">${d ? r1(Math.max(d.lr, d.tb)) : '—'}</div>${d ? `<div class="tiny">izq-der ${r1(d.lr)} · arriba-abajo ${r1(d.tb)}</div>` : ''}<div class="tiny">PSA 10 pide 75/25 o mejor</div></div>
           </div>
+          <p class="tiny" style="margin-top:8px">${general ? '📏 Medido directo en tu foto: cada canto y dónde termina cada franja, igual para cualquier carta.' + (c.sides.front.confirmada ? ' Coincide con el calco de su imagen oficial ✓' : '') : c.sides.front.metodo === 'oficial' ? '🖼️ El borde de esta carta engaña a la medida general (textura o dibujo hasta el filo): lo medí calcando su imagen oficial, filo por filo.' : '⚠️ Medida aproximada: elige la carta arriba para confirmarla con su imagen oficial.'}</p>
         </div>
       </div>
 
@@ -1791,7 +1889,7 @@ if (typeof document !== 'undefined') {
   $('tabInicio').onclick = () => go('inicio');
   $('tabCartas').onclick = () => go('cartas');
   $('verTodas').onclick = () => go('cartas');
-  $('atras').onclick = () => { if (step === 1) goStep(volverA || 2); else if (step === 3) goStep(2); else go('inicio'); };
+  $('atras').onclick = () => { const c0 = cur(); if (step === 1) { if (c0 && (c0.sides.front || c0.sides.back)) goStep(volverA || 2); else go('inicio'); } else if (step === 3) goStep(2); else go('inicio'); };
   $('capture').onclick = () => captureFrame(false);
   $('detect').onclick = () => { if (fz.width) { autoDetect(null, false); } };
   $('girar').onclick = () => {

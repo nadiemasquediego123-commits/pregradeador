@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;600;700;800;900&display=swap">
-<link rel="stylesheet" href="estilo.css?v=34">
+<link rel="stylesheet" href="estilo.css?v=35">
 <title>Pre-gradeador</title>
 </head>
 <body>
@@ -68,21 +68,22 @@
   <!-- ============ ESCANEAR ============ -->
   <section id="v-escanear" hidden>
     <div class="steps" id="steps">
-      <div data-s="2">Frente</div><div data-s="3">Dorso</div><div data-s="4">Resultado</div>
+      <div data-s="1">Carta</div><div data-s="2">Frente</div><div data-s="3">Dorso</div><div data-s="4">Resultado</div>
     </div>
 
     <div id="identBox" hidden></div>
 
-    <!-- Paso 1 (solo si no la reconocí o no es): elegir carta -->
+    <!-- Paso 1: elegir la carta antes de las fotos (o dejar que la app la reconozca) -->
     <div id="paso1">
       <div class="box">
-        <h2>¿Qué carta es?</h2>
-        <p class="soft" style="margin-bottom:12px">Escribe el nombre como sale en la carta y toca la tuya. Si sabes el número de abajo, agrégalo (ej.: <strong>Pikachu 44</strong>).</p>
+        <h2>¿Qué carta vas a revisar?</h2>
+        <p class="soft" style="margin-bottom:12px">Escribe el nombre como sale en la carta y toca la tuya. Si sabes el número de abajo, agrégalo (ej.: <strong>Pikachu 44</strong>). Así no la confundo con otra parecida y los precios son los de tu versión exacta.</p>
         <div class="search">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg>
           <input type="text" id="buscar" placeholder="Ej.: Charizard o Pikachu 44" enterkeyhint="search" autocomplete="off">
         </div>
         <div id="sugerencias" class="sugs"></div>
+        <button class="ghost" id="saltarCarta" style="display:block;margin:14px auto 0">No sé cuál es: reconócela tú con la foto ›</button>
       </div>
     </div>
 
@@ -183,7 +184,7 @@
   <button id="tabCartas"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="12" height="16" rx="2"/><path d="M7 3h11a2 2 0 0 1 2 2v13"/></svg>Mis cartas</button>
 </nav>
 
-<script src="core.js?v=34"></script>
-<script src="app.js?v=34"></script>
+<script src="core.js?v=35"></script>
+<script src="app.js?v=35"></script>
 </body>
 </html>

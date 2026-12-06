@@ -463,9 +463,35 @@ function cantoPorDibujo(data, sw, sh, aFoto, maxX = 24, maxY = 28) {
     let i0 = im, i1 = im;
     while (i0 > 0 && val(curva[i0 - 1]) >= val(m) * 0.97) i0--;
     while (i1 < curva.length - 1 && val(curva[i1 + 1]) >= val(m) * 0.97) i1++;
-    const e = (curva[i0][0] + curva[i1][0]) / 2;
-    const resto = curva.filter(c => Math.abs(c[0] - e) > 3.5).map(c => c[1]).sort((p, q) => q - p);
-    return { e, fuerza: m[1], claro: m[1] - (resto[0] || 0) };
+    const e0 = (curva[i0][0] + curva[i1][0]) / 2;
+    const resto = curva.filter(c => Math.abs(c[0] - e0) > 3.5).map(c => c[1]).sort((p, q) => q - p);
+    // afinado bajo el píxel: cada canto por separado, donde el cambio de color es más fuerte
+    // (pico del gradiente con ajuste de parábola). Medio píxel de error movía el centrado ~1 punto.
+    const fino = (pos) => {
+      const ds = [], gs = [];
+      for (let d = -4; d <= 4.0001; d += 0.25) {
+        const vals = [];
+        for (let k = 0; k < 24; k++) {
+          const t = (vertical ? H : W) * (0.12 + 0.76 * k / 23);
+          const p = vertical ? [muestra(pos + d + 1, t), muestra(pos + d - 1, t)] : [muestra(t, pos + d + 1), muestra(t, pos + d - 1)];
+          if (p[0] && p[1]) vals.push(dist(p[0], p[1]));
+        }
+        if (vals.length < 8) return null;
+        vals.sort((p, q) => p - q);
+        ds.push(d); gs.push(vals[vals.length >> 1]);
+      }
+      let j = 0; gs.forEach((g, i) => { if (g > gs[j]) j = i; });
+      if (j === 0 || j === gs.length - 1) return null;
+      const a = gs[j - 1], b = gs[j], c = gs[j + 1], den = a - 2 * b + c;
+      return pos + ds[j] + (den < 0 ? 0.25 * 0.5 * (a - c) / den : 0);
+    };
+    const fa = fino(e0), fb = fino(lado + e0);
+    const r2 = x => Math.round(x * 100) / 100;
+    // a y b: dónde está cada canto por separado (respecto al canto oficial). La carta real puede
+    // medir 1–3 px distinto que la imagen oficial; forzar el mismo tamaño repartía esa diferencia
+    // entre los dos lados y hacía ver la carta más centrada de lo que está.
+    const ok = fa !== null && fb !== null && Math.abs((fb - lado) - fa) < 6;
+    return { e: r2(e0), a: ok ? r2(fa) : null, b: ok ? r2(fb - lado) : null, fuerza: m[1], claro: m[1] - (resto[0] || 0) };
   };
   return { x: buscar(true, W, maxX), y: buscar(false, H, maxY) };
 }
