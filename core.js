@@ -902,6 +902,7 @@ function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0, igual = f
     }
     const kOf = n => Math.round((n - n0) / st);
     // saltos fuertes cerca del recorte en cada línea (posibles cantos), sin las rayas finas
+    const fuerzaDe = new Map();
     const cantos = perfiles.map(P => {
       if (!P) return [];
       const { prof, g } = P;
@@ -916,7 +917,11 @@ function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0, igual = f
       if (mxo >= 30) for (let k = lo; k <= hi; k++) {
         if (g[k] < mxo * 0.5 || g[k] < g[k - 1] || g[k] < g[k + 1] || raya(k)) continue;
         const a = g[k - 1], b = g[k], c = g[k + 1], den = a - 2 * b + c;
-        out.push(n0 + (k + (den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / den)) : 0)) * st);
+        const pos = n0 + (k + (den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / den)) : 0)) * st;
+        // diferencia de color franca entre afuera y adentro (el filo de una funda o un reflejo cambia poco)
+        const A = prom(k - rb, k - ra), B = prom(k + ra, k + rb);
+        fuerzaDe.set(pos, A && B ? Math.abs(A[0] - B[0]) + Math.abs(A[1] - B[1]) + Math.abs(A[2] - B[2]) : 0);
+        out.push(pos);
       }
       return out;
     });
@@ -926,10 +931,19 @@ function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0, igual = f
     {
       const todos = cantos.flat(), conAlgo = cantos.filter(c => c.length).length;
       let mejor = 0;
+      const grupos = [];
       for (const v of todos) {
-        const n = cantos.filter(c => c.some(u => Math.abs(u - v) <= 1.5)).length;
-        if (n > mejor || (n === mejor && v < canto)) { mejor = n; canto = v; }
+        let n = 0, f = 0;
+        for (const c of cantos) { let bu = null; for (const u of c) if (Math.abs(u - v) <= 1.5 && (bu == null || Math.abs(u - v) < Math.abs(bu - v))) bu = u; if (bu != null) { n++; f += fuerzaDe.get(bu) || 0; } }
+        grupos.push({ v, n, f: n ? f / n : 0 });
+        if (n > mejor) mejor = n;
       }
+      // entre las rectas que se repiten casi tanto como la que más, la de cambio de color más franco
+      // (el filo de una funda blanda o una raya de luz se repiten igual, pero cambian poco el color);
+      // a igualdad, la más externa
+      canto = null;
+      let fMax = -1;
+      for (const g of grupos) if (g.n >= mejor * 0.85 && (g.f > fMax * 1.15 || (g.f >= fMax / 1.15 && g.v < canto))) { if (g.f > fMax) fMax = g.f; canto = g.v; }
       if (mejor < Math.max(6, conAlgo * 0.4)) canto = null;
     }
     for (let j = 0; j < 40; j++) {
@@ -1164,7 +1178,19 @@ function medirAgregado(d, sw, sh, pts, ventana = 1.2) {
   const el = mejor || mejorCualquiera, w = el.w;
   const frame = { iL: +(w.iL / W * 100).toFixed(2), iR: +(w.iR / W * 100).toFixed(2), iT: +(w.iT / H * 100).toFixed(2), iB: +(w.iB / H * 100).toFixed(2) };
   // segura si los 4 saltos elegidos son los más fuertes de su lado (o casi) y cuadra
-  const fuerte = ['iL', 'iR', 'iT', 'iB'].every(k => res[k].find(c => c.w === w[k]).v >= 0.75);
+  // o, si cuadra muy justo (≤ 0,3 mm), el primer salto claro desde afuera (≥ 0,5): el fin del borde es
+  // el PRIMER salto; más adentro el dibujo puede tener líneas más fuertes
+  // textura en el borde (puntos holo, tramas): varios saltos casi igual de fuertes a pocos px del elegido
+  // → no se sabe cuál es el fin del borde
+  const textura = ['iL', 'iR', 'iT', 'iB'].some(k => {
+    const c = res[k].find(c => c.w === w[k]);
+    return res[k].some(o => Math.abs(o.w - c.w) > 1.5 && Math.abs(o.w - c.w) <= 5 && o.v >= c.v * 0.8);
+  });
+  const fuerte = !textura && ['iL', 'iR', 'iT', 'iB'].every(k => {
+    const c = res[k].find(c => c.w === w[k]);
+    if (c.v >= 0.75) return true;
+    return el.desf <= 0.3 && c.v >= 0.5 && !res[k].some(o => o.w < c.w - 1 && o.v >= 0.5);
+  });
   return { frame, coherente: !!mejor, fuerza: el.fuerza, seguro: !!mejor && fuerte, cands: res };
 }
 
@@ -1766,6 +1792,15 @@ function bestCardQuad(d, sw, sh, q, refSig) {
     }
   }
   if (pick && pick.pts) {
+    // cada lado a su recta más nítida (un lado torcido por una sombra en la esquina)
+    const pl = pulirLados(d, sw, sh, pick.pts);
+    if (pl !== pick.pts) pick = { ...pick, pts: pl, how: pick.how + '+pulido' };
+    // funda blanda: si el recuadro quedó en el filo del plástico, se pasa al canto de la carta
+    const sf = quitarFunda(d, sw, sh, pick.pts);
+    if (sf !== pick.pts) pick = { ...pick, pts: sf, how: pick.how + '+sinfunda' };
+    // un lado cortado en el borde del dibujo (sombra, mesa del color del borde): se completa
+    const cb = completarPorBorde(d, sw, sh, pick.pts);
+    if (cb !== pick.pts) pick = { ...pick, pts: cb, how: pick.how + '+borde' };
     // si no tiene la forma 63×88 de una carta, le falta un trozo (p. ej. el encabezado sobre la piel)
     const c = completarProporcion(d, sw, sh, pick.pts);
     if (c !== pick.pts) {
@@ -1775,6 +1810,189 @@ function bestCardQuad(d, sw, sh, q, refSig) {
     }
   }
   return pick || { pts: null, how: 'nada', score: 0 };
+}
+
+// Rectas largas cerca de cada lado del recuadro: por lado, ~60 líneas perpendiculares; en cada una los
+// saltos de color; después una votación (Hough) por rectas o = a + b·t (o = cuánto hacia adentro).
+// Devuelve, por lado, las rectas con apoyo de la mayoría de las líneas, con el color de afuera y de adentro.
+function rectasDelLado(d, sw, sh, pts, desde, hasta, giro = 0.02) {
+  const cx = pts.reduce((t, p) => t + p[0], 0) / 4, cy = pts.reduce((t, p) => t + p[1], 0) / 4;
+  const hgt = Math.max(Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]), Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]));
+  const at = (x, y) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= sw || y >= sh) return null; const i = (y * sw + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+  const o0 = Math.round(desde * hgt), o1 = Math.round(hasta * hgt), NL = 60, h2 = 2;
+  const lados = [];
+  for (let k = 0; k < 4; k++) {
+    const A = pts[k], B = pts[(k + 1) % 4], L = Math.hypot(B[0] - A[0], B[1] - A[1]);
+    let nx = -(B[1] - A[1]) / L, ny = (B[0] - A[0]) / L;            // normal hacia ADENTRO
+    if (((A[0] + B[0]) / 2 - cx) * nx + ((A[1] + B[1]) / 2 - cy) * ny > 0) { nx = -nx; ny = -ny; }
+    const lineas = [];
+    for (let j = 0; j < NL; j++) {
+      const t = 0.1 + 0.8 * j / (NL - 1), bx = A[0] + (B[0] - A[0]) * t, by = A[1] + (B[1] - A[1]) * t;
+      const prof = [];
+      for (let o = o0 - h2 - 1; o <= o1 + h2 + 1; o++) prof.push(at(bx + nx * o, by + ny * o));
+      lineas.push({ t, prof });
+    }
+    // votos: cada salto fuerte (máximo local) de cada línea vota por las rectas que pasan por él
+    const NB = Math.round(giro * 2000) + 1, bMax = giro * L, votos = new Map();
+    const sal = [];
+    lineas.forEach((ln, j) => {
+      const { prof } = ln, g = [];
+      for (let i = 0; i < prof.length; i++) {
+        if (i < h2 || i >= prof.length - h2 || !prof[i - h2] || !prof[i + h2]) { g.push(0); continue; }
+        let a = [0, 0, 0], b = [0, 0, 0], ok = true;
+        for (let q = 1; q <= h2; q++) { const P = prof[i - q], Q = prof[i + q]; if (!P || !Q) { ok = false; break; } for (let c = 0; c < 3; c++) { a[c] += P[c]; b[c] += Q[c]; } }
+        g.push(ok ? (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])) / h2 : 0);
+      }
+      ln.g = g;
+      for (let i = 1; i < g.length - 1; i++) if (g[i] >= 24 && g[i] >= g[i - 1] && g[i] > g[i + 1]) sal.push({ j, o: o0 - h2 - 1 + i, v: g[i] });
+    });
+    for (const s of sal) {
+      const tt = lineas[s.j].t - 0.5;
+      for (let bi = 0; bi < NB; bi++) {
+        const b = -bMax + 2 * bMax * bi / (NB - 1), a = Math.round(s.o - b * tt), key = bi * 100000 + (a + 50000);
+        const v = votos.get(key) || { n: new Set(), s: 0, a, b }; if (!v.n.has(s.j)) { v.n.add(s.j); v.s += s.v; } votos.set(key, v);
+      }
+    }
+    // rectas con apoyo (≥ 45 % de las líneas), sin repetir (separadas ≥ 3 px)
+    const cand = [...votos.values()].filter(v => v.n.size >= NL * 0.45).sort((x, y) => y.n.size - x.n.size || y.s - x.s);
+    const rectas = [];
+    for (const v of cand) if (!rectas.some(r => Math.abs(r.a - v.a) < 3)) rectas.push(v);
+    // afinar cada recta (media de los saltos cercanos) y medir colores a cada lado
+    const salida = rectas.slice(0, 8).map(v => {
+      const cerca = sal.filter(s => Math.abs(s.o - (v.a + v.b * (lineas[s.j].t - 0.5))) <= 1.5);
+      const mp = new Map(); for (const s of cerca) if (!mp.has(s.j) || mp.get(s.j).v < s.v) mp.set(s.j, s);
+      const us = [...mp.values()];
+      let st = 0, so = 0, stt = 0, sto = 0; for (const s of us) { const t = lineas[s.j].t - 0.5; st += t; so += s.o; stt += t * t; sto += t * s.o; }
+      const n = us.length, den = n * stt - st * st, b = den ? (n * sto - st * so) / den : 0, a = (so - b * st) / n;
+      const banda = (d0, d1) => {
+        const v3 = [[], [], []];
+        lineas.forEach(ln => { const oc = a + b * (ln.t - 0.5); for (let o = Math.round(oc + d0); o <= Math.round(oc + d1); o++) { const c = ln.prof[o - (o0 - h2 - 1)]; if (c) for (let q = 0; q < 3; q++) v3[q].push(c[q]); } });
+        return v3[0].length ? v3.map(x => x.sort((p, q) => p - q)[x.length >> 1]) : null;
+      };
+      return { a, b, apoyo: n / NL, fuerza: us.reduce((t, s) => t + s.v, 0) / Math.max(1, n), fuera: banda(-6, -2), dentro: banda(2, 6) };
+    }).sort((x, y) => x.a - y.a);
+    lados.push({ A, B, nx, ny, L, rectas: salida });
+  }
+  return { lados, hgt };
+}
+
+// Afinado final de cada lado: la recta larga más nítida cerca del lado (permite que esté algo girada
+// respecto al recuadro: un canto mal seguido en una esquina con sombra tuerce el lado entero).
+// Solo cuentan los escalones de color francos (no las rayas finas de una funda o un reflejo).
+function pulirLados(d, sw, sh, pts) {
+  const R = rectasDelLado(d, sw, sh, pts, -0.015, 0.015, 0.05);
+  if (!R) return pts;
+  const dist = (a, b) => a && b ? Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) : 0;
+  let movio = false;
+  const sel = R.lados.map(ld => {
+    let best = null;
+    for (const r of ld.rectas) {
+      const c = dist(r.fuera, r.dentro);
+      if (r.apoyo < 0.6 || c < 45) continue;
+      const v = r.apoyo * Math.min(c, 160);
+      // a igualdad, la más cercana a donde ya estaba (no saltar al filo de una funda)
+      if (!best || v > best.v * 1.1 || (v > best.v / 1.1 && Math.abs(r.a) < Math.abs(best.r.a))) best = { r, v };
+    }
+    if (best && (Math.abs(best.r.a) > 0.5 || Math.abs(best.r.b) > 0.5)) movio = true;
+    return best ? { off: best.r.a, b: best.r.b } : { off: 0, b: 0 };
+  });
+  if (!movio) return pts;
+  const lineas = R.lados.map((ld, k) => {
+    const P = t => { const x = ld.A[0] + (ld.B[0] - ld.A[0]) * t, y = ld.A[1] + (ld.B[1] - ld.A[1]) * t, o = sel[k].off + sel[k].b * (t - 0.5); return [x + ld.nx * o, y + ld.ny * o]; };
+    return lineFrom([P(0), P(1)]);
+  });
+  const out = [];
+  for (let k = 0; k < 4; k++) {
+    const l1 = lineas[(k + 3) % 4], l2 = lineas[k], det = l1.nx * l2.ny - l1.ny * l2.nx;
+    if (Math.abs(det) < 1e-6) return pts;
+    out.push([(l1.c * l2.ny - l1.ny * l2.c) / det, (l1.nx * l2.c - l1.c * l2.nx) / det]);
+  }
+  return cardShape(out).ok ? out : pts;
+}
+
+// Funda blanda (transparente): el recuadro agarró el filo del plástico. Por cada lado, si más adentro
+// hay otra recta larga y lo que queda entre las dos se ve como la mesa de afuera (plástico transparente)
+// mientras que por dentro de la segunda ya es la carta, el canto de la carta es la segunda.
+function quitarFunda(d, sw, sh, pts) {
+  const R = rectasDelLado(d, sw, sh, pts, -0.015, 0.075);
+  if (!R) return pts;
+  const dist = (a, b) => a && b ? Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) : 999;
+  const nuevas = [];
+  let movio = false;
+  for (const ld of R.lados) {
+    const rs = ld.rectas.filter(r => r.apoyo >= 0.5);
+    // la recta del recuadro actual (la más cercana a 0)
+    let e1 = null; for (const r of rs) if (Math.abs(r.a) <= R.hgt * 0.012 && (!e1 || Math.abs(r.a) < Math.abs(e1.a))) e1 = r;
+    let usar = e1 ? e1.a : 0, b = e1 ? e1.b : 0;
+    if (e1) {
+      for (const e2 of rs) {
+        const sep = e2.a - e1.a;
+        if (sep < R.hgt * 0.005 || sep > R.hgt * 0.07) continue;
+        // entre las dos: igual a lo de afuera del plástico; adentro de la segunda: distinto (la carta)
+        if (dist(e2.fuera, e1.fuera) < 50 && dist(e2.dentro, e1.fuera) > 70 && dist(e2.dentro, e2.fuera) > 60) { usar = e2.a; b = e2.b; movio = true; break; }
+      }
+    }
+    nuevas.push({ ...ld, off: usar, b });
+  }
+  if (!movio) return pts;
+  // rectas finales: punto del lado corrido hacia adentro "off" (con su inclinación b)
+  const lineas = nuevas.map(ld => {
+    const P = t => { const x = ld.A[0] + (ld.B[0] - ld.A[0]) * t, y = ld.A[1] + (ld.B[1] - ld.A[1]) * t, o = ld.off + ld.b * (t - 0.5); return [x + ld.nx * o, y + ld.ny * o]; };
+    return lineFrom([P(0), P(1)]);
+  });
+  const out = [];
+  for (let k = 0; k < 4; k++) {
+    const l1 = lineas[(k + 3) % 4], l2 = lineas[k], det = l1.nx * l2.ny - l1.ny * l2.nx;
+    if (Math.abs(det) < 1e-6) return pts;
+    out.push([(l1.c * l2.ny - l1.ny * l2.c) / det, (l1.nx * l2.c - l1.c * l2.nx) / det]);
+  }
+  return cardShape(out).ok ? out : pts;
+}
+
+// Un lado cortado en el borde del dibujo (la sombra o la mesa oscura se confunden con un borde oscuro):
+// justo afuera de ese lado sigue una franja del MISMO color que el borde de los otros lados. El borde
+// mide lo mismo en mm a los 4 lados, así que ese lado se corre hacia afuera hasta su canto (la recta
+// que esté a una distancia parecida al ancho del borde de enfrente) o, si no se ve, ese mismo ancho.
+function completarPorBorde(d, sw, sh, pts) {
+  const R = rectasDelLado(d, sw, sh, pts, -0.075, 0.085);
+  if (!R) return pts;
+  const dist = (a, b) => a && b ? Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) : 999;
+  const h = R.hgt;
+  // por lado: recta del canto actual (cerca de 0) y la primera recta de adentro (fin del borde)
+  const info = R.lados.map(ld => {
+    const rs = ld.rectas.filter(r => r.apoyo >= 0.5);
+    let e0 = null; for (const r of rs) if (Math.abs(r.a) <= h * 0.01 && (!e0 || Math.abs(r.a) < Math.abs(e0.a))) e0 = r;
+    const inner = rs.filter(r => r.a > h * 0.012 && r.a < h * 0.075).sort((x, y) => x.a - y.a)[0] || null;
+    return { ld, rs, e0, inner };
+  });
+  const nuevas = info.map(x => ({ off: 0, b: x.e0 ? x.e0.b : 0 }));
+  let movio = false;
+  for (let k = 0; k < 4; k++) {
+    const x = info[k], op = info[(k + 2) % 4];
+    if (!x.e0 || !op.e0 || !op.inner) continue;
+    const colBorde = op.e0.dentro;                                         // color del borde de enfrente
+    // afuera de este lado: ¿el mismo color que el borde? (y distinto de lo de afuera de enfrente)
+    if (dist(x.e0.fuera, colBorde) > 45 || dist(x.e0.fuera, op.e0.fuera) < 60) continue;
+    // y por dentro de este lado ya no hay franja de borde: lo de adentro es distinto del borde
+    if (dist(x.e0.dentro, colBorde) < 45) continue;
+    const w = op.inner.a;                                                  // ancho del borde de enfrente
+    let mejor = null;
+    for (const r of x.rs) if (r.a < -w * 0.4 && r.a > -w * 1.9 && dist(r.dentro, colBorde) < 50 && (!mejor || Math.abs(-r.a - w) < Math.abs(-mejor.a - w))) mejor = r;
+    nuevas[k] = mejor ? { off: mejor.a, b: mejor.b } : { off: -w, b: x.e0.b };
+    movio = true;
+  }
+  if (!movio) return pts;
+  const lineas = info.map(({ ld }, k) => {
+    const P = t => { const x = ld.A[0] + (ld.B[0] - ld.A[0]) * t, y = ld.A[1] + (ld.B[1] - ld.A[1]) * t, o = nuevas[k].off + nuevas[k].b * (t - 0.5); return [x + ld.nx * o, y + ld.ny * o]; };
+    return lineFrom([P(0), P(1)]);
+  });
+  const out = [];
+  for (let k = 0; k < 4; k++) {
+    const l1 = lineas[(k + 3) % 4], l2 = lineas[k], det = l1.nx * l2.ny - l1.ny * l2.nx;
+    if (Math.abs(det) < 1e-6) return pts;
+    out.push([(l1.c * l2.ny - l1.ny * l2.c) / det, (l1.nx * l2.c - l1.c * l2.nx) / det]);
+  }
+  return cardShape(out).ok && cardShape(out).ratioErr <= cardShape(pts).ratioErr + 0.01 ? out : pts;
 }
 
 // Funda transparente: entre su borde y la carta se ve la mesa (anillo ancho, del color de afuera).

@@ -465,29 +465,35 @@ if (typeof document !== 'undefined') {
     // solo se usa cuando hace falta (arte completo, borde que se confunde con el dibujo, foto dudosa).
     // Se mide desde dos puntos de partida distintos: si las dos medidas no coinciden, el borde de esta
     // carta engaña al método general (bordes con textura, holo, arte completo) y no se usa.
-    let gen = null, lado = null;
+    let gen = null, lado = null, cantoDudoso = false;
     if (s === 'front') {
-      const g0 = detectFrame(base), ms = [];
+      const g0 = detectFrame(base), ms = [], todas = [];
       for (const [guess, tol] of [[g0, 2], [FRAME_FALLBACK, 3.5]]) {
         if (!guess) continue;
         const m = measureCentering(data, sw, sh, quad, guess, tol, 0, true);   // frente: borde igual a los 4 lados
+        if (m) todas.push(m);
         if (m && Object.values(m.frame).every(v => v > 0.8 && v < 20) && (m.seguro || m.coherente === false)) ms.push(m);
       }
+      // ¿se ve el canto de la carta en los 4 lados? (borde oscuro sobre mesa oscura, plateado sobre blanco):
+      // si no, no se sabe dónde termina la carta y ninguna medida directa es confiable
+      cantoDudoso = todas.length > 0 && todas.every(m => m.dudosos.some(k => ['iL', 'iR', 'iT', 'iB'].includes(k)));
       // El borde impreso mide lo mismo en mm a los 4 lados (el centrado solo lo reparte distinto): la
       // suma izquierda+derecha debe ser igual a arriba+abajo. Si no, se midió mal (brillos holo, texto).
       const coherente = m => m.coherente !== false && Math.abs((m.frame.iL + m.frame.iR) * 0.63 - (m.frame.iT + m.frame.iB) * 0.88) <= 0.6;
       const estable = ms.length === 2 && difCentrado(ms[0].frame, ms[1].frame) <= 1 && coherente(ms[0]);
-      if (ms.length) gen = { frame: ms[0].frame, fino: true, seguro: estable, dudosos: estable ? [] : ['centrado'], pts: ms[0].pts, metodo: 'general', estable, incoherente: !coherente(ms[0]) };
+      const estable2 = estable && !cantoDudoso;
+      // sin medida segura NO se da número: "No pude medir bien" (mejor eso que un centrado que no es)
+      if (ms.length) gen = { frame: ms[0].frame, fino: true, seguro: estable2, dudosos: estable2 ? [] : ['centrado'], pts: ms[0].pts, metodo: 'general', estable: estable2, incoherente: !estable2 };
       // Medida por LADO ENTERO (promedia ~80 líneas alineadas a su canto): los brillos del borde
       // (glitter, holo) se borran y queda la recta donde termina el borde. En el banco de bordes con
       // brillos, cuando es segura no falló nunca (error máx. 0,4), y la general "estable" se equivocaba
       // hasta 8 puntos. Se mide sobre el canto ya corregido.
       const ptsL = ms.length && ms[0].pts ? ms[0].pts : quad;
-      const le = medirLadoEntero(data, sw, sh, ptsL);
+      const le = cantoDudoso ? null : medirLadoEntero(data, sw, sh, ptsL);
       if (le && le.seguro) lado = { frame: le.frame, fino: true, seguro: true, dudosos: [], pts: ptsL, metodo: 'lado', estable: true, incoherente: false };
       if (gen && estable && lado && difCentrado(gen.frame, lado.frame) > 1.5) {
         // no coinciden: la general se dejó engañar por un brillo o un texto del borde
-        gen = { ...gen, estable: false, seguro: false, dudosos: ['centrado'] };
+        gen = { ...gen, estable: false, seguro: false, dudosos: ['centrado'], incoherente: true };
       } else if (gen && estable && lado) gen = { ...gen, confirmada: true };
       if (!(ro && ro.frameFino && ro.base)) {
         if (gen && gen.estable) return gen;
@@ -565,7 +571,8 @@ if (typeof document !== 'undefined') {
             }
             frame[a] = +(imp[a] + d).toFixed(2); frame[b] = +(imp[b] - d).toFixed(2);
           }
-          return { frame, fino: true, seguro: fit.score >= 0.6, dudosos: [], pts: q2, dibujo: fit };
+          const cuadra2 = Math.abs((frame.iL + frame.iR) * 0.63 - (frame.iT + frame.iB) * 0.88) <= 0.6;
+          return { frame, fino: true, seguro: fit.score >= 0.6 && cuadra2, dudosos: [], pts: q2, dibujo: fit, metodo: 'oficial', incoherente: !cuadra2 };
         }
       }
     }
@@ -580,9 +587,9 @@ if (typeof document !== 'undefined') {
     for (const [guess, tol] of tries) {
       const m = measureCentering(data, sw, sh, quad, guess, tol);
       if (m && Object.values(m.frame).every(v => v > 0.8 && v < 20))
-        return { frame: m.frame, fino: true, seguro: m.seguro, dudosos: m.dudosos, pts: m.pts };
+        return { frame: m.frame, fino: true, seguro: m.seguro, dudosos: m.dudosos, pts: m.pts, incoherente: s === 'front' && !m.seguro };
     }
-    return g ? { frame: g, fino: false, seguro: false, dudosos: [] } : null;
+    return g ? { frame: g, fino: false, seguro: false, dudosos: [], incoherente: s === 'front' } : null;
   }
 
   // Miniatura JPEG de la carta enderezada (para el esquema de defectos). Solo en este dispositivo.
@@ -636,7 +643,7 @@ if (typeof document !== 'undefined') {
     };
     if (dur) interiorRaf = requestAnimationFrame(paso); else paso(t0);
     const ent = c.sides[side];
-    if (ent && ent.incoherente && side === 'front') $('centTxt').innerHTML = `⚠️ <strong>No pude medir bien las franjas de esta carta</strong>: el borde no cuadra (brillos holo o texto que se confunden con el dibujo). ${c.ident ? 'Revisa que la versión elegida sea la exacta, o repite' : 'Elige la carta exacta arriba, o repite'} la foto más de cerca sobre algo oscuro y liso.`;
+    if (ent && ent.incoherente && side === 'front') $('centTxt').innerHTML = `⚠️ <strong>No pude medir bien el centrado en esta foto</strong>, así que no te doy un número que no sea el real. Pasa cuando el canto de la carta casi no se distingue del fondo o el borde tiene brillos que se confunden. ${c.ident ? 'Revisa que la versión elegida sea la exacta, o repite' : 'Elige la carta exacta arriba, o repite'} la foto sin funda, sobre algo liso de un color distinto al borde de la carta (oscuro si el borde es claro).`;
     else if (ent) $('centTxt').innerHTML = `Centrado: izquierda-derecha <strong>${ratio(ent.res.lr)}</strong> · arriba-abajo <strong>${ratio(ent.res.tb)}</strong>`
       + `<span class="leyenda"><span class="ley canto"></span>canto de la carta <span class="ley fin"></span>fin del borde · comparo lo ancho del borde (amarillo) en cada lado</span>`;
   }
@@ -1787,8 +1794,8 @@ if (typeof document !== 'undefined') {
     const medidaMala = c.sides.front.incoherente && !rev.combinado;
     const veredicto = medidaMala
       ? `<div class="box veredicto bad"><h3>Mi recomendación</h3><p><strong>No pude medir bien el centrado del frente de esta carta</strong>, así que no te doy una nota: prefiero decirte eso a darte un número falso.</p>
-          <p class="tiny">Lo noto porque el borde impreso de una carta mide lo mismo a los cuatro lados, y en tu foto no cuadra: casi siempre es un borde con brillos holográficos o con texto que se confunde con el dibujo.</p>
-          <ul class="avisos"><li>${c.ident ? 'Revisa que la versión elegida arriba sea la exacta (mira el logo y el número de abajo).' : 'Elige la carta exacta arriba con “Buscar por nombre”: con su imagen oficial la mido calcándola.'}</li><li>Toma la foto más de cerca, sin funda, sobre algo oscuro y liso (no sobre la piel o la ropa) y con luz pareja.</li></ul></div>`
+          <p class="tiny">Solo te doy el centrado cuando lo pude comprobar: el canto de la carta se ve claro en los 4 lados y el borde impreso mide lo mismo a los cuatro lados. En esta foto no se cumplió (canto que se confunde con el fondo, funda, o un borde con brillos).</p>
+          <ul class="avisos"><li>${c.ident ? 'Revisa que la versión elegida arriba sea la exacta (mira el logo y el número de abajo).' : 'Elige la carta exacta arriba con “Buscar por nombre”: con su imagen oficial la mido calcándola.'}</li><li>Toma la foto sin funda, sobre algo liso de un color distinto al borde de la carta (oscuro si el borde es amarillo o plateado; claro si es azul o negro), con luz pareja.</li></ul></div>`
       : reconociendo
       ? `<div class="box veredicto mid"><h3>Mi recomendación</h3><p><strong>Todavía estoy reconociendo tu carta…</strong> En unos segundos te doy la nota final: sin saber cuál es no puedo medir sus franjas con precisión.</p></div>`
       : sinCarta
@@ -1977,7 +1984,17 @@ if (typeof document !== 'undefined') {
     openSide(side);
   };
   // solo en desarrollo (servido en local): acceso para el banco de pruebas
-  if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) window.__dbgApp = { identEstado, fotoFrente, leerNombre: (...a) => leerNombre(...a), leerNumero: (...a) => leerNumero(...a), goStep: n => goStep(n), startScan: () => startScan(), get pts() { return pts; }, get fz() { return fz; }, get cur() { return cur(); }, refOf: c => refOf(c) };
+  if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) window.__dbgApp = { identEstado, fotoFrente, leerNombre: (...a) => leerNombre(...a), leerNumero: (...a) => leerNumero(...a), goStep: n => goStep(n), startScan: () => startScan(), get pts() { return pts; }, get fz() { return fz; }, get cur() { return cur(); }, refOf: c => refOf(c),
+    // banco de pruebas: el camino completo de una foto (encontrar la carta + medir el centrado), sin carta elegida
+    medir: (data, w, h, s = 'front') => {
+      const q = detectCardQuad(data, w, h, true), ref = s === 'front' ? null : { sig: BACK_SIG };
+      const el = bestCardQuad(data, w, h, q, ref && ref.sig);
+      let p = el.pts; if (!p) return null;
+      if (ref) { const m = matchReference(data, w, h, p, ref.sig, q ? q.bg : [30, 30, 30]); if (m && m.sim > 0.3) p = m.pts; }
+      const base = new Uint8ClampedArray(warpImage(data, w, h, p));
+      const auto = autoFrame({ sides: {} }, s, data, w, h, p, base);
+      return { quad0: p, pts: auto && auto.pts || p, auto, how: el.how };
+    } };
   $('verFoto').onclick = () => { if (fz.width && pts.length === 4) { marcoVisto = null; showFrozen(); } };
   $('siguiente').onclick = () => goStep(side === 'front' ? 3 : 4);
   $('saltarDorso').onclick = () => goStep(4);
