@@ -580,3 +580,54 @@ Probado en el navegador: un archivo roto da el aviso y no se traba; la misma fot
 6. `medirAgregado`: "segura" también si cuadra muy justo (≤ 0,3 mm) con el primer salto claro desde afuera (≥ 0,5); NO segura si hay textura (saltos casi iguales amontonados a ≤ 5 px: puntos holo del Pikachu MEP 107).
 7. Política: SOLO se da número si la medida es segura. `autoFrame`: si measureCentering no ve el canto en algún lado (`cantoDudoso`), ni la general ni el lado entero valen; la general inestable, el respaldo viejo (`tries`) y el calco por dibujo sin cumplir la regla quedan "No pude medir bien" (texto nuevo: pide un fondo de color distinto al borde).
 **Resultados:** tanda 1: 60 fotos, 54 exactas (error medio 0,12, máx 0,4 puntos), 0 mal mostradas, 6 "no pude medir" (plateada sobre blanco, azul oscura sobre negro/jeans/gris). Al empezar: 31 mal mostradas (el primer número estaba inflado por un error del simulador: recortaba 1 px; corregido). Tanda 2 (al azar): 49 exactas (media 0,12, máx 0,6), 0 mal mostradas, 11 sin medir (carta blanca sobre blanco, negra sobre negro/jeans). Reales: Kecleon 49,5/45,8 en 2 tamaños y 2 fotos; Pikachu MEP 107 sin elegir la carta → "no pude medir" (con la carta elegida, calco oficial); dorso 49,8/46,2 estable en 3 tamaños. Pruebas Deno: todas bien. ~0,5 s por foto.
+
+## 35. v41 — Cero centrados falsos también con la carta elegida, opinión estricta y "¿está bien centrada?" explicado
+
+**Lo que pidió Diego:** que el centrado sea el real ("si está mal acepto que está mal, pero no me pongas centros que no son"); ser estricto y sin falsas ilusiones: un puntaje sincero de si mandarla o no, apuntando al 10 en PSA y en Beckett; entender POR QUÉ una carta está bien o mal centrada según los requisitos, y que la app lo explique; seguir estrictamente los estándares de gradeo.
+
+**Centrado (app.js / core.js):**
+1. Banco con carta elegida (`__runT({oficial:true})`, `__dbgApp.medir(..., refIm)`): al empezar mostraba 12 números falsos (bordes con brillos, fundas).
+   - `refDesdeImagen(im)` sale de `loadRef` y mide la imagen oficial primero con `medirAgregado`, porque `bordeOficial` falla con los brillos.
+   - Si el calco choca con una medida directa → sin número. Si el calco no calza, solo vale cuando la general y el lado entero coinciden.
+   - El calco SOLO (sin una medida directa que lo confirme) ya no da número: en el banco acertó 1 vez y se pasó 1–1,6 puntos 2 veces.
+2. Sin carta elegida, `ladosFirmes` (core.js):
+   - Cada lado del recuadro tiene que caer JUSTO sobre una recta larga y nítida.
+   - Por dentro de los 4 lados tiene que verse el mismo borde: mismo matiz (≤ 0,12) y brillo a menos de 2,5×.
+   - Esto corta los recuadros torcidos o puestos en el filo de una funda. El matiz se usa porque una sombra solo oscurece; con color crudo, el Kecleon real quedaba sin medir.
+3. Carta chica en la foto (alto < 900 px de 2000): sin número y con el mensaje "acércate" (`motivo: 'chica'`). Con la carta al 40 % el error era de 7 puntos.
+
+**Resultados:** 360 fotos simuladas, 0 números mal mostrados en todos los bancos, salvo un caso a 1,1 puntos (medio píxel, que es el límite de la foto).
+
+| Banco | Sin carta | Con carta elegida |
+|---|---|---|
+| Tanda 1 (60 fotos) | 53 medidas | 53 medidas |
+| Tanda 2 (60 fotos) | 49 medidas | 50 medidas |
+| Escenas difíciles (60 fotos) | 37 medidas | 39 medidas |
+
+- Fotos reales:
+  - Kecleon: 49,5/45,8, estable en dos tamaños.
+  - Dorso: 49,8/46,2.
+  - Pikachu en funda y fotograma del Zacian: "no pude medir", que es lo honesto.
+
+**Opinión sincera (`opinionSincera`, core.js):**
+- Da un puntaje de 1–9 para mandarla buscando el 10 y la decisión sí/no.
+- PSA 10:
+  - Pide frente ≤ 55/45 con 1 punto de margen y dorso ≤ 75/25.
+  - Esquinas y bordes tienen que estar en 10, sin detalles.
+  - Si la carta está corrida en las dos direcciones (> 52,5 ambas), no se da por seguro.
+- Beckett 10: frente a ≤ 1 punto del 50/50 y dorso ≤ 54.
+- La superficie no se ve en foto, por eso el puntaje nunca llega a 10.
+- Reemplaza la recomendación anterior en el resultado y en "Mis cartas".
+
+**Explicación (`explicarCentrado` + `cajaCentrado`):**
+- Para frente y dorso, por cada dirección: mm de cada borde, hacia dónde está corrido el dibujo, cuántos mm de diferencia permite PSA 10 y si le sobra o se pasa.
+- Si está "en la raya" (±1 punto ≈ ±0,05 mm por lado), lo dice. También dice si cumple Beckett 10.
+- Incluye una barra con las líneas de PSA 10.
+
+**Estándares de PSA aplicados tal cual:**
+- Frente: 10 ≤ 55/45, 9 ≤ 60/40, 8 ≤ 65/35, 7 ≤ 70/30, 6 ≤ 80/20, 5 ≤ 85/15.
+- Dorso: 10 ≤ 75/25, de 9 a 4 ≤ 90/10.
+- Están en `centeringScore` y en un nuevo techo de `approxScore`: pasado 55/45 no hay 10. El dorso tiene su propia escala.
+- La nota grande del resultado no puede superar lo que PSA daría (`conTechoPSA`). Antes una carta con un borde blanqueado mostraba "9.5 casi perfecta"; ahora muestra 8.
+
+**Pruebas:** `pruebas/prueba_opinion.ts` (nueva) y `prueba_aprox.ts`, actualizada a la tabla de PSA. Todas las pruebas Deno están bien.

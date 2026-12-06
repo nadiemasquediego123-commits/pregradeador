@@ -12,14 +12,15 @@ const perfect = approxScore({ front: side(50, 50, 0, 0, 0), back: side(50, 50, 0
 check("perfecta -> cerca de 10", perfect.nota >= 9.8, `${perfect.nota} rango ${perfect.rango}`);
 
 const bueno = approxScore({ front: side(56, 50, 0.01, 0.01, 0.005), back: side(60, 50, 0.01, 0.01, 0.005) });
-check("centrado 56/44 y limpia -> entre 9 y 10", bueno.nota > 9 && bueno.nota < 10, `${bueno.nota}`);
+check("centrado 56/44 y limpia -> 9 justo (pasado 55/45 no hay 10, como en PSA)", bueno.nota === 9, `${bueno.nota}`);
 
 const frente62 = approxScore({ front: side(62, 50, 0.01, 0.01, 0.005), back: side(62, 50, 0.01, 0.01, 0.005) });
 const frente58 = approxScore({ front: side(58, 50, 0.01, 0.01, 0.005), back: side(58, 50, 0.01, 0.01, 0.005) });
 check("62/38 puntúa menos que 58/42", frente62.nota < frente58.nota, `${frente62.nota} < ${frente58.nota}`);
 
 const esquina = approxScore({ front: side(55, 50, 0.12, 0.01, 0.005), back: side(55, 50, 0.12, 0.01, 0.005) });
-check("esquina desgastada baja la nota", esquina.nota < bueno.nota, `${esquina.nota} vs ${bueno.nota}`);
+const limpia55 = approxScore({ front: side(55, 50, 0.01, 0.01, 0.005), back: side(55, 50, 0.01, 0.01, 0.005) });
+check("esquina desgastada baja la nota", esquina.nota < limpia55.nota, `${esquina.nota} vs ${limpia55.nota}`);
 
 const soloFrente = approxScore({ front: side(56, 50, 0.01, 0.01, 0.005), back: null });
 check("sin dorso el rango es más amplio", soloFrente.rango[1] - soloFrente.rango[0] > bueno.rango[1] - bueno.rango[0], `${soloFrente.rango} vs ${bueno.rango}`);

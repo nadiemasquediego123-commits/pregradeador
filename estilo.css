@@ -351,3 +351,11 @@ button:active { transform: scale(.96); }
 .btn-link { display: inline-block; padding: 7px 12px; border-radius: 999px; background: #fff; border: 1.5px solid rgba(124, 58, 237, .35); color: #6d28d9; font-weight: 700; text-decoration: none; font-size: 14px; }
 .btn-link:active { transform: scale(.97); }
 .cam-msg:empty { display: none; }
+/* explicación del centrado: barra con el borde de cada lado y los límites de PSA 10 */
+.cent-eje { margin: 10px 0 6px; }
+.cent-tit { display: flex; justify-content: space-between; margin-bottom: 4px; }
+.cent-barra { position: relative; display: flex; height: 16px; border-radius: 8px; overflow: hidden; background: #e5e7eb; }
+.cent-barra span { display: block; height: 100%; }
+.cent-barra span:first-child { border-right: 2px solid #111827; }
+.cent-barra i { position: absolute; top: 0; bottom: 0; border-left: 2px dashed #111827; opacity: .55; }
+.cent-pie { display: flex; justify-content: space-between; font-size: .8rem; opacity: .75; margin-top: 2px; }

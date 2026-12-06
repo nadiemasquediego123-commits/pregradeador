@@ -438,7 +438,7 @@ if (typeof document !== 'undefined') {
     if (s === side) writeSliders(frame);
     const res = analyze(base, pxFrame(frame), ref, mesa);
     c.sides[s] = { res, quality: qualityCheck(base, ref), frame, frameAuto: !!(auto && auto.fino),
-      frameSeguro: !!(auto && auto.fino && auto.seguro), confirmada: !!(auto && auto.confirmada), incoherente: !!(auto && auto.incoherente), frameDudosos: auto && auto.dudosos || [], mesa, metodo: auto && auto.metodo || 'aprox',
+      frameSeguro: !!(auto && auto.fino && auto.seguro), confirmada: !!(auto && auto.confirmada), incoherente: !!(auto && auto.incoherente), motivoSinMedir: auto && auto.motivo || null, frameDudosos: auto && auto.dudosos || [], mesa, metodo: auto && auto.metodo || 'aprox',
       dibujo: auto && auto.dibujo ? { dx: +auto.dibujo.dx.toFixed(2), dy: +auto.dibujo.dy.toFixed(2), sx: auto.dibujo.sx, sy: auto.dibujo.sy, score: +auto.dibujo.score.toFixed(3) } : null,
       marks: defectMap(base, res, pxFrame(frame), ref, mesa), thumb: miniatura(base) };
     baseMem[c.id + ':' + s] = base;
@@ -455,7 +455,16 @@ if (typeof document !== 'undefined') {
     const r = (p, q) => p / (p + q) * 100;
     return Math.max(Math.abs(r(a.iL, a.iR) - r(b.iL, b.iR)), Math.abs(r(a.iT, a.iB) - r(b.iT, b.iB)));
   }
+  // La carta tiene que verse grande en la foto: con la carta chica cada franja mide pocos píxeles y un
+  // píxel de error ya mueve el centrado ~2 puntos (en el banco: carta al 40 % de la foto → 7 puntos mal).
+  const ALTO_MIN = 900;
   function autoFrame(c, s, data, sw, sh, quad, base) {
+    const r = autoFrame0(c, s, data, sw, sh, quad, base);
+    if (s !== 'front' || !r || r.incoherente) return r;
+    const q = r.pts || quad, alto = (Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]) + Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])) / 2;
+    return alto >= ALTO_MIN ? r : { ...r, seguro: false, dudosos: ['centrado'], incoherente: true, motivo: 'chica' };
+  }
+  function autoFrame0(c, s, data, sw, sh, quad, base) {
     // Con la imagen oficial: el dibujo mide siempre lo mismo y al imprimirse solo se corre. Cuánto se
     // corrió respecto a la oficial dice el grosor de cada franja, aunque el borde se confunda con el
     // dibujo (arte completo, plateadas, holo). El canto visible solo afina si coincide.
@@ -496,8 +505,11 @@ if (typeof document !== 'undefined') {
         gen = { ...gen, estable: false, seguro: false, dudosos: ['centrado'], incoherente: true };
       } else if (gen && estable && lado) gen = { ...gen, confirmada: true };
       if (!(ro && ro.frameFino && ro.base)) {
-        if (gen && gen.estable) return gen;
-        if (lado) return lado;
+        // sin carta elegida no hay calco que avise de un recuadro mal puesto: cada lado del recuadro
+        // tiene que caer sobre el canto real; si no, no se da número
+        const firme = q => ladosFirmes(data, sw, sh, q).ok;
+        if (gen && gen.estable) { if (firme(gen.pts || quad)) return gen; gen = { ...gen, estable: false, seguro: false, dudosos: ['centrado'], incoherente: true }; }
+        if (lado) { if (firme(lado.pts)) return lado; lado = null; }
       }
     }
     if (ro && ro.frameFino && ro.base) {
@@ -514,16 +526,22 @@ if (typeof document !== 'undefined') {
           for (const kk in frame) frame[kk] = +frame[kk].toFixed(2);
           const pts = [[ax, ay], [W + bx, ay], [W + bx, H + by], [ax, H + by]].map(([u, v]) => reg.aFoto(u, v));
           const cuadra = Math.abs((frame.iL + frame.iR) * 0.63 - (frame.iT + frame.iB) * 0.88) <= 0.6;
-          const seguro = reg.score >= 0.55 && k.x.claro >= 8 && k.y.claro >= 8 && cuadra;
           // la general manda si es estable y coincide con el calco oficial (±1,5 puntos)
           if (gen && gen.estable && difCentrado(gen.frame, frame) <= 1.5) return { ...gen, confirmada: true };
           if (lado && difCentrado(lado.frame, frame) <= 1.5) return { ...lado, confirmada: true };
           // el calco no cuadra con la regla del borde, pero el lado entero sí es seguro: vale el lado entero
           if (lado && !cuadra) return lado;
-          return { frame, fino: true, seguro, dudosos: [], pts, metodo: 'oficial', incoherente: !cuadra, dibujo: { dx: -k.x.e, dy: -k.y.e, sx: 1, sy: 1, score: reg.score, zonas: reg.n } };
+          // el calco SOLO (sin una medida directa que lo confirme) no da número: en el banco acertó 1 vez y
+          // se pasó 1–1,6 puntos otras 2; si choca con una medida directa, alguna de las dos se equivoca.
+          const vale = false;
+          return { frame, fino: true, seguro: vale, dudosos: vale ? [] : ['centrado'], pts, metodo: 'oficial', incoherente: !vale, dibujo: { dx: -k.x.e, dy: -k.y.e, sx: 1, sy: 1, score: reg.score, zonas: reg.n } };
         }
       }
-      if (gen && gen.estable) return gen;
+      // El calco no calzó con la foto: con la carta elegida eso suele querer decir que el recuadro está
+      // mal (agarró una funda, cortó un trozo). Solo vale si las DOS medidas directas coinciden.
+      if (gen && gen.estable && lado && difCentrado(gen.frame, lado.frame) <= 1.5) return { ...gen, confirmada: true };
+      if (gen && gen.estable) gen = { ...gen, estable: false, seguro: false, dudosos: ['centrado'], incoherente: true };
+      if (lado && !(gen && gen.frame && difCentrado(gen.frame, lado.frame) <= 1.5)) lado = null;
       if (lado) return lado;
       // 2) si no se pudo calcar: comparar el dibujo entero (corrimiento y tamaño)
       const warpDe = q => new Uint8ClampedArray(warpImage(data, sw, sh, q));
@@ -571,8 +589,8 @@ if (typeof document !== 'undefined') {
             }
             frame[a] = +(imp[a] + d).toFixed(2); frame[b] = +(imp[b] - d).toFixed(2);
           }
-          const cuadra2 = Math.abs((frame.iL + frame.iR) * 0.63 - (frame.iT + frame.iB) * 0.88) <= 0.6;
-          return { frame, fino: true, seguro: fit.score >= 0.6 && cuadra2, dudosos: [], pts: q2, dibujo: fit, metodo: 'oficial', incoherente: !cuadra2 };
+          const vale2 = false;   // igual que el calco: solo no basta
+          return { frame, fino: true, seguro: vale2, dudosos: [], pts: q2, dibujo: fit, metodo: 'oficial', incoherente: !vale2 };
         }
       }
     }
@@ -643,7 +661,8 @@ if (typeof document !== 'undefined') {
     };
     if (dur) interiorRaf = requestAnimationFrame(paso); else paso(t0);
     const ent = c.sides[side];
-    if (ent && ent.incoherente && side === 'front') $('centTxt').innerHTML = `⚠️ <strong>No pude medir bien el centrado en esta foto</strong>, así que no te doy un número que no sea el real. Pasa cuando el canto de la carta casi no se distingue del fondo o el borde tiene brillos que se confunden. ${c.ident ? 'Revisa que la versión elegida sea la exacta, o repite' : 'Elige la carta exacta arriba, o repite'} la foto sin funda, sobre algo liso de un color distinto al borde de la carta (oscuro si el borde es claro).`;
+    if (ent && ent.incoherente && side === 'front' && ent.motivoSinMedir === 'chica') $('centTxt').innerHTML = `⚠️ <strong>La carta salió muy chica en la foto</strong>, así que no te doy el centrado: cada franja del borde mide tan pocos puntos de la foto que un error mínimo ya cambia el resultado. Repite la foto <strong>más cerca</strong>: que la carta ocupe unos dos tercios de la foto (con un poco de fondo alrededor).`;
+    else if (ent && ent.incoherente && side === 'front') $('centTxt').innerHTML = `⚠️ <strong>No pude medir bien el centrado en esta foto</strong>, así que no te doy un número que no sea el real. Pasa cuando el canto de la carta casi no se distingue del fondo o el borde tiene brillos que se confunden. ${c.ident ? 'Revisa que la versión elegida sea la exacta, o repite' : 'Elige la carta exacta arriba, o repite'} la foto sin funda, sobre algo liso de un color distinto al borde de la carta (oscuro si el borde es claro).`;
     else if (ent) $('centTxt').innerHTML = `Centrado: izquierda-derecha <strong>${ratio(ent.res.lr)}</strong> · arriba-abajo <strong>${ratio(ent.res.tb)}</strong>`
       + `<span class="leyenda"><span class="ley canto"></span>canto de la carta <span class="ley fin"></span>fin del borde · comparo lo ancho del borde (amarillo) en cada lado</span>`;
   }
@@ -1170,6 +1189,41 @@ if (typeof document !== 'undefined') {
     if (!r) return null;
     return sigSim(quadSignature(base, W, H, FULL), r.sig) > 0.35 ? r.base : null;
   }
+  // referencia (imagen oficial ya cargada) → dibujo enderezado, huella y grosor de sus franjas
+  function refDesdeImagen(im) {
+    const cnv = document.createElement('canvas'); cnv.width = im.naturalWidth; cnv.height = im.naturalHeight;
+    const g = cnv.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
+    const data = g.getImageData(0, 0, cnv.width, cnv.height).data;
+    const box = [[0, 0], [cnv.width, 0], [cnv.width, cnv.height], [0, cnv.height]];
+    const rb = new Uint8ClampedArray(warpImage(data, cnv.width, cnv.height, box));
+    // borde interior de la oficial, medido como en una foto: con un margen oscuro alrededor (pegado
+    // al borde de la imagen la medición del canto falla)
+    const P = 40, cm = document.createElement('canvas'); cm.width = cnv.width + 2 * P; cm.height = cnv.height + 2 * P;
+    const gm = cm.getContext('2d', { willReadFrequently: true }); gm.fillStyle = '#111'; gm.fillRect(0, 0, cm.width, cm.height); gm.drawImage(im, P, P);
+    const mo = measureCentering(gm.getImageData(0, 0, cm.width, cm.height).data, cm.width, cm.height,
+      [[P, P], [P + cnv.width, P], [P + cnv.width, P + cnv.height], [P, P + cnv.height]], FRAME_FALLBACK, 3.5);
+    const fino0 = mo && Object.values(mo.frame).every(v => v > 0.8 && v < 20) ? { ...mo.frame } : null;
+    // en la imagen oficial (limpia) el borde se mide mejor por su color; el diseño digital está
+    // centrado, así que una diferencia de un píxel entre lados es de la imagen, no de la carta
+    const limpio = bordeOficial(data, cnv.width, cnv.height);
+    let fino = null;
+    // 1º) por lado entero (vale también con bordes de brillos, donde bordeOficial no encuentra nada): la
+    // imagen oficial está centrada, así que se acepta si sale pareja y cuadra; se promedia cada par
+    const ag = medirAgregado(gm.getImageData(0, 0, cm.width, cm.height).data, cm.width, cm.height,
+      [[P, P], [P + cnv.width, P], [P + cnv.width, P + cnv.height], [P, P + cnv.height]], 1.2);
+    if (ag && ag.coherente && Math.abs(ag.frame.iL - ag.frame.iR) <= 0.35 && Math.abs(ag.frame.iT - ag.frame.iB) <= 0.35 && Object.values(ag.frame).every(v => v > 0.8 && v < 20)) {
+      const lr = (ag.frame.iL + ag.frame.iR) / 2, tb = (ag.frame.iT + ag.frame.iB) / 2;
+      fino = { iL: lr, iR: lr, iT: tb, iB: tb };
+    } else if (['iL', 'iR', 'iT', 'iB'].every(k => limpio[k] != null && limpio[k] > 0.8 && limpio[k] < 20)) fino = { iL: limpio.iL, iR: limpio.iR, iT: limpio.iT, iB: limpio.iB };
+    else if (fino0) {
+      fino = fino0;
+      for (const [a, b] of [['iL', 'iR'], ['iT', 'iB']]) {
+        if (limpio[a] != null && limpio[b] != null) { fino[a] = limpio[a]; fino[b] = limpio[b]; }
+        else if (Math.abs(fino[a] - fino[b]) <= 0.5) fino[a] = fino[b] = (fino[a] + fino[b]) / 2;
+      }
+    }
+    return { base: rb, sig: quadSignature(data, cnv.width, cnv.height, box), frame: fino || detectFrame(rb), frameFino: fino };
+  }
   async function loadRef(c) {
     const id = c && c.ident; if (!id || !id.id) return;
     const k = id.id;
@@ -1183,31 +1237,7 @@ if (typeof document !== 'undefined') {
       if (!src) throw new Error('sin imagen');
       const im = new Image(); im.crossOrigin = 'anonymous'; im.src = src;
       await im.decode();
-      const cnv = document.createElement('canvas'); cnv.width = im.naturalWidth; cnv.height = im.naturalHeight;
-      const g = cnv.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
-      const data = g.getImageData(0, 0, cnv.width, cnv.height).data;
-      const box = [[0, 0], [cnv.width, 0], [cnv.width, cnv.height], [0, cnv.height]];
-      const rb = new Uint8ClampedArray(warpImage(data, cnv.width, cnv.height, box));
-      // borde interior de la oficial, medido como en una foto: con un margen oscuro alrededor (pegado
-      // al borde de la imagen la medición del canto falla)
-      const P = 40, cm = document.createElement('canvas'); cm.width = cnv.width + 2 * P; cm.height = cnv.height + 2 * P;
-      const gm = cm.getContext('2d', { willReadFrequently: true }); gm.fillStyle = '#111'; gm.fillRect(0, 0, cm.width, cm.height); gm.drawImage(im, P, P);
-      const mo = measureCentering(gm.getImageData(0, 0, cm.width, cm.height).data, cm.width, cm.height,
-        [[P, P], [P + cnv.width, P], [P + cnv.width, P + cnv.height], [P, P + cnv.height]], FRAME_FALLBACK, 3.5);
-      const fino0 = mo && Object.values(mo.frame).every(v => v > 0.8 && v < 20) ? { ...mo.frame } : null;
-      // en la imagen oficial (limpia) el borde se mide mejor por su color; el diseño digital está
-      // centrado, así que una diferencia de un píxel entre lados es de la imagen, no de la carta
-      const limpio = bordeOficial(data, cnv.width, cnv.height);
-      let fino = null;
-      if (['iL', 'iR', 'iT', 'iB'].every(k => limpio[k] != null && limpio[k] > 0.8 && limpio[k] < 20)) fino = { iL: limpio.iL, iR: limpio.iR, iT: limpio.iT, iB: limpio.iB };
-      else if (fino0) {
-        fino = fino0;
-        for (const [a, b] of [['iL', 'iR'], ['iT', 'iB']]) {
-          if (limpio[a] != null && limpio[b] != null) { fino[a] = limpio[a]; fino[b] = limpio[b]; }
-          else if (Math.abs(fino[a] - fino[b]) <= 0.5) fino[a] = fino[b] = (fino[a] + fino[b]) / 2;
-        }
-      }
-      refMem[k] = { base: rb, sig: quadSignature(data, cnv.width, cnv.height, box), frame: fino || detectFrame(rb), frameFino: fino };
+      refMem[k] = refDesdeImagen(im);
     } catch (e) { refMem[k] = null; fin(); return; }
     // si el frente ya estaba escaneado, se vuelve a medir con la oficial
     for (const cc of cards) if (cc.ident && cc.ident.id === k && !fotoFrente[cc.id]) reanalyze(cc, 'front');
@@ -1736,6 +1766,39 @@ if (typeof document !== 'undefined') {
     return { combinado: misma, html, sides, n: todas.length };
   }
 
+  // "¿Está bien centrada?": la verdad lado por lado, en mm, contra lo que piden PSA 10 y Beckett 10.
+  // La barra es el borde total de cada dirección: la raya entre los dos colores es donde queda el
+  // dibujo; las líneas punteadas son el límite de PSA 10 (45–55 en el frente, 25–75 en el dorso).
+  function conTechoPSA(ap, p) {
+    if (!ap || !p) return ap;
+    const t = p.techo != null ? p.techo : 8;
+    if (ap.nota <= t) return ap;
+    return { ...ap, nota: t, rango: [Math.min(ap.rango[0], t), t] };
+  }
+  function cajaCentrado(c) {
+    const partes = [];
+    for (const k of ['front', 'back']) {
+      const sd = c.sides[k];
+      if (!sd || !sd.frame || (k === 'front' && sd.incoherente) || (k === 'back' && sd.incoherente)) continue;
+      const ex = explicarCentrado(sd.frame, k === 'back');
+      if (!ex) continue;
+      const lim = k === 'back' ? 25 : 45;
+      const icono = { bien: '✅', raya: '⚖️', mal: '❌' }[ex.estado];
+      const barras = ex.ejes.map(e => {
+        const pa = e.a.mm / (e.a.mm + e.b.mm) * 100, col = { bien: '#22c55e', raya: '#f59e0b', mal: '#ef4444' }[e.estado];
+        return `<div class="cent-eje"><div class="cent-tit"><strong>${esc(e.eje)}</strong> <span style="color:${col};font-weight:800">${esc(e.ratio)}</span></div>
+          <div class="cent-barra"><span style="width:${pa.toFixed(1)}%;background:${col}"></span><span style="width:${(100 - pa).toFixed(1)}%;background:${col}66"></span>
+            <i style="left:${lim}%"></i><i style="left:${100 - lim}%"></i></div>
+          <div class="cent-pie"><span>${esc(e.a.nombre)} ${e.a.mm.toFixed(2).replace('.', ',')} mm</span><span>${esc(e.b.nombre)} ${e.b.mm.toFixed(2).replace('.', ',')} mm</span></div>
+          <ul class="avisos">${e.frases.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
+      }).join('');
+      partes.push(`<h4 style="margin:12px 0 4px">${icono} ${k === 'front' ? 'Frente' : 'Dorso'}</h4><p>${esc(ex.resumen)}</p>${barras}`);
+    }
+    if (!partes.length) return '';
+    return `<div class="box veredicto"><h3>¿Está bien centrada? La verdad, lado por lado</h3>
+      <p class="tiny">El centrado compara lo ancho del borde en lados opuestos. 50/50 = perfecto. PSA 10 acepta hasta 55/45 de frente y 75/25 de dorso; PSA 9 hasta 60/40 y 90/10; Beckett 10 pide 50/50 de frente y 55/45 de dorso. En la barra, la raya entre los dos colores tiene que quedar entre las líneas punteadas para PSA 10.</p>
+      ${partes.join('')}</div>`;
+  }
   function renderResult() {
     const c = cur(), out = $('resultado');
     if (!c || !c.sides.front) { out.innerHTML = '<div class="box"><p>Falta la foto del frente.</p></div>'; return; }
@@ -1750,7 +1813,8 @@ if (typeof document !== 'undefined') {
     const sinDorsoAun = !sidesUsar.back;
     const p = gradePSA(sidesProv), b = gradeBGS(sidesProv), k = gradeCGC(sidesProv);
     const rec0 = sinDorsoAun ? recomendacion(gradePSA(sidesUsar), gradeBGS(sidesUsar), gradeCGC(sidesUsar)) : recomendacion(p, b, k);
-    const ap = approxScore(sidesUsar);
+    // la nota grande no puede prometer más que lo que PSA daría con lo que vi (sin falsas ilusiones)
+    const ap = conTechoPSA(approxScore(sidesUsar), p);
     const f = sidesUsar.front.res, d = sidesUsar.back ? sidesUsar.back.res : null;
     // Margen de la medida: entre fotos distintas de la misma carta el centrado varía ~±0,6 puntos.
     const MARGEN = rev.combinado ? 0.6 : 1.0;
@@ -1761,6 +1825,16 @@ if (typeof document !== 'undefined') {
       rec = { estado: 'limite', titulo: 'En el límite del 10 en PSA',
         pasos: [`El centrado del frente (${centF0.toFixed(1)}/${(100 - centF0).toFixed(1)}) está justo en la raya de PSA 10 (55/45): puede salir 10 o 9.`,
           'Mándala si un 9 también te sirve; si solo te vale un 10, busca otra copia mejor centrada.', ...rec0.pasos.slice(1)] };
+    }
+    // Opinión sincera y ESTRICTA apuntando al 10 (PSA y Beckett): mandar a gradear es una inversión, así
+    // que una carta en el límite cuenta como que no llega. Manda sobre la recomendación anterior.
+    const marcas0 = ['front', 'back'].flatMap(kk => (c.sides[kk] && c.sides[kk].marks) || []).filter(x => !/Centrado/.test(x.tipo || ''));
+    const op = opinionSincera(sidesUsar, marcas0.filter(x => x.sev === 'bad').length, marcas0.filter(x => x.sev !== 'bad').length, MARGEN);
+    if (!sinDorsoAun && op) {
+      rec = { estado: op.decision === 'si' ? 'enviar' : 'no', titulo: op.titulo,
+        pasos: op.decision === 'si'
+          ? [op.bgs10 ? 'Mándala a PSA; en Beckett también tiene opción de 10, pero es más arriesgado.' : 'Mándala a PSA: en Beckett el 10 pide 50/50 y no llega.', 'Antes de mandarla, revisa la superficie con luz de lado y lupa: rayones finos o líneas de impresión no salen en la foto y bajan el 10.', 'Mándala en funda nueva y toploader o card saver, sin cinta.']
+          : [...op.razones, 'Si crees que la foto salió mal (reflejo, funda, luz), repítela antes de decidir.'] };
     }
     const t = { enviar: 'ok', dudosa: 'mid', no: 'bad', falta: 'mid', limite: 'mid' }[rec.estado];
     const defs = [];
@@ -1790,10 +1864,11 @@ if (typeof document !== 'undefined') {
     const malos = marcas.filter(x => x.sev === 'bad'), leves = marcas.filter(x => x.sev !== 'bad');
     if (malos.length) avisos.push(`${malos.length} detalle${malos.length > 1 ? 's' : ''} que baja${malos.length > 1 ? 'n' : ''} la nota (mira “Dónde están los detalles”).`);
     if (leves.length) avisos.push(`${leves.length} detalle${leves.length > 1 ? 's' : ''} leve${leves.length > 1 ? 's' : ''} por confirmar: míralo${leves.length > 1 ? 's' : ''} tú con una lámpara de lado.`);
-    const decision = { enviar: ['ok', '✅ Sí, la mandaría a gradear'], dudosa: ['mid', '🤔 Solo si te conviene un 9'], no: ['bad', '❌ No la mandaría'], falta: ['mid', '📷 Falta la foto del dorso'], limite: ['mid', '⚖️ En el límite: puede salir 10 o 9'] }[rec.estado];
+    const decision = op && !sinDorsoAun ? (op.decision === 'si' ? ['ok', '✅ ' + op.titulo] : ['bad', '❌ ' + op.titulo]) : { enviar: ['ok', '✅ Sí, la mandaría a gradear'], dudosa: ['mid', '🤔 Solo si te conviene un 9'], no: ['bad', '❌ No la mandaría'], falta: ['mid', '📷 Falta la foto del dorso'], limite: ['mid', '⚖️ En el límite: puede salir 10 o 9'] }[rec.estado];
     const medidaMala = c.sides.front.incoherente && !rev.combinado;
     const veredicto = medidaMala
       ? `<div class="box veredicto bad"><h3>Mi recomendación</h3><p><strong>No pude medir bien el centrado del frente de esta carta</strong>, así que no te doy una nota: prefiero decirte eso a darte un número falso.</p>
+          ${c.sides.front.motivoSinMedir === 'chica' ? '<p><strong>La carta salió muy chica en la foto.</strong> Repítela más cerca: que ocupe unos dos tercios de la foto.</p>' : ''}
           <p class="tiny">Solo te doy el centrado cuando lo pude comprobar: el canto de la carta se ve claro en los 4 lados y el borde impreso mide lo mismo a los cuatro lados. En esta foto no se cumplió (canto que se confunde con el fondo, funda, o un borde con brillos).</p>
           <ul class="avisos"><li>${c.ident ? 'Revisa que la versión elegida arriba sea la exacta (mira el logo y el número de abajo).' : 'Elige la carta exacta arriba con “Buscar por nombre”: con su imagen oficial la mido calcándola.'}</li><li>Toma la foto sin funda, sobre algo liso de un color distinto al borde de la carta (oscuro si el borde es amarillo o plateado; claro si es azul o negro), con luz pareja.</li></ul></div>`
       : reconociendo
@@ -1803,6 +1878,8 @@ if (typeof document !== 'undefined') {
         : `<div class="box veredicto ${decision[0]}">
             <h3>Mi recomendación</h3>
             <div class="decision" style="color:${toneColor(decision[0])}">${decision[1]}</div>
+            ${op && !sinDorsoAun ? `<p>Mi puntaje para mandarla buscando el 10: <strong style="color:${toneColor(op.puntaje >= 8 ? 'ok' : op.puntaje >= 5 ? 'mid' : 'bad')}">${op.puntaje}/10</strong></p>
+            <ul class="avisos"><li><strong>¿PSA 10?</strong> ${esc(op.psaTxt)}</li><li><strong>¿Beckett 10?</strong> ${esc(op.bgsTxt)}</li></ul>` : ''}
             ${notaLinea}
             ${rev.combinado ? `<p class="tiny">✓ Medida con tus ${rev.n} fotos de esta carta (promedio): más fotos, más segura.</p>` : ''}
             ${rec.estado === 'limite' ? `<p>Lo que decide entre 10 y 9: <strong>el centrado del frente</strong>.</p>` : centF > 55 || (centD != null && centD > 75) ? `<p>Lo que la deja sin 10: <strong>el centrado${centF > 55 ? ' del frente' : ' del dorso'}</strong>.</p>`
@@ -1825,6 +1902,8 @@ if (typeof document !== 'undefined') {
       </div>
 
       ${veredicto}
+
+      ${medidaMala ? '' : cajaCentrado(c)}
 
       ${rev.html}
 
@@ -1881,13 +1960,18 @@ if (typeof document !== 'undefined') {
     const img = miniCarta(c, true);
     let right = '<span class="chip info">Sin terminar</span>', sub = c.fecha;
     if (c.sides.front) {
-      const ap = approxScore(c.sides);
+      const ap = conTechoPSA(approxScore(c.sides), c.sides.back ? gradePSA(c.sides) : null);
       const rec = recomendacion(gradePSA(c.sides), gradeBGS(c.sides), gradeCGC(c.sides));
       right = `<div class="score" style="color:${toneColor(tone(ap.nota))}">${ap.nota.toFixed(1)}</div>`;
       sub = rec.titulo;
       // igual que en el resultado: frente a ±1 punto de 55/45 es "en el límite"
       const cf = Math.max(c.sides.front.res.lr, c.sides.front.res.tb);
       if (c.sides.back && (rec.estado === 'enviar' || rec.estado === 'dudosa') && cf > 54 && cf <= 56) sub = 'En el límite del 10 en PSA';
+      // la misma opinión estricta que en el resultado (centrado sin medir → sin opinión)
+      const mk = ['front', 'back'].flatMap(kk => (c.sides[kk] && c.sides[kk].marks) || []).filter(x => !/Centrado/.test(x.tipo || ''));
+      const op = c.sides.back && !c.sides.front.incoherente ? opinionSincera(c.sides, mk.filter(x => x.sev === 'bad').length, mk.filter(x => x.sev !== 'bad').length) : null;
+      if (c.sides.front.incoherente) sub = 'Centrado sin medir';
+      else if (op) sub = `${op.decision === 'si' ? '✅' : '❌'} ${op.titulo} · ${op.puntaje}/10`;
     }
     const del = conBorrar ? `<button class="ghost star" data-col="${c.id}" aria-label="${c.col ? 'Quitar de mi colección' : 'Añadir a mi colección'}">${c.col ? '⭐' : '☆'}</button><button class="ghost" data-del="${c.id}" aria-label="Borrar">🗑</button>` : '';
     const setTxt = c.ident ? `<span class="tiny">${esc(c.ident.setName)} · #${esc(c.ident.number)}</span>` : '';
@@ -1986,13 +2070,17 @@ if (typeof document !== 'undefined') {
   // solo en desarrollo (servido en local): acceso para el banco de pruebas
   if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) window.__dbgApp = { identEstado, fotoFrente, leerNombre: (...a) => leerNombre(...a), leerNumero: (...a) => leerNumero(...a), goStep: n => goStep(n), startScan: () => startScan(), get pts() { return pts; }, get fz() { return fz; }, get cur() { return cur(); }, refOf: c => refOf(c),
     // banco de pruebas: el camino completo de una foto (encontrar la carta + medir el centrado), sin carta elegida
-    medir: (data, w, h, s = 'front') => {
-      const q = detectCardQuad(data, w, h, true), ref = s === 'front' ? null : { sig: BACK_SIG };
+    medir: (data, w, h, s = 'front', refIm = null) => {
+      // refIm: imagen "oficial" de la carta (como si Diego la hubiera elegido en el paso 1)
+      const c = { sides: {} };
+      if (refIm) { c.ident = { id: '__banco' }; refMem.__banco = refDesdeImagen(refIm); }
+      const q = detectCardQuad(data, w, h, true), ref = s === 'front' ? (refIm ? refMem.__banco : null) : { sig: BACK_SIG };
       const el = bestCardQuad(data, w, h, q, ref && ref.sig);
       let p = el.pts; if (!p) return null;
       if (ref) { const m = matchReference(data, w, h, p, ref.sig, q ? q.bg : [30, 30, 30]); if (m && m.sim > 0.3) p = m.pts; }
       const base = new Uint8ClampedArray(warpImage(data, w, h, p));
-      const auto = autoFrame({ sides: {} }, s, data, w, h, p, base);
+      const auto = autoFrame(c, s, data, w, h, p, base);
+      delete refMem.__banco;
       return { quad0: p, pts: auto && auto.pts || p, auto, how: el.how };
     } };
   $('verFoto').onclick = () => { if (fz.width && pts.length === 4) { marcoVisto = null; showFrozen(); } };

@@ -1212,10 +1212,11 @@ function centeringPct(a, b) {
 }
 
 function centeringScore(pct) {
-  const cuts = [55, 60, 65, 70, 75, 80, 85];
-  const grades = [10, 9, 8, 7, 6, 5, 4];
+  // tabla de PSA (frente): 10 ≤ 55/45, 9 ≤ 60/40, 8 ≤ 65/35, 7 ≤ 70/30, 6 ≤ 80/20, 5 y 4 ≤ 85/15, 3 ≤ 90/10
+  const cuts = [55, 60, 65, 70, 80, 85, 90];
+  const grades = [10, 9, 8, 7, 6, 5, 3];
   for (let i = 0; i < cuts.length; i++) if (pct <= cuts[i]) return grades[i];
-  return 3;
+  return 2;
 }
 
 function bandScore(f, cuts) {
@@ -1330,12 +1331,14 @@ function interp(x, pts) {
 }
 
 const APPROX_CENTER = [[50, 10], [55, 9.6], [60, 9.0], [65, 8.0], [70, 7.0], [75, 6.0], [80, 5.0], [85, 4.0], [100, 1]];
+// dorso: PSA tolera mucho más (10 hasta 75/25, 9 hasta 90/10)
+const APPROX_CENTER_BACK = [[50, 10], [65, 9.8], [75, 9.5], [90, 9.0], [100, 6]];
 const APPROX_BAND = [[0, 10], [0.02, 9.6], [0.05, 9.0], [0.10, 8.0], [0.20, 7.0], [0.35, 6.0], [0.50, 5.0], [1, 3]];
 const APPROX_SURF = [[0, 9.5], [0.01, 9.0], [0.02, 8.5], [0.04, 8.0], [0.07, 7.0], [0.12, 6.0], [1, 4]];
 
 // Nota de una cara (frente o dorso) con decimales.
-function approxSide(s) {
-  const c = interp(Math.max(s.res.lr, s.res.tb), APPROX_CENTER);
+function approxSide(s, dorso = false) {
+  const c = interp(Math.max(s.res.lr, s.res.tb), dorso ? APPROX_CENTER_BACK : APPROX_CENTER);
   const lista = v => Array.isArray(v) && v.length ? v : [0];
   const k = interp(Math.max(...lista(s.res.corners)), APPROX_BAND);
   const e = interp(Math.max(...lista(s.res.edges)), APPROX_BAND);
@@ -1348,14 +1351,18 @@ function approxSide(s) {
 function approxScore(sides) {
   if (!sides.front) return null;
   const f = approxSide(sides.front);
-  const b = sides.back ? approxSide(sides.back) : null;
+  const b = sides.back ? approxSide(sides.back, true) : null;
   // Del lado con dorso, se toma el peor valor de cada medida entre frente y dorso.
   const pick = k => b ? Math.min(f[k], b[k]) : f[k];
   const parts = { centrado: pick('centrado'), esquinas: pick('esquinas'), bordes: pick('bordes'), superficie: pick('superficie') };
   const w = { centrado: 0.3, esquinas: 0.25, bordes: 0.25, superficie: 0.2 };
   const media = Object.keys(w).reduce((a, k) => a + parts[k] * w[k], 0);
   const peor = Math.min(...Object.values(parts));
-  const nota = Math.min(media, peor + 1.5);
+  // El centrado pone un TECHO a la nota, como en PSA: pasado 55/45 de frente ya no hay 10, pasado
+  // 60/40 no hay 9, etc. (dorso: pasado 75/25 no hay 10, pasado 90/10 no hay 9). Sin ilusiones.
+  const cf = Math.max(sides.front.res.lr, sides.front.res.tb), cb = sides.back ? Math.max(sides.back.res.lr, sides.back.res.tb) : 50;
+  const techo = Math.min(cf <= 55 ? 10 : cf <= 60 ? 9 : cf <= 65 ? 8 : cf <= 70 ? 7 : cf <= 80 ? 6 : cf <= 85 ? 5 : cf <= 90 ? 3 : 2, cb <= 75 ? 10 : cb <= 90 ? 9 : 2);
+  const nota = Math.min(media, peor + 1.5, techo);
   const margen = b ? 0.2 : 0.4;
   const r1 = x => Math.round(x * 10) / 10;
   return {
@@ -1874,6 +1881,31 @@ function rectasDelLado(d, sw, sh, pts, desde, hasta, giro = 0.02) {
     lados.push({ A, B, nx, ny, L, rectas: salida });
   }
   return { lados, hgt };
+}
+
+// Control final del recuadro: cada lado tiene que caer JUSTO sobre una recta larga y nítida de la
+// foto (el canto de la carta) y, por dentro de los 4 lados, tiene que verse el MISMO borde de la carta
+// (si un lado quedó en el filo de una funda, por dentro de ese lado se ve la mesa, no el borde).
+// Si no, la medida del centrado no vale aunque salga "pareja".
+function ladosFirmes(d, sw, sh, pts) {
+  const R = rectasDelLado(d, sw, sh, pts, -0.008, 0.008, 0.01);
+  if (!R) return { ok: false, lados: [false, false, false, false] };
+  const dist = (a, b) => a && b ? Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) : 999;
+  const tolA = Math.max(3, 0.003 * R.hgt);
+  const sel = R.lados.map(ld => ld.rectas.filter(r => r.apoyo >= 0.6 && dist(r.fuera, r.dentro) >= 30 && Math.abs(r.a) <= tolA && Math.abs(r.b) <= Math.max(4, 0.004 * ld.L))
+    .sort((x, y) => Math.abs(x.a) - Math.abs(y.a))[0] || null);
+  const lados = sel.map(Boolean);
+  // mismo borde = mismo matiz (una sombra o la luz despareja solo lo oscurecen) y brillo parecido
+  // (a menos de 2,5×). Por dentro del filo de una funda se ve la mesa: otro matiz o mucho más oscuro.
+  const matiz = c => { const t = c[0] + c[1] + c[2] + 1; return [c[0] / t, c[1] / t, c[2] / t]; };
+  let difBorde = 0, razon = 1;
+  if (lados.every(Boolean)) for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+    const a = sel[i].dentro, b = sel[j].dentro, ma = matiz(a), mb = matiz(b);
+    difBorde = Math.max(difBorde, Math.abs(ma[0] - mb[0]) + Math.abs(ma[1] - mb[1]) + Math.abs(ma[2] - mb[2]));
+    const la = a[0] + a[1] + a[2] + 10, lb = b[0] + b[1] + b[2] + 10;
+    razon = Math.max(razon, la / lb, lb / la);
+  }
+  return { ok: lados.every(Boolean) && difBorde <= 0.12 && razon <= 2.5, lados, difBorde, razon, dentro: sel.map(r => r && r.dentro) };
 }
 
 // Afinado final de cada lado: la recta larga más nítida cerca del lado (permite que esté algo girada
@@ -2956,6 +2988,88 @@ function recomendacion(p, b, k) {
     pasos: ['Con estas medidas no llega a 9 en ninguna empresa.', 'Si el problema es la foto (luz, reflejo, esquinas mal marcadas), repítela antes de decidir.'] };
 }
 
+// Explicación del centrado en palabras, lado por lado, contra lo que piden PSA y Beckett.
+// frame: { iL, iR, iT, iB } en % del ancho/alto de la carta (63 × 88 mm). dorso: true si es el dorso.
+// Reglas (criterios/CRITERIOS.md, ~105 h de videos): PSA frente 10 ≤ 55/45, 9 ≤ 60/40, 8 ≤ 65/35,
+// 7 ≤ 70/30, 6 ≤ 80/20, 5 ≤ 85/15; dorso 10 ≤ 75/25, 9 a 4 ≤ 90/10 (tabla de PSA). Beckett 10 (Pristine/Black Label): frente 50/50, dorso 55/45.
+function explicarCentrado(frame, dorso = false) {
+  if (!frame) return null;
+  const mmF = n => n.toFixed(2).replace('.', ',');
+  const cortes = dorso ? [[75, 10], [90, 9]] : [[55, 10], [60, 9], [65, 8], [70, 7], [80, 6], [85, 5]];
+  const lim10 = dorso ? 75 : 55, bgs = dorso ? 55 : 50;
+  const ejes = [['Izquierda–derecha', 'izquierda', 'derecha', frame.iL * 0.63, frame.iR * 0.63], ['Arriba–abajo', 'arriba', 'abajo', frame.iT * 0.88, frame.iB * 0.88]].map(([eje, na, nb, a, b]) => {
+    const tot = a + b, pct = Math.max(a, b) / tot * 100, ancho = a >= b ? na : nb, angosto = a >= b ? nb : na;
+    const dif = Math.abs(a - b), permitido = (2 * lim10 / 100 - 1) * tot, sobra = permitido - dif;
+    const psa = (cortes.find(([c]) => pct <= c) || [0, dorso ? 2 : 4])[1];
+    const estado = pct <= lim10 - 1 ? 'bien' : pct <= lim10 + 1 ? 'raya' : 'mal';
+    const pr = Math.round(pct * 10) / 10, r = `${pr.toFixed(1).replace('.', ',')}/${(100 - pr).toFixed(1).replace('.', ',')}`;
+    const frases = [`Borde de ${na}: ${mmF(a)} mm · de ${nb}: ${mmF(b)} mm → ${r}.`];
+    if (dif < 0.03) frases.push('Los dos lados miden prácticamente lo mismo: centrado perfecto en esta dirección.');
+    else frases.push(`El de ${ancho} es ${mmF(dif)} mm más ancho que el de ${angosto}: el dibujo está corrido hacia ${angosto === 'izquierda' || angosto === 'derecha' ? 'la ' + angosto : angosto}.`);
+    frases.push(sobra >= 0
+      ? `PSA 10 permite hasta ${lim10}/${100 - lim10}: con estos bordes, una diferencia de hasta ${mmF(permitido)} mm. Tiene ${mmF(dif)} mm, le sobran ${mmF(sobra)} mm.`
+      : `PSA 10 permite hasta ${lim10}/${100 - lim10}: con estos bordes, una diferencia de como mucho ${mmF(permitido)} mm. Tiene ${mmF(dif)} mm: se pasa por ${mmF(-sobra)} mm. Por esta dirección lo máximo sería PSA ${psa}.`);
+    if (estado === 'raya') frases.push('Está justo en la raya: la foto mide con ±1 punto (unos ±0,05 mm por lado), así que no se puede asegurar de qué lado cae.');
+    const bgsOk = pct <= bgs + (dorso ? 0 : 1);
+    frases.push(dorso ? `Beckett 10 pide 55/45 en el dorso: ${bgsOk ? 'cumple' : 'no cumple'}.` : `Beckett 10 pide 50/50 (casi perfecto): ${bgsOk ? 'está prácticamente perfecto, cumple' : 'no cumple'}.`);
+    return { eje, a: { nombre: na, mm: a }, b: { nombre: nb, mm: b }, pct, ratio: r, ancho, dif, permitido, sobra, psa, estado, bgsOk, frases };
+  });
+  const peor = ejes.reduce((m, e) => e.pct > m.pct ? e : m, ejes[0]);
+  const doble = !dorso && ejes.every(e => e.pct > 52.5);
+  const estado = ejes.some(e => e.estado === 'mal') ? 'mal' : ejes.some(e => e.estado === 'raya') ? 'raya' : doble ? 'raya' : 'bien';
+  const quien = dorso ? 'El dorso' : 'El frente';
+  const resumen = estado === 'bien' ? `${quien} está bien centrado para PSA 10: los dos pares de bordes están dentro de ${lim10}/${100 - lim10} con margen.`
+    : estado === 'raya' ? (doble && ejes.every(e => e.estado === 'bien') ? `${quien} está corrido en las DOS direcciones a la vez (en diagonal). Cada una por separado entra en ${lim10}/${100 - lim10}, pero según varios coleccionistas PSA es más duro cuando el descentrado es doble: no lo daría por seguro.` : `${quien} está en la raya del 10 de PSA (${peor.ratio}): puede salir 10 o 9.`)
+    : `${quien} está mal centrado para PSA 10: ${peor.eje.toLowerCase()} da ${peor.ratio} y el máximo es ${lim10}/${100 - lim10}. Por centrado, lo máximo sería PSA ${Math.min(...ejes.map(e => e.psa))}.`;
+  return { ejes, estado, resumen, doble, psaMax: Math.min(...ejes.map(e => e.psa)), bgs10: ejes.every(e => e.bgsOk) };
+}
+
+// Opinión sincera (estricta) apuntando SIEMPRE al 10, en PSA y en Beckett. Mandar a gradear cuesta
+// plata: solo se dice "sí" cuando el 10 es realista CON margen (la foto mide el centrado con ±1 punto;
+// una carta "justo en la raya" se trata como que no llega). sides: { front: {res}, back: {res} | null }.
+// malos/leves: cantidad de detalles marcados en esquinas, bordes o superficie.
+function opinionSincera(sides, malos = 0, leves = 0, margen = 1) {
+  const f = sides.front && sides.front.res, b = sides.back && sides.back.res;
+  if (!f) return null;
+  const cf = Math.max(f.lr, f.tb), cb = b ? Math.max(b.lr, b.tb) : null;
+  const sub = k => Math.min(f.sub[k], b ? b.sub[k] : 10);
+  const esq = sub('esquinas'), bor = sub('bordes');
+  const razones = [];
+  // puntaje = el peor de los factores (un solo problema basta para perder el 10)
+  let fc = cf <= 55 - 2 * margen ? 10 : cf <= 55 - margen ? 8 : cf <= 55 ? 5 : cf <= 55 + margen ? 3 : 1;
+  const fb = cb === null ? 10 : cb <= 70 ? 10 : cb <= 75 - margen ? 8 : cb <= 75 ? 5 : cb <= 75 + margen ? 3 : 1;
+  const fe = esq >= 10 ? 10 : esq >= 9 ? 3 : 1, fo = bor >= 10 ? 10 : bor >= 9 ? 3 : 1;
+  const fm = malos ? 2 : leves ? 7 : 10;
+  const r1 = x => { const v = Math.round(x * 10) / 10; return `${v.toFixed(1).replace('.', ',')}/${(100 - v).toFixed(1).replace('.', ',')}`; };
+  if (fc < 8) razones.push(cf > 55 ? `Centrado del frente ${r1(cf)}: pasa el 55/45 que pide PSA 10.` : `Centrado del frente ${r1(cf)}: está a menos de ${margen.toFixed(0)} punto del límite de PSA 10 (55/45). Con el margen de la foto no te puedo asegurar que entre.`);
+  // corrida en las DOS direcciones a la vez: la tolerancia de 55/45 es para una sola (Mr. Mint, en
+  // Sports Card Investor); con descentrado doble no se da el 10 por seguro
+  const doble = f.lr > 52.5 && f.tb > 52.5 && fc >= 8;
+  if (doble) { fc = 5; razones.push(`El frente está corrido en las dos direcciones a la vez (${r1(f.lr)} y ${r1(f.tb)}): PSA suele ser más duro con el descentrado doble.`); }
+  if (fb < 8) razones.push(cb > 75 ? `Centrado del dorso ${r1(cb)}: pasa el 75/25 que pide PSA 10.` : `Centrado del dorso ${r1(cb)}: justo en el límite de PSA 10 (75/25).`);
+  if (fe < 10) razones.push('Las esquinas no se ven perfectas (blanqueado o desgaste): con eso no sale 10.');
+  if (fo < 10) razones.push('Los bordes no se ven perfectos (blanqueado o desgaste): con eso no sale 10.');
+  if (malos) razones.push(`Encontré ${malos} detalle${malos > 1 ? 's' : ''} que baja${malos > 1 ? 'n' : ''} la nota.`);
+  else if (leves) razones.push(`Hay ${leves} detalle${leves > 1 ? 's' : ''} leve${leves > 1 ? 's' : ''} por confirmar con lámpara: si es real, adiós al 10.`);
+  // la superficie no se puede confirmar con una foto: nunca 10/10 de puntaje
+  const puntaje = Math.min(9, fc, fb, fe, fo, fm);
+  const psa10 = puntaje >= 8;
+  // Beckett 10 (Pristine o Black Label): centrado 50/50 frente y 55/45 dorso, todo en 10. Con ±1 punto
+  // de la foto, solo se puede decir "posible" si el frente está a 1 punto del 50/50.
+  const bgs10 = psa10 && cf <= 50 + margen && (cb === null || cb <= 55 - margen);
+  const bgsTxt = bgs10 ? `Posible: el centrado (${r1(cf)}) está dentro de lo que Beckett pide para 10 (50/50), pero tan justo que es una moneda al aire.`
+    : cf > 50 + margen ? `No: Beckett pide 50/50 de frente para el 10 y esta tiene ${r1(cf)}. Lo realista en Beckett sería 9.5 como mucho.`
+    : cb !== null && cb > 55 - margen ? `No: Beckett pide 55/45 en el dorso para el 10 y este tiene ${r1(cb)}.`
+    : 'No: con lo que vi no llega al 10 de Beckett.';
+  const psaTxt = psa10 ? 'Sí: centrado, esquinas y bordes cumplen el 10 con margen.' : `No: ${razones[0] ? razones[0].replace(/\.$/, '') : 'no cumple'}.`;
+  let decision, titulo;
+  if (!b) { decision = 'falta'; titulo = 'Me falta el dorso para decidir'; }
+  else if (psa10) { decision = 'si'; titulo = bgs10 ? 'Sí la mandaría (PSA, y es candidata a 10 en Beckett)' : 'Sí la mandaría, a PSA'; }
+  else if (puntaje >= 5) { decision = 'no'; titulo = 'No la mandaría buscando el 10'; razones.push('Lo más probable es un 9: solo mándala si un 9 te sirve igual para lo que pagas.'); }
+  else { decision = 'no'; titulo = 'No la mandaría'; }
+  return { puntaje, decision, titulo, psa10, bgs10, psaTxt, bgsTxt, razones };
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { completarProporcion, artFit, artShift, artRegister, cantoPorDibujo, bordeOficial, parecidoZona, parecidoZona, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
+  module.exports = { explicarCentrado, opinionSincera, ladosFirmes, completarProporcion, artFit, artShift, artRegister, cantoPorDibujo, bordeOficial, parecidoZona, parecidoZona, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
 }

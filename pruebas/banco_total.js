@@ -14,9 +14,19 @@
     g.beginPath(); g.roundRect(0, 0, 630, 880, 30); g.clip();
     const gr = g.createLinearGradient(0, 0, 630, 880); gr.addColorStop(0, borde[0]); gr.addColorStop(1, borde[1]); g.fillStyle = gr; g.fillRect(0, 0, 630, 880);
     g.drawImage(im, 70, 110, 460, 420, L, T, 630 - L - R, 880 - T - B);
-    for (let i = 0; i < brillo; i++) { const x = rnd() * 630, y = rnd() * 880; g.fillStyle = `hsl(${rnd() * 360},90%,${55 + rnd() * 40}%)`; const z = 1 + rnd() * 3; g.fillRect(x, y, z, z); }
+    // los brillos son parte de lo IMPRESO: se corren junto con el dibujo (solo el corte cambia)
+    const ox = (L - R) / 2, oy = (T - B) / 2, brillos = [];
+    for (let i = 0; i < brillo; i++) brillos.push([rnd() * 680 - 25, rnd() * 930 - 25, `hsl(${rnd() * 360},90%,${55 + rnd() * 40}%)`, 1 + rnd() * 3]);
+    for (const [x, y, col, z] of brillos) { g.fillStyle = col; g.fillRect(x + ox, y + oy, z, z); }
     const o = new Image(); o.src = c.toDataURL(); await o.decode();
-    return { im: o, truth: { lr: L / (L + R) * 100, tb: T / (T + B) * 100 } };
+    // la "oficial": el mismo dibujo con el borde perfectamente centrado (como la imagen de TCGdex)
+    const c2 = document.createElement('canvas'); c2.width = 630; c2.height = 880; const g2 = c2.getContext('2d');
+    g2.beginPath(); g2.roundRect(0, 0, 630, 880, 30); g2.clip(); g2.fillStyle = gr; g2.fillRect(0, 0, 630, 880);
+    const lx = (L + R) / 2, ty = (T + B) / 2;
+    g2.drawImage(im, 70, 110, 460, 420, lx, ty, 630 - 2 * lx, 880 - 2 * ty);
+    for (const [x, y, col, z] of brillos) { g2.fillStyle = col; g2.fillRect(x, y, z, z); }
+    const of = new Image(); of.src = c2.toDataURL(); await of.decode();
+    return { im: o, oficial: of, truth: { lr: L / (L + R) * 100, tb: T / (T + B) * 100 } };
   };
 
   const fondos = {
@@ -83,11 +93,24 @@
       const rf = g.createLinearGradient(-cw / 2, -ch / 2, cw / 2, ch / 2); rf.addColorStop(0.35, 'rgba(255,255,255,0)'); rf.addColorStop(0.45, 'rgba(255,255,255,.18)'); rf.addColorStop(0.55, 'rgba(255,255,255,0)');
       g.fillStyle = rf; g.fillRect(-cw / 2 - m, -ch / 2 - m, cw + 2 * m, ch + 3 * m); g.restore();
     }
+    // reflejo de una lámpara sobre la carta (banda clara en diagonal)
+    if (o.reflejo) {
+      g.save(); g.translate(cx, cy); g.rotate(ang + 0.6);
+      const rf = g.createLinearGradient(-ch * 0.15, 0, ch * 0.15, 0); rf.addColorStop(0, 'rgba(255,255,255,0)'); rf.addColorStop(0.5, `rgba(255,255,255,${o.reflejo})`); rf.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = rf; g.fillRect(-ch * 0.15, -ch * 0.6, ch * 0.3, ch * 1.2); g.restore();
+    }
+    // dedos sujetando la carta por la esquina de abajo a la izquierda
+    if (o.mano) {
+      const [hx, hy] = real[3];
+      g.save(); g.fillStyle = '#c98f6c'; g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 16;
+      g.beginPath(); g.ellipse(hx - ch * 0.02, hy + ch * 0.01, ch * 0.07, ch * 0.04, -0.6, 0, 7); g.fill();
+      g.beginPath(); g.ellipse(hx - ch * 0.12, hy + ch * 0.12, ch * 0.14, ch * 0.11, -0.6, 0, 7); g.fill(); g.restore();
+    }
     // luz desigual, desenfoque, ruido y JPEG
     const rg = g.createRadialGradient(Wp * 0.3, Hp * 0.2, 50, Wp * 0.5, Hp * 0.5, Hp * 0.9); rg.addColorStop(0, 'rgba(255,255,255,.10)'); rg.addColorStop(1, 'rgba(0,0,0,.22)');
     g.fillStyle = rg; g.fillRect(0, 0, Wp, Hp);
     const c2 = document.createElement('canvas'); c2.width = Wp; c2.height = Hp; const g2 = c2.getContext('2d', { willReadFrequently: true });
-    g2.filter = `blur(${o.blur ?? 1.0}px)`; g2.drawImage(c, 0, 0); g2.filter = 'none';
+    g2.filter = `blur(${o.blur ?? 1.0}px)${o.oscuro ? ' brightness(' + o.oscuro + ')' : ''}`; g2.drawImage(c, 0, 0); g2.filter = 'none';
     const id2 = g2.getImageData(0, 0, Wp, Hp), d2 = id2.data;
     for (let i = 0; i < d2.length; i += 4) { const n = (rnd() - 0.5) * (o.noise ?? 10); d2[i] += n; d2[i + 1] += n; d2[i + 2] += n; }
     g2.putImageData(id2, 0, 0);
@@ -135,14 +158,14 @@
       for (const e of __ESC) {
         if (filtro.esc && !e.n.includes(filtro.esc)) continue;
         const ph = await __fotoT(card.im, { ...e, seed: 7 + nc.length * 13 + e.n.length + (filtro.semilla || 0) });
-        const r = __dbgApp.medir(ph.data, ph.w, ph.h, 'front');
+        const r = __dbgApp.medir(ph.data, ph.w, ph.h, 'front', filtro.oficial ? card.oficial : null);
         tot.n++;
         if (!r || !r.auto) { filas.push(`${nc} · ${e.n}: NO LA ENCONTRÓ`); tot.sinMedir++; continue; }
         const ee = __errEsq(r.pts, ph.real); tot.esq.push(ee);
         const f = P(r.auto.frame), err = Math.max(Math.abs(f.lr - card.truth.lr), Math.abs(f.tb - card.truth.tb));
         const muestra = !r.auto.incoherente && (filtro.estricto ? r.auto.seguro : true);
         if (muestra) { tot.muestra++; if (err > 1) tot.malMostrado++; } else tot.sinMedir++;
-        filas.push(`${err > 1 && muestra ? '❌' : err > 1 ? '·' : '✅'} ${nc} · ${e.n}: real ${card.truth.lr.toFixed(1)}/${card.truth.tb.toFixed(1)} app ${f.lr.toFixed(1)}/${f.tb.toFixed(1)} (err ${err.toFixed(1)}) esquinas ${ee.toFixed(2)}% ${r.auto.metodo || ''}${r.auto.seguro ? ' seg' : ''}${r.auto.incoherente ? ' NO-MEDIDO' : ''} [${r.how}]`);
+        filas.push(`${err > 1 && muestra ? '❌' : err > 1 ? '·' : '✅'} ${nc} · ${e.n}: real ${card.truth.lr.toFixed(1)}/${card.truth.tb.toFixed(1)} app ${f.lr.toFixed(1)}/${f.tb.toFixed(1)} (err ${err.toFixed(1)}) esquinas ${ee.toFixed(2)}% mm ${(((r.auto.frame.iL + r.auto.frame.iR) * 0.63 - (r.auto.frame.iT + r.auto.frame.iB) * 0.88)).toFixed(2)} ${r.auto.metodo || ''}${r.auto.seguro ? ' seg' : ''}${r.auto.confirmada ? ' conf' : ''}${r.auto.incoherente ? ' NO-MEDIDO' : ''} [${r.how}]`);
       }
     }
     const esqMal = tot.esq.filter(x => x > 0.3).length;
@@ -163,6 +186,21 @@
     const bgs = ['piel', 'jeans', 'madera', 'negro', 'blanco', 'gris'];
     window.__ESC = [];
     for (let i = 0; i < 10; i++) window.__ESC.push({ n: 'azar ' + i, bg: bgs[Math.floor(rnd() * bgs.length)], fill: 0.5 + rnd() * 0.38, deg: (rnd() - 0.5) * 24, persp: rnd() * 0.05, funda: rnd() < 0.25, dx: (rnd() - 0.5) * 0.1, dy: (rnd() - 0.5) * 0.1, blur: 0.6 + rnd() * 1.2, noise: 6 + rnd() * 10 });
+  };
+  // tercera tanda: lo más difícil (reflejo, dedos, perspectiva fuerte, poca luz, muy chica)
+  window.__prepT3 = () => {
+    window.__ESC = [
+      { n: 'reflejo fuerte', bg: 'negro', fill: 0.7, reflejo: 0.55 },
+      { n: 'reflejo en piel', bg: 'piel', fill: 0.65, reflejo: 0.4, deg: 6 },
+      { n: 'dedos en la esquina', bg: 'madera', fill: 0.6, mano: true, deg: -5 },
+      { n: 'dedos sobre piel', bg: 'jeans', fill: 0.6, mano: true, deg: 4 },
+      { n: 'perspectiva fuerte', bg: 'negro', fill: 0.65, persp: 0.09, deg: 8 },
+      { n: 'poca luz', bg: 'madera', fill: 0.65, oscuro: 0.55, noise: 22 },
+      { n: 'chica (40%)', bg: 'gris', fill: 0.4, dx: 0.1 },
+      { n: 'movida', bg: 'negro', fill: 0.7, blur: 2.6 },
+      { n: 'funda + reflejo', bg: 'negro', fill: 0.65, funda: true, reflejo: 0.35 },
+      { n: 'girada 30°', bg: 'madera', fill: 0.55, deg: 30 },
+    ];
   };
   // dibuja un caso: rojo = carta verdadera, verde = lo que encontró, celeste = recorte final
   window.__ver = async (ci, ei, zoom) => {
