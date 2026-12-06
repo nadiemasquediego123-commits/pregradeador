@@ -1563,13 +1563,13 @@ if (typeof document !== 'undefined') {
   const palabra = n => n >= 9.5 ? 'Casi perfecta' : n >= 9 ? 'Excelente' : n >= 8 ? 'Muy buena' : n >= 7 ? 'Buena' : 'Con desgaste';
   const ratio = v => `${Math.round(v)}/${100 - Math.round(v)}`;
 
-  function ring(n, t) {
+  function ring(n, t, txt) {
     const R = 46, C = 2 * Math.PI * R, f = clamp(n / 10, 0, 1);
     return `<svg width="116" height="116" viewBox="0 0 116 116">
       <circle cx="58" cy="58" r="${R}" fill="none" stroke="#ebe7f5" stroke-width="12"/>
       <circle cx="58" cy="58" r="${R}" fill="none" stroke="${toneColor(t)}" stroke-width="12" stroke-linecap="round"
         stroke-dasharray="${C * f} ${C}" transform="rotate(-90 58 58)"/>
-      <text x="58" y="66" text-anchor="middle" font-size="30" font-weight="800" fill="#1f1a33">${n.toFixed(1)}</text></svg>`;
+      <text x="58" y="${txt != null ? 65 : 66}" text-anchor="middle" font-size="${txt != null ? 22 : 30}" font-weight="800" fill="#1f1a33">${txt != null ? txt : n.toFixed(1)}</text></svg>`;
   }
 
   function coTile(nombre, g) {
@@ -1847,7 +1847,12 @@ if (typeof document !== 'undefined') {
     const reconociendo = !general && !c.ident && ie && ie.st === 'buscando';
     const sinCarta = !general && !c.ident && !reconociendo;
     const notaDe = g => g.techo === null ? 'menos de 9' : (g.etiqueta || String(g.techo));
-    const notaLinea = sinDorsoAun
+    const medidaMala = c.sides.front.incoherente && !rev.combinado;
+    // NOTA PRECISA (la más probable, buena o mala) en PSA y Beckett, con lo que la limita
+    const np = !medidaMala && !sinCarta && !reconociendo ? notaPrecisa(sidesUsar) : null;
+    const notaLinea = np ? `<p>Nota más probable${sinDorsoAun ? ' <span class="soft">(si el dorso sale bien centrado)</span>' : ''}: <strong>PSA ${np.psa}${np.psaAlt != null ? ` (podría ser ${np.psaAlt})` : ''} · Beckett ${esc(np.bgsEtiqueta)}</strong></p>
+        <ul class="avisos">${[...np.razonesPSA.map(x => 'PSA: ' + x), ...np.razonesBGS.map(x => 'Beckett: ' + x)].map(x => `<li>${esc(x)}</li>`).join('')}</ul>`
+      : sinDorsoAun
       ? `<p>Si el dorso sale bien centrado: <strong>PSA ${esc(notaDe(p))} · BGS ${esc(notaDe(b))} · CGC ${esc(notaDe(k))}</strong>. <span class="soft">Súbelo para la nota final.</span></p>`
       : `<p>Nota que espero: <strong>PSA ${esc(notaDe(p))} · BGS ${esc(notaDe(b))} · CGC ${esc(notaDe(k))}</strong> <span class="soft">(general ${ap.nota.toFixed(1)}, entre ${ap.rango[0].toFixed(1)} y ${ap.rango[1].toFixed(1)})</span></p>`;
     const partes = Object.entries(ap.partes).filter(([, v]) => v != null).sort((x, y) => x[1] - y[1]);
@@ -1865,7 +1870,6 @@ if (typeof document !== 'undefined') {
     if (malos.length) avisos.push(`${malos.length} detalle${malos.length > 1 ? 's' : ''} que baja${malos.length > 1 ? 'n' : ''} la nota (mira “Dónde están los detalles”).`);
     if (leves.length) avisos.push(`${leves.length} detalle${leves.length > 1 ? 's' : ''} leve${leves.length > 1 ? 's' : ''} por confirmar: míralo${leves.length > 1 ? 's' : ''} tú con una lámpara de lado.`);
     const decision = op && !sinDorsoAun ? (op.decision === 'si' ? ['ok', '✅ ' + op.titulo] : ['bad', '❌ ' + op.titulo]) : { enviar: ['ok', '✅ Sí, la mandaría a gradear'], dudosa: ['mid', '🤔 Solo si te conviene un 9'], no: ['bad', '❌ No la mandaría'], falta: ['mid', '📷 Falta la foto del dorso'], limite: ['mid', '⚖️ En el límite: puede salir 10 o 9'] }[rec.estado];
-    const medidaMala = c.sides.front.incoherente && !rev.combinado;
     const veredicto = medidaMala
       ? `<div class="box veredicto bad"><h3>Mi recomendación</h3><p><strong>No pude medir bien el centrado del frente de esta carta</strong>, así que no te doy una nota: prefiero decirte eso a darte un número falso.</p>
           ${c.sides.front.motivoSinMedir === 'chica' ? '<p><strong>La carta salió muy chica en la foto.</strong> Repítela más cerca: que ocupe unos dos tercios de la foto.</p>' : ''}
@@ -1894,10 +1898,10 @@ if (typeof document !== 'undefined') {
       <div class="box">
         ${cardHead(c)}
         <div class="ring" style="margin-top:16px">
-          ${ring(ap.nota, tone(ap.nota))}
-          <div><span class="chip ${tone(ap.nota)}">${palabra(ap.nota)}</span>
+          ${np ? ring(np.psa, tone(np.psa), 'PSA ' + np.psa) : ring(ap.nota, tone(ap.nota))}
+          <div><span class="chip ${tone(np ? np.psa : ap.nota)}">${np ? 'Nota más probable' : palabra(ap.nota)}</span>
             <div class="verdict" style="color:${toneColor(medidaMala ? 'bad' : sinCarta || reconociendo ? 'mid' : t)}">${medidaMala ? 'Centrado sin medir' : sinCarta ? 'Nota provisional' : reconociendo ? 'Calculando…' : esc(rec.titulo)}</div>
-            <p class="tiny">Nota estimada ${ap.rango[0].toFixed(1)}–${ap.rango[1].toFixed(1)}${ap.sinDorso ? ' · sin dorso es menos precisa' : ''}</p></div>
+            <p class="tiny">${np ? `Beckett ${esc(np.bgsEtiqueta)}${np.psaAlt != null ? ` · en la raya: podría salir PSA ${np.psaAlt}` : ''}${np.sinDorso ? ' · sin dorso es menos precisa' : ''}` : `Nota estimada ${ap.rango[0].toFixed(1)}–${ap.rango[1].toFixed(1)}${ap.sinDorso ? ' · sin dorso es menos precisa' : ''}`}</p></div>
         </div>
       </div>
 
@@ -1962,7 +1966,8 @@ if (typeof document !== 'undefined') {
     if (c.sides.front) {
       const ap = conTechoPSA(approxScore(c.sides), c.sides.back ? gradePSA(c.sides) : null);
       const rec = recomendacion(gradePSA(c.sides), gradeBGS(c.sides), gradeCGC(c.sides));
-      right = `<div class="score" style="color:${toneColor(tone(ap.nota))}">${ap.nota.toFixed(1)}</div>`;
+      const npL = !c.sides.front.incoherente ? notaPrecisa(c.sides) : null;
+      right = npL ? `<div class="score" style="color:${toneColor(tone(npL.psa))}">PSA ${npL.psa}</div>` : `<div class="score" style="color:${toneColor(tone(ap.nota))}">${ap.nota.toFixed(1)}</div>`;
       sub = rec.titulo;
       // igual que en el resultado: frente a ±1 punto de 55/45 es "en el límite"
       const cf = Math.max(c.sides.front.res.lr, c.sides.front.res.tb);

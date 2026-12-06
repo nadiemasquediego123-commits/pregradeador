@@ -631,3 +631,30 @@ Probado en el navegador: un archivo roto da el aviso y no se traba; la misma fot
 - La nota grande del resultado no puede superar lo que PSA daría (`conTechoPSA`). Antes una carta con un borde blanqueado mostraba "9.5 casi perfecta"; ahora muestra 8.
 
 **Pruebas:** `pruebas/prueba_opinion.ts` (nueva) y `prueba_aprox.ts`, actualizada a la tabla de PSA. Todas las pruebas Deno están bien.
+
+## 36. v42 — Nota más precisa (PSA entero, Beckett con subnotas) e ícono con tema Pokémon
+
+**Lo que pidió Diego:** "la nota más precisa posible, sea buena o mala" y que la app tenga una miniatura de Pokémon.
+
+**Nota precisa (`notaPrecisa`, core.js):**
+- **PSA:** nota entera, la del peor criterio.
+  - Centrado con la tabla de PSA (frente 55/60/65/70/80/85/90, dorso 75/90).
+  - Esquinas y bordes con las subnotas de la app. Si la superficie está limpia en la foto, cuenta como "sin defecto visible".
+  - El 9 admite un solo defecto menor; con dos, baja a 8.
+  - Dice qué la limita y, si el centrado está a ±1 punto de un corte, la nota alternativa ("podría salir 10").
+- **Beckett:** 4 subnotas en medios puntos.
+  - Centrado: frente 10 ≤ 50,5, 9,5 ≤ 55, 9 ≤ 60, …; dorso 10 ≤ 55, 9,5 ≤ 60, 9 ≤ 70, …
+  - Si está corrida en diagonal, se le resta medio punto.
+  - La final es el promedio redondeado hacia abajo a medio punto, como mucho medio punto sobre la subnota más baja.
+  - Etiqueta: Black Label, Pristine, Gem Mint, Mint…
+- **Dónde se ve:**
+  - En el círculo del resultado (ahora "PSA 8", "PSA 10"…).
+  - En "Nota más probable", con las razones.
+  - En la lista de "Mis cartas".
+- **Prueba:** casos nuevos en `pruebas/prueba_opinion.ts`.
+- **Foto real (Kecleon en toploader + dorso):** PSA 8 (lo limita un borde blanqueado) y Beckett 9 Mint (centrado 9,5 · esquinas 10 · bordes 8,5 · superficie 9,5).
+
+**Ícono:**
+- Dibujo original (`iconos/`): carta de borde amarillo con una bola roja y blanca sobre fondo morado y una estrella.
+- Hecho con PIL (script en el scratchpad; se puede rehacer).
+- Se usa como favicon, en "Añadir a pantalla de inicio" del iPhone (`apple-touch-icon` sin esquinas), en el manifest (192/512 y maskable), como vista previa al compartir el enlace (`og:image`) y como logo de la cabecera.

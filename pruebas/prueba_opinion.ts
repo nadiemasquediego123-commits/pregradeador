@@ -34,3 +34,18 @@ ex('54,8 en la raya', { iL: 4.38, iR: 3.61, iT: 3.1, iB: 3.1 }, false, 'raya');
 ex('doble 53/53', { iL: 4.24, iR: 3.76, iT: 3.28, iB: 2.91 }, false, 'raya');
 ex('dorso 70/30', { iL: 5.6, iR: 2.4, iT: 3.1, iB: 3.1 }, true, 'bien');
 ex('dorso 80/20', { iL: 6.4, iR: 1.6, iT: 3.1, iB: 3.1 }, true, 'mal');
+
+// Nota precisa: el número más probable en PSA (entero) y Beckett (medios puntos)
+const { notaPrecisa } = require('../core.js');
+const L2 = (lr: number, tb: number, c = 0, e = 0) => ({ res: { lr, tb, corners: [c, c, c, c], edges: [e, e, e, e], noise: 0.003,
+  sub: { centrado: 10, esquinas: c > 0.05 ? 8 : c > 0.02 ? 9 : 10, bordes: e > 0.05 ? 8 : e > 0.02 ? 9 : 10, superficie: 9 } } });
+const np = (n: string, s: any, psa: number, bgsMin: number, bgsMax: number) => {
+  const r = notaPrecisa(s); const ok = r.psa === psa && r.bgs >= bgsMin && r.bgs <= bgsMax;
+  console.log(`${ok ? 'bien' : 'MAL'}  nota ${n}: PSA ${r.psa}${r.psaAlt != null ? ' (o ' + r.psaAlt + ')' : ''} · BGS ${r.bgsEtiqueta} · ${JSON.stringify(r.bgsSubs)}`); if (!ok) console.log('HAY FALLAS');
+};
+np('perfecta', { front: L2(50.3, 50.5), back: L2(52, 53) }, 10, 9.5, 10);
+np('57/43', { front: L2(57, 51), back: L2(60, 55) }, 9, 9, 9.5);
+np('62/38', { front: L2(62, 51), back: L2(60, 55) }, 8, 8.5, 9);
+np('dorso 80/20', { front: L2(51, 51), back: L2(80, 55) }, 9, 9, 9.5);
+np('esquina 3 % + borde 3 %', { front: L2(51, 51, 0.03, 0.03), back: L2(55, 55) }, 8, 9, 9.5);
+np('esquina 8 %', { front: L2(51, 51, 0.08), back: L2(55, 55) }, 8, 8, 9);

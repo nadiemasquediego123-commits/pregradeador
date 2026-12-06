@@ -2988,6 +2988,55 @@ function recomendacion(p, b, k) {
     pasos: ['Con estas medidas no llega a 9 en ninguna empresa.', 'Si el problema es la foto (luz, reflejo, esquinas mal marcadas), repítela antes de decidir.'] };
 }
 
+// NOTA PRECISA: el número más probable (bueno o malo) en PSA y en Beckett, con lo que lo limita.
+// PSA: la nota es la del peor criterio (tabla de centrado de PSA; esquinas, bordes y superficie con
+// las mismas subnotas de la app) y el 9 admite UN solo defecto menor. Beckett: 4 subnotas en medios
+// puntos; la final es el promedio (redondeado hacia abajo a medio punto) y no puede pasar en más de
+// medio punto a la subnota más baja. La superficie limpia en la foto cuenta como "sin defecto visible".
+function notaPrecisa(sides) {
+  const f = sides.front && sides.front.res, b = sides.back && sides.back.res;
+  if (!f) return null;
+  const cf = Math.max(f.lr, f.tb), cb = b ? Math.max(b.lr, b.tb) : null;
+  const tablaF = [[55, 10], [60, 9], [65, 8], [70, 7], [80, 6], [85, 5], [90, 3]], tablaB = [[75, 10], [90, 9]];
+  const de = (t, x, resto) => (t.find(([c]) => x <= c) || [0, resto])[1];
+  const subMin = k => Math.min(f.sub[k], b ? b.sub[k] : 10);
+  const cPSA = Math.min(de(tablaF, cf, 2), cb === null ? 10 : de(tablaB, cb, 2));
+  const kPSA = subMin('esquinas'), ePSA = subMin('bordes'), sSub = subMin('superficie'), sPSA = sSub >= 9 ? 10 : sSub;
+  let psa = Math.min(cPSA, kPSA, ePSA, sPSA);
+  const menores = [kPSA, ePSA, sPSA].filter(v => v === 9).length + (cPSA === 9 ? 1 : 0);
+  const razonesPSA = [];
+  if (psa === 9 && menores >= 2) { psa = 8; razonesPSA.push('Tiene más de un defecto menor y PSA 9 admite uno solo: baja a 8.'); }
+  const nombre = { c: 'el centrado', k: 'las esquinas', e: 'los bordes', s: 'la superficie' };
+  const limita = Object.entries({ c: cPSA, k: kPSA, e: ePSA, s: sPSA }).filter(([, v]) => v === Math.min(cPSA, kPSA, ePSA, sPSA) && v < 10).map(([k]) => nombre[k]);
+  if (limita.length) razonesPSA.unshift(`Lo que la deja en ${Math.min(cPSA, kPSA, ePSA, sPSA)}: ${limita.join(' y ')}.`);
+  // ¿en la raya? (la foto mide el centrado con ±1 punto)
+  const corte = tablaF.find(([c]) => Math.abs(cf - c) <= 1), corteB = cb !== null ? tablaB.find(([c]) => Math.abs(cb - c) <= 1) : null;
+  let alternativa = null;
+  if (psa === cPSA && corte) alternativa = cf <= corte[0] ? de(tablaF, corte[0] + 0.01, 2) : corte[1];
+  else if (psa === cPSA && corteB) alternativa = cb <= corteB[0] ? de(tablaB, corteB[0] + 0.01, 2) : corteB[1];
+  if (alternativa != null && alternativa !== psa) razonesPSA.push(`El centrado está justo en la raya de PSA (±1 punto): podría salir ${alternativa}.`);
+  // Beckett: subnotas en medios puntos
+  const medio = x => Math.max(1, Math.min(10, Math.round(x * 2) / 2));
+  const ax = s2 => s2 ? approxSide({ res: s2 }, s2 === b) : null;
+  const af = ax(f), ab = ax(b);
+  const cont = k => Math.min(af[k], ab ? ab[k] : 10);
+  const bgsF = cf <= 50.5 ? 10 : cf <= 55 ? 9.5 : cf <= 60 ? 9 : cf <= 65 ? 8.5 : cf <= 70 ? 8 : cf <= 75 ? 7.5 : cf <= 80 ? 7 : 6;
+  const bgsB = cb === null ? 10 : cb <= 55 ? 10 : cb <= 60 ? 9.5 : cb <= 70 ? 9 : cb <= 80 ? 8.5 : cb <= 90 ? 8 : 7;
+  // descentrado en diagonal (los dos ejes): Beckett resta medio punto
+  const diag = f.lr > 52.5 && f.tb > 52.5 && bgsF >= 9.5 ? 0.5 : 0;
+  const subs = { centrado: Math.min(bgsF - diag, bgsB), esquinas: medio(cont('esquinas')), bordes: medio(cont('bordes')), superficie: medio(cont('superficie')) };
+  const vals = Object.values(subs), baja = Math.min(...vals);
+  const prom = vals.reduce((a, x) => a + x, 0) / 4;
+  const bgs = Math.min(Math.floor(prom * 2) / 2, baja + 0.5);
+  const etiqueta = vals.every(v => v === 10) ? '10 Black Label' : bgs >= 10 ? '10 Pristine' : bgs >= 9.5 ? '9.5 Gem Mint' : bgs >= 9 ? '9 Mint' : bgs >= 8.5 ? '8.5 NM-Mint+' : bgs >= 8 ? '8 NM-Mint' : String(bgs);
+  const nomB = { centrado: 'centrado', esquinas: 'esquinas', bordes: 'bordes', superficie: 'superficie' };
+  const razonesBGS = [`Subnotas: ${Object.entries(subs).map(([k, v]) => `${nomB[k]} ${String(v).replace('.', ',')}`).join(' · ')}.`];
+  if (diag) razonesBGS.push('Corrida en diagonal (los dos ejes): Beckett le resta medio punto al centrado.');
+  if (subs.superficie < 10) razonesBGS.push('La superficie: la foto no puede confirmar un 10 (rayones finos no se ven); con una superficie perfecta a simple vista podría subir.');
+  return { psa, psaAlt: alternativa !== psa ? alternativa : null, psaPartes: { centrado: cPSA, esquinas: kPSA, bordes: ePSA, superficie: sPSA }, razonesPSA,
+    bgs, bgsEtiqueta: etiqueta, bgsSubs: subs, razonesBGS, sinDorso: !b };
+}
+
 // Explicación del centrado en palabras, lado por lado, contra lo que piden PSA y Beckett.
 // frame: { iL, iR, iT, iB } en % del ancho/alto de la carta (63 × 88 mm). dorso: true si es el dorso.
 // Reglas (criterios/CRITERIOS.md, ~105 h de videos): PSA frente 10 ≤ 55/45, 9 ≤ 60/40, 8 ≤ 65/35,
@@ -3071,5 +3120,5 @@ function opinionSincera(sides, malos = 0, leves = 0, margen = 1) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { explicarCentrado, opinionSincera, ladosFirmes, completarProporcion, artFit, artShift, artRegister, cantoPorDibujo, bordeOficial, parecidoZona, parecidoZona, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
+  module.exports = { notaPrecisa, explicarCentrado, opinionSincera, ladosFirmes, completarProporcion, artFit, artShift, artRegister, cantoPorDibujo, bordeOficial, parecidoZona, parecidoZona, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
 }
