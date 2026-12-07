@@ -438,7 +438,7 @@ if (typeof document !== 'undefined') {
     if (s === side) writeSliders(frame);
     const res = analyze(base, pxFrame(frame), ref, mesa);
     c.sides[s] = { res, quality: qualityCheck(base, ref), frame, frameAuto: !!(auto && auto.fino),
-      frameSeguro: !!(auto && auto.fino && auto.seguro), confirmada: !!(auto && auto.confirmada), incoherente: !!(auto && auto.incoherente), motivoSinMedir: auto && auto.motivo || null, frameDudosos: auto && auto.dudosos || [], mesa, metodo: auto && auto.metodo || 'aprox',
+      frameSeguro: !!(auto && auto.fino && auto.seguro), confirmada: !!(auto && auto.confirmada), incoherente: !!(auto && auto.incoherente) || (s === 'front' && !(auto && auto.fino)), motivoSinMedir: auto && auto.motivo || null, frameDudosos: auto && auto.dudosos || [], mesa, metodo: auto && auto.metodo || 'aprox',
       dibujo: auto && auto.dibujo ? { dx: +auto.dibujo.dx.toFixed(2), dy: +auto.dibujo.dy.toFixed(2), sx: auto.dibujo.sx, sy: auto.dibujo.sy, score: +auto.dibujo.score.toFixed(3) } : null,
       marks: zoomMarcas(defectMap(base, res, pxFrame(frame), ref, mesa), base, s === 'front' && !ref), thumb: miniatura(base) };
     baseMem[c.id + ':' + s] = base;
@@ -2124,6 +2124,17 @@ if (typeof document !== 'undefined') {
       const auto = autoFrame(c, s, data, w, h, p, base);
       delete refMem.__banco;
       return { quad0: p, pts: auto && auto.pts || p, auto, how: el.how };
+    },
+    // banco de cartas ya gradeadas: el camino completo (encontrar, enderezar, medir, analizar) y la nota
+    evaluar: (data, w, h) => {
+      const q = detectCardQuad(data, w, h, true), el = bestCardQuad(data, w, h, q, null);
+      if (!el.pts) return null;
+      const c = { id: '__eval', sides: {} }, mesa = q ? q.bg : null;
+      const fin = procesar(c, 'front', data, w, h, el.pts, mesa);
+      delete baseMem['__eval:front'];
+      const sd = c.sides.front, ap = approxScore({ front: sd });
+      return { nota: ap && ap.nota, partes: ap && ap.partes, lr: sd.res.lr, tb: sd.res.tb, metodo: sd.metodo, incoherente: sd.incoherente,
+        marcas: (sd.marks || []).filter(m => !/Centrado|Aviso/.test(m.tipo)).map(m => m.tipo + ': ' + (m.detalle || '')), how: el.how, pts: fin.map(p => p.map(Math.round)) };
     } };
   $('verFoto').onclick = () => { if (fz.width && pts.length === 4) { marcoVisto = null; showFrozen(); } };
   $('siguiente').onclick = () => goStep(side === 'front' ? 3 : 4);

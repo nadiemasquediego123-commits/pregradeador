@@ -692,3 +692,13 @@ Probado en el navegador: un archivo roto da el aviso y no se traba; la misma fot
 - En bordes con brillos fuertes solo se ve el blanqueado grande, y la app lo avisa.
 
 **Pruebas Deno:** todas bien. `prueba_blanqueado.ts` ahora pasa el color de la mesa, como hace la app.
+
+## 38. v44 — Prueba con 130 cartas ya gradeadas (PSA 5–10, BGS 8.5–10) y modo cápsula
+
+Pedido: verificar cartas con nota menor a 10, comparar con otras apps de IA y ver cuál se relaciona mejor con la nota real.
+
+- **Banco de cartas gradeadas**: 130 fotos públicas de anuncios de eBay (PSA 5, 6, 7, 8, 9, 10 y BGS 8.5, 9, 9.5, 10; 10–15 por nota), guardadas solo en `.local_test/gradeadas/` (no se publican). Gancho de desarrollo `__dbgApp.evaluar(data, w, h)`: el camino completo de la app (encontrar, enderezar, medir, analizar) y la nota.
+- **Resultado honesto**: en fotos de cápsulas de eBay la app NO puede medir: la carta sale chica (500–1000 px de alto, la app pide ≥ 900) y detrás del plástico, con reflejos. Correlación nota real vs. nota de la app: −0,19 (ninguna). En 117 de 128 la app ya decía "no pude medir el centrado". Para validar de verdad hacen falta fotos de iPhone (cartas sueltas que después se gradean, o cápsulas fotografiadas de cerca).
+- **Error de falsas ilusiones corregido**: cuando no se encontraba el borde interior, el centrado quedaba en 50/50 por defecto (FRAME_FALLBACK) sin marcarse "sin medir", y la app daba nota alta: tres PSA 5 salían 9.9, 9.3 y 8.2. Ahora el frente sin borde medido cuenta como `incoherente` → "Centrado sin medir", sin nota inventada.
+- **Modo cápsula** (`enCapsula` en core.js): en una cápsula los cantos más fuertes son los del plástico y la etiqueta. Si dentro de lo encontrado, tapando la franja de arriba (12/18/24 %), aparece una carta de pie con forma exacta, debajo de una franja alta (la etiqueta), sin que su canto de arriba sea el corte (eso era el marco interior de una carta suelta) y ocupando ≤ 85 % del alto, se toma esa. Encuentra la carta en ~la mitad de las fotos de cápsulas. Banco de cartas sueltas sin cambios (53/60 medidas, 0 mal mostradas).
+- **Competencia**: GradeMyCard (web) pide cuenta para calificar; las demás (Card Grading AI, TCGrader, Grade.IQ, ZeroPop, etc.) son apps de iPhone con suscripción. No se pudieron probar desde aquí (no se escriben contraseñas). Sus cifras de precisión publicadas (p. ej. "89 % a ±1 punto") son de los propios vendedores, sin estudio independiente.

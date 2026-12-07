@@ -1921,8 +1921,45 @@ function interiorBusy(d, sw, sh, pts) {
   return Math.sqrt(v.reduce((t, p) => t + (p[0] - m[0]) ** 2 + (p[1] - m[1]) ** 2 + (p[2] - m[2]) ** 2, 0) / v.length / 3);
 }
 
+// Carta ya gradeada (cápsula de PSA, Beckett, CGC…): en la foto, los cantos más fuertes son los del
+// plástico y los de la etiqueta, no los de la carta. Se busca otra vez la carta tapando la etiqueta
+// (la franja de arriba de lo encontrado) y solo vale si lo de adentro tiene la forma exacta de una
+// carta, queda dentro, debajo de una franja alta (la etiqueta) y con poco plástico a los lados y abajo.
+function enCapsula(d, sw, sh, pts, refSig) {
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const X0 = Math.max(0, Math.min(...xs)), X1 = Math.min(sw, Math.max(...xs)), Y0 = Math.max(0, Math.min(...ys)), Y1 = Math.min(sh, Math.max(...ys));
+  const W = X1 - X0, H = Y1 - Y0;
+  if (W < 150 || H < 220) return null;
+  let mejor = null;
+  for (const f of [0.12, 0.18, 0.24]) {
+    const cx0 = Math.max(0, Math.round(X0 - 0.03 * W)), cx1 = Math.min(sw, Math.round(X1 + 0.03 * W));
+    const cy0 = Math.round(Y0 + f * H), cy1 = Math.min(sh, Math.round(Y1 + 0.04 * H));
+    const cw = cx1 - cx0, ch = cy1 - cy0;
+    if (cw < 100 || ch < 140) continue;
+    const sub = new Uint8ClampedArray(cw * ch * 4);
+    for (let y = 0; y < ch; y++) sub.set(d.subarray(((cy0 + y) * sw + cx0) * 4, ((cy0 + y) * sw + cx1) * 4), y * cw * 4);
+    const q = detectCardQuad(sub, cw, ch, true), el = bestCardQuad(sub, cw, ch, q, refSig, true);
+    if (!el.pts) continue;
+    const p = el.pts.map(v => [v[0] + cx0, v[1] + cy0]), forma = cardShape(p);
+    if (!forma.ok || forma.ratioErr > 0.025) continue;
+    const ix = p.map(v => v[0]), iy = p.map(v => v[1]);
+    const arriba = (Math.min(...iy) - Y0) / H, abajo = (Y1 - Math.max(...iy)) / H, izq = (Math.min(...ix) - X0) / W, der = (X1 - Math.max(...ix)) / W;
+    const area = quadArea(p) / (W * H);
+    // de pie como la cápsula (una carta "acostada" adentro es un trozo, no la carta)
+    if (Math.max(...iy) - Math.min(...iy) < 1.2 * (Math.max(...ix) - Math.min(...ix))) continue;
+    if (arriba < 0.12 || abajo < -0.04 || abajo > 0.15 || izq < -0.04 || der < -0.04 || izq > 0.2 || der > 0.2 || area < 0.3 || area > 0.88) continue;
+    // el canto de arriba no puede ser el corte que se hizo (eso es el marco interior de una carta suelta),
+    // y la carta ocupa como mucho ~85 % del alto de la cápsula (el resto es la etiqueta)
+    if (arriba < f + 0.03 || (Math.max(...iy) - Math.min(...iy)) / H > 0.85) continue;
+    const e = edgeContrast(d, sw, sh, p);
+    if (e.score < 0.6) continue;
+    if (!mejor || e.score > mejor.score) mejor = { pts: p, score: e.score, mean: e.mean, how: 'capsula' };
+  }
+  return mejor;
+}
+
 // Elige la carta entre el detector de contornos y el de rectas.
-function bestCardQuad(d, sw, sh, q, refSig) {
+function bestCardQuad(d, sw, sh, q, refSig, sinCapsula = false) {
   const bg = q ? q.bg : [30, 30, 30];
   const alts = detectByLines(d, sw, sh).filter(a => interiorBusy(d, sw, sh, a.pts) >= 16);
   const qe = q && q.valid ? edgeContrast(d, sw, sh, q.pts) : { score: 0, mean: 0 };
@@ -1983,6 +2020,10 @@ function bestCardQuad(d, sw, sh, q, refSig) {
       const fin = r && cardShape(r).ratioErr < cardShape(pick.pts).ratioErr ? r : c;
       pick = { ...pick, pts: fin, how: pick.how + '+proporcion' };
     }
+  }
+  if (pick && pick.pts && !sinCapsula) {
+    const cap = enCapsula(d, sw, sh, pick.pts, refSig);
+    if (cap) pick = cap;
   }
   return pick || { pts: null, how: 'nada', score: 0 };
 }
