@@ -53,12 +53,14 @@
     const rnd = rndF(o.seed || 11), Wp = 1500, Hp = 2000;
     const c = document.createElement('canvas'); c.width = Wp; c.height = Hp;
     const g = c.getContext('2d', { willReadFrequently: true });
-    fondos[o.bg || 'negro'](g, Wp, Hp, rnd);
+    (typeof o.bg === 'function' ? o.bg : fondos[o.bg || 'negro'])(g, Wp, Hp, rnd);
     const ch = (o.fill || 0.7) * Hp, cw = ch * 63 / 88, cx = Wp / 2 + (o.dx || 0) * Wp, cy = Hp / 2 + (o.dy || 0) * Hp;
     const ang = (o.deg || 0) * Math.PI / 180, ca = Math.cos(ang), sa = Math.sin(ang), pj = o.persp || 0;
     const base = [[-cw / 2, -ch / 2], [cw / 2, -ch / 2], [cw / 2, ch / 2], [-cw / 2, ch / 2]];
     const sesgo = [[pj * 0.6, pj * 0.2], [-pj * 0.6, pj * 0.2], [pj * 0.15, -pj * 0.1], [-pj * 0.15, -pj * 0.1]];
     const real = base.map(([u, v], i) => { const x = u + sesgo[i][0] * ch, y = v + sesgo[i][1] * ch; return [cx + x * ca - y * sa, cy + x * sa + y * ca]; });
+    // lo que hay DEBAJO de la carta (otra carta, un libro, el borde de la mesa…)
+    if (o.bajo) o.bajo(g, real, ch, cw, rnd, { cx, cy, ang, otraIm: o.otraIm });
     // sombra
     g.save(); g.fillStyle = 'rgba(0,0,0,.35)'; g.filter = 'blur(16px)'; g.beginPath(); real.forEach(([x, y], i) => i ? g.lineTo(x + 8, y + 12) : g.moveTo(x + 8, y + 12)); g.closePath(); g.fill(); g.restore();
     // la carta por homografía inversa (esquinas redondeadas)
@@ -84,6 +86,10 @@
       d[o2] = d[o2] * (1 - f) + r / 4 * gain; d[o2 + 1] = d[o2 + 1] * (1 - f) + gg / 4 * gain; d[o2 + 2] = d[o2 + 2] * (1 - f) + b / 4 * gain;
     }
     g.putImageData(id, 0, 0);
+    // el canto de la carta (su grosor) como una raya fina más oscura: se nota sobre otra carta
+    if (o.canto) { g.save(); g.strokeStyle = 'rgba(25,25,30,.5)'; g.lineWidth = 2.2; g.beginPath(); real.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.stroke(); g.restore(); }
+    // lo que hay ENCIMA de la carta (toploader, vidrio, dedos, otra carta tapando un poco…)
+    if (o.encima) o.encima(g, real, ch, cw, rnd, { cx, cy, ang, otraIm: o.otraIm });
     // funda blanda: plástico algo más grande, con un filo claro y un reflejo
     if (o.funda) {
       g.save(); g.translate(cx, cy); g.rotate(ang);

@@ -402,3 +402,29 @@ body.sinScroll { overflow: hidden; }
 .edFino { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px; }
 .edFino span { flex: 1; font-size: 14px; color: var(--soft); }
 .edFino button { width: 52px; font-size: 22px; padding: 4px 0; }
+
+/* ----- Pasarela de candidatas al 10 (portada) ----- */
+.pasarelaBox h3 { margin: 0; }
+.leyenda { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.cz { display: inline-block; font-size: 12px; font-weight: 800; padding: 3px 9px; border-radius: 999px; letter-spacing: .2px; }
+.cz.psa { background: #d32f2f; color: #fff; }
+.cz.psa.raya { background: #fff; color: #d32f2f; border: 1.5px dashed #d32f2f; }
+.cz.bgs { background: #f2b705; color: #3a2a00; }
+.cz.bl { background: #111; color: #f5c542; border: 1px solid #f5c542; }
+.cz.gris { background: #e6e6ea; color: #555; }
+.pasa { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; border-radius: 16px; }
+.pasa::-webkit-scrollbar { display: none; }
+.pslide { flex: 0 0 100%; box-sizing: border-box; scroll-snap-align: center; display: flex; gap: 12px; align-items: center; padding: 12px; border-radius: 16px; border: 2.5px solid #ccc; background: #fafafa; cursor: pointer; }
+.pslide img, .pslide .ph { width: 86px; height: 120px; object-fit: cover; border-radius: 8px; flex: none; }
+.pslide .pinfo { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pslide .czs { display: flex; gap: 5px; flex-wrap: wrap; }
+.pslide .aviso { color: #a15c00; }
+.pslide.psa { border-color: #d32f2f; background: #fdeeee; }
+.pslide.bgs { border-color: #f2b705; background: #fff8e0; }
+.pslide.ambas { border-color: #d32f2f; background: linear-gradient(135deg, #fdeeee 0 50%, #fff8e0 50% 100%); box-shadow: inset 0 0 0 2px #f2b705; }
+.pslide.bl { border-color: #111; background: linear-gradient(135deg, #2a2a2a, #111); color: #f5f5f5; box-shadow: inset 0 0 0 2px #f5c542; }
+.pslide.bl .tiny { color: #ddd; }
+.pslide.gris { border-color: #ccc; }
+.puntos { display: flex; justify-content: center; gap: 6px; margin: 8px 0 2px; }
+.puntos i { width: 7px; height: 7px; border-radius: 50%; background: #ccc; }
+.puntos i.on { background: #6a4cff; width: 18px; border-radius: 4px; }

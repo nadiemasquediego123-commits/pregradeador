@@ -460,8 +460,21 @@ if (typeof document !== 'undefined') {
   // píxel de error ya mueve el centrado ~2 puntos (en el banco: carta al 40 % de la foto → 7 puntos mal).
   const ALTO_MIN = 900;
   function autoFrame(c, s, data, sw, sh, quad, base) {
-    const r = autoFrame0(c, s, data, sw, sh, quad, base);
+    let r;
+    const confirmada = esquinasRedondas(data, sw, sh, quad).redondas >= 3;
+    MARGEN_CANTO = confirmada ? 5 : 12;
+    // con las esquinas ya confirmadas, una franja de otro color pegada a un solo lado (la página de un libro,
+    // el filo de algo) se quita antes de medir
+    if (confirmada) { const q2 = quitarFranjaAjena(data, sw, sh, quad); if (q2 !== quad && esquinasRedondas(data, sw, sh, q2).redondas >= 3) { quad = q2; base = new Uint8ClampedArray(warpImage(data, sw, sh, quad)); } }
+    try { r = autoFrame0(c, s, data, sw, sh, quad, base); } finally { MARGEN_CANTO = 12; }
+    if (confirmada && r && r.pts) { const q3 = quitarFranjaAjena(data, sw, sh, r.pts); if (q3 !== r.pts && esquinasRedondas(data, sw, sh, q3).redondas >= 3) { MARGEN_CANTO = 2; try { const r2 = autoFrame0(c, s, data, sw, sh, q3, new Uint8ClampedArray(warpImage(data, sw, sh, q3))); if (r2) r = r2; } finally { MARGEN_CANTO = 12; } } }
     if (!r || r.incoherente) return r;
+    // el borde impreso suma entre ~2 mm (Sun & Moon) y ~9,5 mm (era EX) por eje, según el diseño: fuera de
+    // eso es que se sumó otra cosa (otra carta pegada, el filo de un toploader) o se cortó
+    if (s === 'front') {
+      const lr = (r.frame.iL + r.frame.iR) * 0.63, tb = (r.frame.iT + r.frame.iB) * 0.88;
+      if (lr > 10.5 || tb > 10.5 || lr < 1.5 || tb < 1.5) return { ...r, seguro: false, dudosos: ['centrado'], incoherente: true, motivo: 'ancho' };
+    }
     const q = r.pts || quad, alto = (Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]) + Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])) / 2;
     return alto >= ALTO_MIN ? r : { ...r, seguro: false, dudosos: ['centrado'], incoherente: true, motivo: 'chica' };
   }
@@ -2361,7 +2374,86 @@ if (typeof document !== 'undefined') {
     return `<div class="item" data-id="${c.id}">${img}<div class="t"><strong>${!conBorrar && c.col ? '⭐ ' : ''}${esc(c.ident ? c.ident.name : c.nombre)}</strong>${setTxt}<span class="soft">${esc(sub)}</span></div>${right}${del}</div>`;
   }
 
+  // ----- Pasarela de la portada: de TODAS tus cartas, las que por centrado pueden ser PSA 10 y/o Beckett 10 -----
+  // Cada carta (misma carta reconocida = una sola, con su mejor foto) lleva su ficha: nombre, colección,
+  // número, centrado de frente y dorso, y el tope por centrado en PSA, Beckett, CGC y TAG. Los colores
+  // distinguen la casa: rojo PSA 10, dorado Beckett 10, negro Black Label. Rota sola cada pocos segundos.
+  // Margen de la foto: ±1 punto, así que se pide 1 punto de holgura (PSA 54/46 en vez de 55/45; Beckett 51/49).
+  function fichaCarta(c) {
+    const f = c.sides.front;
+    if (!f || !f.res || f.incoherente) return null;
+    const S = limpiarDorso(c.sides), b = S.back && S.back.res && !S.back.incoherente ? S.back : null;
+    const cf = Math.max(f.res.lr, f.res.tb), cb = b ? Math.max(b.res.lr, b.res.tb) : null;
+    const xf = f.frame ? explicarCentrado(f.frame) : null, xb = b && b.frame ? explicarCentrado(b.frame, true) : null;
+    const doble = f.res.lr > 52.5 && f.res.tb > 52.5;
+    const t = topeAuto(c);
+    const mk = ['front', 'back'].flatMap(k => (c.sides[k] && c.sides[k].marks) || []).filter(x => !/Centrado|Aviso/.test(x.tipo || ''));
+    const malos = mk.filter(x => x.sev === 'bad').length, leves = mk.length - malos;
+    const subs = ['front', 'back'].map(k => S[k] && S[k].res && S[k].res.sub).filter(Boolean);
+    const todo10 = subs.length === 2 && subs.every(x => ['esquinas', 'bordes', 'superficie'].every(k => x[k] == null || x[k] >= 10));
+    const psa = cf <= 54 && (cb == null || cb <= 74) && !doble && !(t && t.psa < 10);
+    const psaRaya = !psa && cf <= 56 && (cb == null || cb <= 76) && !(t && t.psa < 10);
+    const bgs = cf <= 51 && (cb == null || cb <= 55) && !(t && t.bgs < 10);
+    const bl = bgs && cb != null && !malos && !leves && todo10 && !t;
+    const r1 = x => { const v = Math.round(x * 10) / 10; return `${v.toFixed(1).replace('.', ',')}/${(100 - v).toFixed(1).replace('.', ',')}`; };
+    return { c, cf, cb, psa, psaRaya, bgs, bl, doble, malos, leves, faltaDorso: cb == null, xf, xb, r1,
+      bgsTope: xf ? (xb && parseFloat(xb.bgsTope) < parseFloat(xf.bgsTope) ? xb.bgsTope : xf.bgsTope) : null,
+      psaTope: Math.min(xf ? xf.psaMax : 10, xb ? xb.psaMax : 10, t ? t.psa : 10),
+      cgc: xf ? Math.min(xf.cgc.nota, xb ? xb.cgc.nota : 10) : null, tag: xf ? Math.min(xf.tag.score, xb ? xb.tag.score : 1000) : null };
+  }
+  let pasaTimer = null, pasaPausa = 0;
+  function renderPasarela() {
+    const box = $('pasarelaBox'); if (!box) return;
+    if (pasaTimer) { clearInterval(pasaTimer); pasaTimer = null; }
+    // misma carta reconocida varias veces: vale su mejor foto
+    const por = new Map();
+    for (const c of cards) {
+      const fi = fichaCarta(c); if (!fi) continue;
+      const k = c.ident && c.ident.id ? c.ident.id : c.id, o = por.get(k);
+      if (!o || fi.cf < o.cf) por.set(k, fi);
+    }
+    const todas = [...por.values()];
+    if (!todas.length) { box.hidden = true; return; }
+    const peso = x => (x.bl ? 0 : x.bgs ? 1 : x.psa ? 2 : x.psaRaya ? 3 : 4) * 100 + x.cf;
+    let lista = todas.filter(x => x.psa || x.bgs || x.psaRaya).sort((a, b) => peso(a) - peso(b));
+    const hay = lista.length > 0;
+    if (!hay) lista = todas.sort((a, b) => a.cf - b.cf).slice(0, 3);
+    const nP = todas.filter(x => x.psa).length, nB = todas.filter(x => x.bgs).length;
+    $('pasaTitulo').textContent = hay ? 'Tus candidatas al 10 ✨' : 'Las que están más cerca del 10';
+    $('pasaPie').textContent = hay
+      ? `Por centrado: ${nP} ${nP === 1 ? 'puede' : 'pueden'} ser PSA 10 y ${nB} Beckett 10, de ${todas.length} ${todas.length === 1 ? 'carta medida' : 'cartas medidas'}. Esquinas, bordes y superficie todavía pueden bajarla: revísalas en cada carta.`
+      : `Ninguna de tus ${todas.length} cartas medidas llega al 10 por centrado (PSA pide 55/45 en el frente; Beckett, 50/50). Estas son las más cercanas.`;
+    const chips = x => [x.psa ? '<span class="cz psa">PSA 10</span>' : x.psaRaya ? '<span class="cz psa raya">PSA 10 en la raya</span>' : '',
+      x.bgs ? '<span class="cz bgs">Beckett 10</span>' : '', x.bl ? '<span class="cz bl">Black Label</span>' : '',
+      !x.psa && !x.bgs && !x.psaRaya ? `<span class="cz gris">PSA ${x.psaTope} máx.</span>` : ''].join('');
+    const clase = x => x.bl ? 'bl' : x.psa && x.bgs ? 'ambas' : x.bgs ? 'bgs' : x.psa || x.psaRaya ? 'psa' : 'gris';
+    $('pasarela').innerHTML = lista.map(x => {
+      const c = x.c, id = c.ident;
+      const avisos = [x.faltaDorso ? 'falta medir el dorso' : '', x.doble ? 'corrida en diagonal' : '', x.malos ? `${x.malos} detalle${x.malos > 1 ? 's' : ''} marcado${x.malos > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+      return `<div class="pslide ${clase(x)}" data-id="${c.id}">${miniCarta(c, true)}<div class="pinfo">
+        <strong>${esc(id ? id.name : c.nombre || 'Carta sin identificar')}</strong>
+        <span class="tiny">${id ? `${esc(id.setName)} · #${esc(id.number)}${id.printedTotal ? '/' + esc(id.printedTotal) : ''}${id.rarity ? ' · ' + esc(id.rarity) : ''}` : 'Sin identificar'}</span>
+        <div class="czs">${chips(x)}</div>
+        <span class="tiny">Frente ${x.r1(x.cf)}${x.cb != null ? ` · Dorso ${x.r1(x.cb)}` : ''}</span>
+        <span class="tiny">Tope por centrado: PSA ${x.psaTope} · Beckett ${String(x.bgsTope || '—').replace('.', ',')}${x.cgc ? ` · CGC ${x.cgc}` : ''}${x.tag ? ` · TAG ${x.tag}` : ''}</span>
+        ${avisos ? `<span class="tiny aviso">⚠️ ${esc(avisos)}</span>` : ''}</div></div>`;
+    }).join('');
+    $('pasaPuntos').innerHTML = lista.length > 1 ? lista.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('') : '';
+    box.hidden = false;
+    const cont = $('pasarela');
+    cont.querySelectorAll('.pslide').forEach(el => el.onclick = () => openCard(el.dataset.id));
+    const marcar = () => { const i = Math.round(cont.scrollLeft / Math.max(1, cont.clientWidth)); $('pasaPuntos').querySelectorAll('i').forEach((p, j) => p.classList.toggle('on', j === i)); };
+    cont.onscroll = marcar;
+    cont.ontouchstart = cont.onmousedown = () => { pasaPausa = Date.now() + 8000; };
+    if (lista.length > 1) pasaTimer = setInterval(() => {
+      if (view !== 'inicio' || document.hidden || Date.now() < pasaPausa) return;
+      const i = Math.round(cont.scrollLeft / Math.max(1, cont.clientWidth)), n = (i + 1) % lista.length;
+      cont.scrollTo({ left: n * cont.clientWidth, behavior: 'smooth' });
+    }, 4500);
+  }
+
   function renderRecientes() {
+    renderPasarela();
     const last = [...cards].reverse().slice(0, 3);
     $('recientesBox').hidden = !last.length;
     $('recientes').innerHTML = last.map(c => itemHtml(c)).join('');
