@@ -462,12 +462,13 @@ if (typeof document !== 'undefined') {
   function autoFrame(c, s, data, sw, sh, quad, base) {
     let r;
     const confirmada = esquinasRedondas(data, sw, sh, quad).redondas >= 3;
-    MARGEN_CANTO = confirmada ? 5 : 12;
+    const deMica = esDeMica(quad);
+    MARGEN_CANTO = deMica ? 2 : confirmada ? 5 : 12;
     // con las esquinas ya confirmadas, una franja de otro color pegada a un solo lado (la página de un libro,
     // el filo de algo) se quita antes de medir
-    if (confirmada) { const q2 = quitarFranjaAjena(data, sw, sh, quad); if (q2 !== quad && esquinasRedondas(data, sw, sh, q2).redondas >= 3) { quad = q2; base = new Uint8ClampedArray(warpImage(data, sw, sh, quad)); } }
+    if (confirmada && !deMica) { const q2 = quitarFranjaAjena(data, sw, sh, quad); if (q2 !== quad && esquinasRedondas(data, sw, sh, q2).redondas >= 3) { quad = q2; base = new Uint8ClampedArray(warpImage(data, sw, sh, quad)); } }
     try { r = autoFrame0(c, s, data, sw, sh, quad, base); } finally { MARGEN_CANTO = 12; }
-    if (confirmada && r && r.pts) { const q3 = quitarFranjaAjena(data, sw, sh, r.pts); if (q3 !== r.pts && esquinasRedondas(data, sw, sh, q3).redondas >= 3) { MARGEN_CANTO = 2; try { const r2 = autoFrame0(c, s, data, sw, sh, q3, new Uint8ClampedArray(warpImage(data, sw, sh, q3))); if (r2) r = r2; } finally { MARGEN_CANTO = 12; } } }
+    if (confirmada && !deMica && r && r.pts) { const q3 = quitarFranjaAjena(data, sw, sh, r.pts); if (q3 !== r.pts && esquinasRedondas(data, sw, sh, q3).redondas >= 3) { MARGEN_CANTO = 2; try { const r2 = autoFrame0(c, s, data, sw, sh, q3, new Uint8ClampedArray(warpImage(data, sw, sh, q3))); if (r2) r = r2; } finally { MARGEN_CANTO = 12; } } }
     if (!r || r.incoherente) return r;
     // el borde impreso suma entre ~2 mm (Sun & Moon) y ~9,5 mm (era EX) por eje, según el diseño: fuera de
     // eso es que se sumó otra cosa (otra carta pegada, el filo de un toploader) o se cortó
@@ -2480,8 +2481,11 @@ if (typeof document !== 'undefined') {
       $('list').innerHTML = '<div class="empty-state">Tu colección está vacía.<br>Cuando veas el resultado de una carta, toca <strong>Añadir a mi colección</strong>, o toca ☆ en “Revisadas”.</div>';
       return;
     }
-    $('list').innerHTML = [...lista].reverse().map(c => itemHtml(c, true)).join('');
+    $('list').innerHTML = [...lista].reverse().map(c => itemHtml(c, !selModo)).join('');
+    pintarSel();
     $('list').querySelectorAll('.item').forEach(el => el.onclick = e => {
+      // modo "borrar varias": cada toque marca o desmarca la carta
+      if (selModo) { const id = el.dataset.id; if (elegidas.has(id)) elegidas.delete(id); else elegidas.add(id); pintarSel(); return; }
       const del = e.target.closest('[data-del]');
       if (del) { e.stopPropagation(); deleteCard(del.dataset.del); return; }
       const st = e.target.closest('[data-col]');
@@ -2489,6 +2493,28 @@ if (typeof document !== 'undefined') {
       openCard(el.dataset.id);
     });
   }
+  // ----- Borrar varias cartas de una vez: toca "Borrar varias", toca las cartas y "Borrar" -----
+  let selModo = false; const elegidas = new Set();
+  function pintarSel() {
+    $('selBar').hidden = !selModo; $('selModo').hidden = selModo || !cards.length;
+    $('selN').textContent = `${elegidas.size} ${elegidas.size === 1 ? 'elegida' : 'elegidas'}`;
+    $('selBorrar').disabled = !elegidas.size;
+    $('selBorrar').textContent = elegidas.size ? `Borrar ${elegidas.size}` : 'Borrar';
+    $('list').querySelectorAll('.item').forEach(el => { el.classList.toggle('sel', selModo && elegidas.has(el.dataset.id)); el.classList.toggle('selModo', selModo); });
+  }
+  $('selModo').onclick = () => { selModo = true; elegidas.clear(); renderList(); };
+  $('selCancelar').onclick = () => { selModo = false; elegidas.clear(); renderList(); };
+  $('selTodas').onclick = () => {
+    const vis = [...$('list').querySelectorAll('.item')].map(el => el.dataset.id);
+    if (vis.every(id => elegidas.has(id))) vis.forEach(id => elegidas.delete(id)); else vis.forEach(id => elegidas.add(id));
+    pintarSel();
+  };
+  $('selBorrar').onclick = () => {
+    const n = elegidas.size; if (!n || !confirm(`¿Borrar ${n} ${n === 1 ? 'carta' : 'cartas'} del historial? No se puede deshacer.`)) return;
+    cards = cards.filter(x => !elegidas.has(x.id));
+    for (const id of elegidas) { delete baseMem[id + ':front']; delete baseMem[id + ':back']; if (curId === id) curId = null; }
+    elegidas.clear(); selModo = false; save(); renderList(); renderRecientes(); toast(`Listo: borré ${n} ${n === 1 ? 'carta' : 'cartas'}`);
+  };
   $('fCol').onclick = () => { filtro = 'col'; renderList(); };
   $('fTodas').onclick = () => { filtro = 'todas'; renderList(); };
 
@@ -2557,6 +2583,13 @@ if (typeof document !== 'undefined') {
       const auto = autoFrame(c, s, data, w, h, p, base);
       delete refMem.__banco;
       return { quad0: p, pts: auto && auto.pts || p, auto, how: el.how };
+    },
+    // banco de superficie: encontrar la carta, enderezarla y compararla con la oficial
+    superficie: (data, w, h, refIm) => {
+      const q = detectCardQuad(data, w, h, true), el = bestCardQuad(data, w, h, q, null);
+      if (!el.pts) return null;
+      const ref = refDesdeImagen(refIm), base = new Uint8ClampedArray(warpImage(data, w, h, el.pts));
+      return superficieAuto(base, ref.base);
     },
     // banco de cartas ya gradeadas: el camino completo (encontrar, enderezar, medir, analizar) y la nota
     evaluar: (data, w, h) => {

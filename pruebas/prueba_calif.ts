@@ -14,7 +14,9 @@ const check = (name: string, cond: boolean, extra = "") => {
 };
 
 // A) Perfecto: centrado 50/50 frente, 55/45 dorso; subgrados 10.
-const A = { front: side(50, 50, 10, 10, 10), back: side(55, 50, 10, 10, 10) };
+const A = { front: side(50, 50, 10, 10, 10), back: side(53, 50, 10, 10, 10) };
+// estricto: dorso JUSTO en 55/45 ya no alcanza para Black Label (la foto mide ±1 punto)
+const A2 = { front: side(50, 50, 10, 10, 10), back: side(55, 50, 10, 10, 10) };
 const pa = gradePSA(A), ba = gradeBGS(A);
 check("A PSA techo 10 (superficie se confirma a mano)", pa.techo === 10, `techo=${pa.techo} conf=${pa.confirmado}`);
 check("A Beckett Black techo 10", ba.techo === 10, `techo=${ba.techo} conf=${ba.confirmado}`);
@@ -75,6 +77,7 @@ check("K CGC sin dorso no da nota", gradeCGC(D).confirmado === null && gradeCGC(
 
 // R) Veredicto en lenguaje sencillo.
 const rec = (x: any) => recomendacion(gradePSA(x), gradeBGS(x), gradeCGC(x));
+check("A2 estricto: dorso en el límite no es Black Label", gradeBGS(A2).techo !== 10, String(gradeBGS(A2).techo));
 check("R1 perfecta => Black Label", rec(A).titulo === "Candidata a BGS Black Label" && rec(A).estado === "enviar", rec(A).titulo);
 const R2 = { front: side(54, 50, 10, 10, 9), back: side(70, 50, 10, 10, 9) };
 check("R2 54/70 => PSA 10", rec(R2).titulo === "Buena candidata a PSA 10", rec(R2).titulo);

@@ -1996,10 +1996,10 @@ function esquinasRedondas(d, sw, sh, pts) {
 // La carta DENTRO de algo más grande que se tomó por error (un libro, un cuadro del mantel, la carta de
 // abajo): de las rectas largas que hay por dentro de cada lado, la combinación de 4 que forma una carta
 // (proporción 63×88 y esquinas redondeadas) con los cantos más nítidos.
-function buscarCartaDentro(d, sw, sh, outer, giro = 0.03, maxR = 8) {
-  const R = rectasDelLado(d, sw, sh, outer, -0.01, 0.45, giro, maxR);
+function buscarCartaDentro(d, sw, sh, outer, giro = 0.03, maxR = 8, minA = -Infinity, apoyoMin = 0.45, todas = null) {
+  const R = rectasDelLado(d, sw, sh, outer, -0.01, 0.45, giro, maxR + (minA > -Infinity ? 4 : 0), apoyoMin);
   if (!R) return null;
-  const lineas = R.lados.map(ld => ld.rectas.slice(0, maxR).map(r => {
+  const lineas = R.lados.map(ld => ld.rectas.filter(r => r.a >= minA).slice(0, maxR).map(r => {
     const P = t => [ld.A[0] + (ld.B[0] - ld.A[0]) * t + ld.nx * (r.a + r.b * (t - 0.5)), ld.A[1] + (ld.B[1] - ld.A[1]) * t + ld.ny * (r.a + r.b * (t - 0.5))];
     return { p: P(0), q: P(1), r };
   }));
@@ -2021,13 +2021,91 @@ function buscarCartaDentro(d, sw, sh, outer, giro = 0.03, maxR = 8) {
     if (!sh0.ok || sh0.ratioErr > 0.035 || sh0.angErr > 6) continue;
     const ar = quadArea(q) / aO; if (ar < 0.12 || ar > 1.02) continue;
     const fz = L.reduce((t, l) => t + l.r.apoyo * Math.min(1, l.r.fuerza / 120), 0) / 4;
-    if (mejor && fz + 0.6 < mejor.v) continue;
+    if (!todas && mejor && fz + 0.6 < mejor.v) continue;
     const e = esquinasRedondas(d, sw, sh, q);
-    if (e.redondas < 3) continue;
+    // dentro de una mica el velo baja el contraste de alguna esquina: basta con 2 redondas y ninguna en punta
+    if (todas ? (e.redondas < 2 || e.redondas < e.decididas) : e.redondas < 3) continue;
     const v = fz + e.redondas * 0.15 - sh0.ratioErr * 4;
+    if (todas) todas.push({ v, pts: q, esq: e, ar });
     if (!mejor || v > mejor.v) mejor = { v, pts: q, esq: e };
   }
   return mejor;
+}
+
+// Funda/mica transparente: lo elegido es el plástico y la carta está adentro. Entre los dos queda un
+// anillo que es la mesa vista a través del plástico: el mismo color de afuera, apenas aclarado (velo
+// blanco parejo en R, G y B). El borde de una carta (dorado, plateado, negro, de color) no es eso.
+// recuadros que salieron de sacar la carta de una mica: al medir, el canto no puede correrse hacia afuera
+// (a pocos px está el filo brillante del plástico, que parece un canto más nítido)
+const RECUADROS_MICA = [];
+function esDeMica(q) {
+  return RECUADROS_MICA.some(m => m.every((p, i) => Math.hypot(p[0] - q[i][0], p[1] - q[i][1]) <= 3));
+}
+function sacarDeMica(d, sw, sh, pts) {
+  // de las cartas posibles por dentro, la más grande cuyo anillo sea mesa vista a través del plástico
+  // (el recuadro del dibujo es más chico y su "anillo" es el borde de la carta: no pasa)
+  for (const ap of [0.45, 0.25]) {
+    const todas = [];
+    buscarCartaDentro(d, sw, sh, pts, 0.03, 8, 3, ap, todas);
+    todas.sort((a, b) => b.ar - a.ar);
+    for (const c of todas.slice(0, 16)) { const r = anilloDeMica(d, sw, sh, pts, c); if (r) return r; }
+  }
+  return null;
+}
+function anilloDeMica(d, sw, sh, pts, den) {
+  if (!den) return null;
+  const ar = quadArea(den.pts) / quadArea(pts);
+  if (ar < 0.6 || ar > 0.985) return null;
+  const q = den.pts, cx = q.reduce((t, p) => t + p[0], 0) / 4, cy = q.reduce((t, p) => t + p[1], 0) / 4;
+  const hg = Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]);
+  const col = (x, y) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= sw || y >= sh) return null; const i = (y * sw + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+  const mediana = arr => { const v = arr.filter(Boolean); if (v.length < 6) return null; return [0, 1, 2].map(c => v.map(p => p[c]).sort((a, b) => a - b)[v.length >> 1]); };
+  const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+  let pasan = 0, fallan = 0, delgados = 0, anchoPaso = 0;
+  for (let k = 0; k < 4; k++) {
+    // lado k de adentro y el lado de afuera correspondiente
+    const A = q[k], B = q[(k + 1) % 4], oA = pts[k], oB = pts[(k + 1) % 4];
+    const ol = lineFrom([oA, oB]);
+    let nx = (A[1] + B[1]) / 2 - cy, ny = -((A[0] + B[0]) / 2 - cx); // provisional
+    // normal hacia afuera: perpendicular al lado, apuntando lejos del centro
+    const ex = B[0] - A[0], ey = B[1] - A[1], L = Math.hypot(ex, ey) || 1;
+    nx = ey / L; ny = -ex / L;
+    const mx = (A[0] + B[0]) / 2, my = (A[1] + B[1]) / 2;
+    if (nx * (mx - cx) + ny * (my - cy) < 0) { nx = -nx; ny = -ny; }
+    const anillo = [], fuera = [], dentro = [];
+    let sepMin = Infinity; const seps = [];
+    for (let j = 2; j <= 18; j++) {
+      const t = j / 20, px = A[0] + ex * t, py = A[1] + ey * t;
+      // distancia, a lo largo de la normal, hasta la recta de afuera
+      const dn = ol.nx * nx + ol.ny * ny; if (Math.abs(dn) < 1e-3) continue;
+      const s = (ol.c - ol.nx * px - ol.ny * py) / dn;
+      if (!(s > 0)) { sepMin = 0; continue; }
+      sepMin = Math.min(sepMin, s); seps.push(s);
+      dentro.push(col(px - nx * hg * 0.008, py - ny * hg * 0.008));
+      for (const o of [0.015, 0.025]) fuera.push(col(px + nx * (s + hg * o), py + ny * (s + hg * o)));
+      if (s < 4) continue;
+      for (const f of [0.35, 0.5, 0.65]) anillo.push(col(px + nx * s * f, py + ny * s * f));
+    }
+    // anillo finito (mica pegada a ese lado): ahí solo se ve el filo brillante del plástico; no decide
+    const esVelo = (X, O) => {
+      const al = [0, 1, 2].map(c => O[c] > 245 ? null : (X[c] - O[c]) / (255 - O[c])).filter(v => v != null);
+      return al.length >= 2 && Math.min(...al) >= -0.07 && Math.max(...al) <= 0.32 && Math.max(...al) - Math.min(...al) < 0.12;
+    };
+    const sepMed = seps.length ? seps.sort((a, b) => a - b)[seps.length >> 1] : 0;
+    const O = mediana(fuera), I = mediana(dentro);
+    if (!O || !I) continue;
+    // lado finito: tiene que ser el canto de la carta (por dentro, carta), no una línea del plástico con mesa adentro
+    if (sepMed < hg * 0.02) { if (esVelo(I, O)) fallan++; else delgados++; continue; }
+    const R = mediana(anillo);
+    if (!R) continue;
+    // el anillo es parejo (mesa con velo), no mitad mesa y mitad borde de la carta
+    const parejo = anillo.filter(c => c && dist(c, R) < 45).length / anillo.filter(Boolean).length;
+    if (parejo < 0.7) { fallan++; continue; }
+    if (esVelo(R, O) && dist(R, I) > 40) { pasan++; anchoPaso = Math.max(anchoPaso, sepMed); } else fallan++;
+  }
+  if (fallan) return null;
+  // mica pegada: un solo lado con anillo ancho que pasa y los otros tres finitos
+  return pasan >= 2 || (pasan === 1 && delgados === 3 && anchoPaso >= hg * 0.03) ? den : null;
 }
 
 function bestCardQuad(d, sw, sh, q, refSig, sinCapsula = false) {
@@ -2124,6 +2202,19 @@ function bestCardQuad(d, sw, sh, q, refSig, sinCapsula = false) {
       }
     }
   }
+  // funda/mica transparente más grande que la carta: se toma la carta de adentro, nunca el plástico
+  if (pick && pick.pts) {
+    const mi = sacarDeMica(d, sw, sh, pick.pts);
+    if (mi) {
+      let p2 = mi.pts;
+      // afinar al canto, pero sin saltar al filo del plástico (que en una mica pegada está a pocos px)
+      const f1 = snapSides(d, sw, sh, p2, 0.004), hq = Math.hypot(p2[3][0] - p2[0][0], p2[3][1] - p2[0][1]);
+      if (f1 && cardShape(f1).ok && f1.every((p, i) => Math.hypot(p[0] - p2[i][0], p[1] - p2[i][1]) <= hq * 0.003)) p2 = f1;
+      const e = edgeContrast(d, sw, sh, p2);
+      pick = { pts: p2, score: e.score, mean: e.mean, how: pick.how + '+mica' };
+      RECUADROS_MICA.push(p2.map(p => [p[0], p[1]])); if (RECUADROS_MICA.length > 8) RECUADROS_MICA.shift();
+    }
+  }
   if (pick && pick.pts && !sinCapsula) {
     const cap = enCapsula(d, sw, sh, pick.pts, refSig);
     if (cap) pick = cap;
@@ -2218,7 +2309,7 @@ function quitarFranjaAjena(d, sw, sh, pts) {
 // Rectas largas cerca de cada lado del recuadro: por lado, ~60 líneas perpendiculares; en cada una los
 // saltos de color; después una votación (Hough) por rectas o = a + b·t (o = cuánto hacia adentro).
 // Devuelve, por lado, las rectas con apoyo de la mayoría de las líneas, con el color de afuera y de adentro.
-function rectasDelLado(d, sw, sh, pts, desde, hasta, giro = 0.02, maxR = 8) {
+function rectasDelLado(d, sw, sh, pts, desde, hasta, giro = 0.02, maxR = 8, apoyoMin = 0.45) {
   const cx = pts.reduce((t, p) => t + p[0], 0) / 4, cy = pts.reduce((t, p) => t + p[1], 0) / 4;
   const hgt = Math.max(Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]), Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]));
   const at = (x, y) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= sw || y >= sh) return null; const i = (y * sw + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
@@ -2257,7 +2348,7 @@ function rectasDelLado(d, sw, sh, pts, desde, hasta, giro = 0.02, maxR = 8) {
       }
     }
     // rectas con apoyo (≥ 45 % de las líneas), sin repetir (separadas ≥ 3 px)
-    const cand = [...votos.values()].filter(v => v.n.size >= NL * 0.45).sort((x, y) => y.n.size - x.n.size || y.s - x.s);
+    const cand = [...votos.values()].filter(v => v.n.size >= NL * apoyoMin).sort((x, y) => y.n.size - x.n.size || y.s - x.s);
     const rectas = [];
     for (const v of cand) if (!rectas.some(r => Math.abs(r.a - v.a) < 3)) rectas.push(v);
     // afinar cada recta (media de los saltos cercanos) y medir colores a cada lado
@@ -3347,18 +3438,25 @@ const PSA_REQ = {
 //  9 = centrado 60/65 (provisional: las fuentes no dan cifra)
 // La app no mide medios puntos: una subnota "9" de la foto representa 9 o 9.5.
 const BGS_REQ = {
-  black:      { frente: 50, trasero: 55 },  // dorso con confianza baja
-  pristine:   { frente: 50, trasero: 55 },  // se mantiene 50/55 por prudencia
+  black:      { frente: 51, trasero: 55 },  // 50/50 + lo que mide de más la foto (con el margen en contra)
+  // dorso con confianza baja
+  pristine:   { frente: 51, trasero: 55 },  // se mantiene 50/55 por prudencia
   nuevecinco: { frente: 55, trasero: 60 },  // estimación prudente, sin cifra en las fuentes
   nueve:      { frente: 60, trasero: 65 },  // provisional
 };
 
 // CGC (sin subnotas). Confianza baja o baja-media.
 const CGC_REQ = {
-  pristine: { frente: 50, trasero: 55 },  // en la práctica tolera ~55 de frente; dorso sin cifra en las fuentes
+  pristine: { frente: 51, trasero: 56 },  // en la práctica tolera ~55 de frente; dorso sin cifra en las fuentes
   gema:     { frente: 55, trasero: 75 },  // Gem Mint 10
   nueve:    { frente: 60, trasero: 90 },  // igual que PSA 9 (estimación)
 };
+
+// MODO ESTRICTO: la foto mide el centrado con ~±0,5 punto (frente) y ~±1 (dorso). Para no prometer de
+// más, el centrado se toma como si estuviera ese margen PEOR antes de compararlo con los cortes.
+const MARGEN_F = 0.5, MARGEN_B = 1;
+const cfE = f => Math.max(f.res.lr, f.res.tb) + MARGEN_F;
+const cbE = b => b ? Math.max(b.res.lr, b.res.tb) + MARGEN_B : null;
 
 // Peor valor entre frente y dorso para un subgrado (dorso puede faltar).
 function worstSub(sides, key) {
@@ -3370,8 +3468,8 @@ function worstSub(sides, key) {
 function gradePSA(sides) {
   const f = sides.front, b = sides.back || null;
   if (!f) return null;
-  const fc = Math.max(f.res.lr, f.res.tb);
-  const bc = b ? Math.max(b.res.lr, b.res.tb) : null;
+  const fc = cfE(f);
+  const bc = cbE(b);
   const esq = worstSub(sides, 'esquinas');
   const bor = worstSub(sides, 'bordes');
   const sup = worstSub(sides, 'superficie');
@@ -3391,8 +3489,8 @@ function gradePSA(sides) {
     const c = cumple(g);
     const extra = g === 9 ? [{ criterio: 'Defectos menores', valor: (esq < 10 && bor < 10) ? 'esquinas y bordes' : 'uno o ninguno', requisito: 'PSA 9: como mucho uno', ok: c.unDefecto }] : [];
     return [...extra,
-      { criterio: 'Centrado frontal', valor: fc.toFixed(1) + '%', requisito: `≤ ${PSA_REQ[g].frente}% (lado mayor)`, ok: c.frente },
-      { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : bc.toFixed(1) + '%', requisito: `≤ ${PSA_REQ[g].trasero}%`, ok: c.trasero },
+      { criterio: 'Centrado frontal', valor: (fc - MARGEN_F).toFixed(1) + '% (+0,5 de margen)', requisito: `≤ ${PSA_REQ[g].frente}% (lado mayor)`, ok: c.frente },
+      { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : (bc - MARGEN_B).toFixed(1) + '% (+1 de margen)', requisito: `≤ ${PSA_REQ[g].trasero}%`, ok: c.trasero },
       { criterio: 'Esquinas', valor: esq + '/10', requisito: `≥ ${PSA_REQ[g].esquinas}`, ok: c.esquinas },
       { criterio: 'Bordes', valor: bor + '/10', requisito: `≥ ${PSA_REQ[g].bordes}`, ok: c.bordes },
       { criterio: 'Superficie', valor: sup + '/10', requisito: g === 10 ? '10 (solo lo confirmas tú a simple vista)' : `≥ ${PSA_REQ[g].superficie}`, ok: c.superficie },
@@ -3416,8 +3514,8 @@ function gradePSA(sides) {
 function gradeBGS(sides) {
   const f = sides.front, b = sides.back || null;
   if (!f) return null;
-  const fc = Math.max(f.res.lr, f.res.tb);
-  const bc = b ? Math.max(b.res.lr, b.res.tb) : null;
+  const fc = cfE(f);
+  const bc = cbE(b);
   const subs = ['esquinas', 'bordes', 'superficie'].map(k => worstSub(sides, k));
   const cent = (g) => fc <= BGS_REQ[g].frente && bc !== null && bc <= BGS_REQ[g].trasero;
   // Black Label: los cuatro subgrados en 10 (centrado incluido).
@@ -3432,8 +3530,8 @@ function gradeBGS(sides) {
   const techo = black ? 10 : (pristine || nuevecinco) ? 9.5 : confirmado;
   const etiqueta = black ? '10 Black Label' : pristine ? '10 Pristine (o 9.5)' : nuevecinco ? '9.5' : confirmado ? '9' : null;
   const filas = [
-    { criterio: 'Centrado frontal', valor: fc.toFixed(1) + '%', requisito: `Black/Pristine ≤ ${BGS_REQ.black.frente}% · 9.5 ≤ ${BGS_REQ.nuevecinco.frente}% · 9 ≤ ${BGS_REQ.nueve.frente}%`, ok: fc <= BGS_REQ.nueve.frente },
-    { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : bc.toFixed(1) + '%', requisito: `Black/Pristine ≤ ${BGS_REQ.black.trasero}% · 9.5 ≤ ${BGS_REQ.nuevecinco.trasero}% · 9 ≤ ${BGS_REQ.nueve.trasero}%`, ok: bc !== null && bc <= BGS_REQ.nueve.trasero },
+    { criterio: 'Centrado frontal', valor: (fc - MARGEN_F).toFixed(1) + '% (+0,5 de margen)', requisito: `Black/Pristine ≤ ${BGS_REQ.black.frente}% · 9.5 ≤ ${BGS_REQ.nuevecinco.frente}% · 9 ≤ ${BGS_REQ.nueve.frente}%`, ok: fc <= BGS_REQ.nueve.frente },
+    { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : (bc - MARGEN_B).toFixed(1) + '% (+1 de margen)', requisito: `Black/Pristine ≤ ${BGS_REQ.black.trasero}% · 9.5 ≤ ${BGS_REQ.nuevecinco.trasero}% · 9 ≤ ${BGS_REQ.nueve.trasero}%`, ok: bc !== null && bc <= BGS_REQ.nueve.trasero },
     { criterio: 'Esquinas (subgrado)', valor: subs[0] + '/10', requisito: 'Black: 10 · Pristine/9.5: 10 o 9.5 · 9: ≥ 9', ok: subs[0] >= 9 },
     { criterio: 'Bordes (subgrado)', valor: subs[1] + '/10', requisito: 'Black: 10 · Pristine/9.5: 10 o 9.5 · 9: ≥ 9', ok: subs[1] >= 9 },
     { criterio: 'Superficie (subgrado)', valor: subs[2] + '/10', requisito: 'Black: 10 (solo lo confirmas tú a simple vista) · 9: ≥ 9', ok: subs[2] >= 9 },
@@ -3451,8 +3549,8 @@ function gradeBGS(sides) {
 function gradeCGC(sides) {
   const f = sides.front, b = sides.back || null;
   if (!f) return null;
-  const fc = Math.max(f.res.lr, f.res.tb);
-  const bc = b ? Math.max(b.res.lr, b.res.tb) : null;
+  const fc = cfE(f);
+  const bc = cbE(b);
   const esq = worstSub(sides, 'esquinas'), bor = worstSub(sides, 'bordes'), sup = worstSub(sides, 'superficie');
   const cent = (g) => fc <= CGC_REQ[g].frente && bc !== null && bc <= CGC_REQ[g].trasero;
   const perfecta = esq === 10 && bor === 10;
@@ -3461,8 +3559,8 @@ function gradeCGC(sides) {
   const techo = cent('pristine') && perfecta ? 10 : cent('gema') && perfecta ? 10 : confirmado;
   const etiqueta = cent('pristine') && perfecta ? '10 Pristine' : cent('gema') && perfecta ? '10 Gem Mint' : confirmado ? '9' : null;
   const filas = [
-    { criterio: 'Centrado frontal', valor: fc.toFixed(1) + '%', requisito: `Pristine ≤ ${CGC_REQ.pristine.frente}% · Gem Mint ≤ ${CGC_REQ.gema.frente}% · 9 ≤ ${CGC_REQ.nueve.frente}%`, ok: fc <= CGC_REQ.nueve.frente },
-    { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : bc.toFixed(1) + '%', requisito: `Pristine ≤ ${CGC_REQ.pristine.trasero}% · Gem Mint ≤ ${CGC_REQ.gema.trasero}% · 9 ≤ ${CGC_REQ.nueve.trasero}%`, ok: bc !== null && bc <= CGC_REQ.nueve.trasero },
+    { criterio: 'Centrado frontal', valor: (fc - MARGEN_F).toFixed(1) + '% (+0,5 de margen)', requisito: `Pristine ≤ ${CGC_REQ.pristine.frente}% · Gem Mint ≤ ${CGC_REQ.gema.frente}% · 9 ≤ ${CGC_REQ.nueve.frente}%`, ok: fc <= CGC_REQ.nueve.frente },
+    { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : (bc - MARGEN_B).toFixed(1) + '% (+1 de margen)', requisito: `Pristine ≤ ${CGC_REQ.pristine.trasero}% · Gem Mint ≤ ${CGC_REQ.gema.trasero}% · 9 ≤ ${CGC_REQ.nueve.trasero}%`, ok: bc !== null && bc <= CGC_REQ.nueve.trasero },
     { criterio: 'Esquinas', valor: esq + '/10', requisito: '10: 10 · 9: ≥ 9', ok: esq >= 9 },
     { criterio: 'Bordes', valor: bor + '/10', requisito: '10: 10 · 9: ≥ 9', ok: bor >= 9 },
     { criterio: 'Superficie', valor: sup + '/10', requisito: '10: solo lo confirmas tú a simple vista · 9: ≥ 9', ok: sup >= 9 },
@@ -3510,7 +3608,8 @@ function recomendacion(p, b, k) {
 function notaPrecisa(sides) {
   const f = sides.front && sides.front.res, b = sides.back && sides.back.res;
   if (!f) return null;
-  const cf = Math.max(f.lr, f.tb), cb = b ? Math.max(b.lr, b.tb) : null;
+  // estricto: el centrado con el margen de la foto en contra (ver MARGEN_F / MARGEN_B)
+  const cf = Math.max(f.lr, f.tb) + MARGEN_F, cb = b ? Math.max(b.lr, b.tb) + MARGEN_B : null;
   const tablaF = [[55, 10], [60, 9], [65, 8], [70, 7], [80, 6], [85, 5], [90, 3]], tablaB = [[75, 10], [90, 9]];
   const de = (t, x, resto) => (t.find(([c]) => x <= c) || [0, resto])[1];
   const subMin = k => Math.min(f.sub[k], b ? b.sub[k] : 10);
@@ -3520,6 +3619,9 @@ function notaPrecisa(sides) {
   const menores = [kPSA, ePSA, sPSA].filter(v => v === 9).length + (cPSA === 9 ? 1 : 0);
   const razonesPSA = [];
   if (psa === 9 && menores >= 2) { psa = 8; razonesPSA.push('Tiene más de un defecto menor y PSA 9 admite uno solo: baja a 8.'); }
+  // estricto: sin el dorso medido no se promete un 10; corrida en las dos direcciones tampoco
+  if (psa === 10 && !b) { psa = 9; razonesPSA.push('Sin el dorso medido no te puedo prometer un 10: como mucho 9 hasta que lo midamos.'); }
+  if (psa === 10 && f.lr > 52.5 && f.tb > 52.5) { psa = 9; razonesPSA.push('Está corrida en las dos direcciones a la vez: PSA suele ser más duro, la dejo en 9.'); }
   const nombre = { c: 'el centrado', k: 'las esquinas', e: 'los bordes', s: 'la superficie' };
   const limita = Object.entries({ c: cPSA, k: kPSA, e: ePSA, s: sPSA }).filter(([, v]) => v === Math.min(cPSA, kPSA, ePSA, sPSA) && v < 10).map(([k]) => nombre[k]);
   if (limita.length) razonesPSA.unshift(`Lo que la deja en ${Math.min(cPSA, kPSA, ePSA, sPSA)}: ${limita.join(' y ')}.`);
@@ -3535,7 +3637,7 @@ function notaPrecisa(sides) {
   const af = ax(f), ab = ax(b);
   const cont = k => Math.min(af[k], ab ? ab[k] : 10);
   const bgsF = cf <= 50.5 ? 10 : cf <= 55 ? 9.5 : cf <= 60 ? 9 : cf <= 65 ? 8.5 : cf <= 70 ? 8 : cf <= 75 ? 7.5 : cf <= 80 ? 7 : 6;
-  const bgsB = cb === null ? 10 : cb <= 55 ? 10 : cb <= 60 ? 9.5 : cb <= 70 ? 9 : cb <= 80 ? 8.5 : cb <= 90 ? 8 : 7;
+  const bgsB = cb === null ? 9.5 : cb <= 55 ? 10 : cb <= 60 ? 9.5 : cb <= 70 ? 9 : cb <= 80 ? 8.5 : cb <= 90 ? 8 : 7;
   // descentrado en diagonal (los dos ejes): Beckett resta medio punto
   const diag = f.lr > 52.5 && f.tb > 52.5 && bgsF >= 9.5 ? 0.5 : 0;
   const subs = { centrado: Math.min(bgsF - diag, bgsB), esquinas: medio(cont('esquinas')), bordes: medio(cont('bordes')), superficie: medio(cont('superficie')) };
@@ -3545,6 +3647,7 @@ function notaPrecisa(sides) {
   const etiqueta = vals.every(v => v === 10) ? '10 Black Label' : bgs >= 10 ? '10 Pristine' : bgs >= 9.5 ? '9.5 Gem Mint' : bgs >= 9 ? '9 Mint' : bgs >= 8.5 ? '8.5 NM-Mint+' : bgs >= 8 ? '8 NM-Mint' : String(bgs);
   const nomB = { centrado: 'centrado', esquinas: 'esquinas', bordes: 'bordes', superficie: 'superficie' };
   const razonesBGS = [`Subnotas: ${Object.entries(subs).map(([k, v]) => `${nomB[k]} ${String(v).replace('.', ',')}`).join(' · ')}.`];
+  if (cb === null) razonesBGS.push('Sin el dorso medido, el centrado queda como mucho en 9,5.');
   if (diag) razonesBGS.push('Corrida en diagonal (los dos ejes): Beckett le resta medio punto al centrado.');
   if (subs.superficie < 10) razonesBGS.push('La superficie: la foto no puede confirmar un 10 (rayones finos no se ven); con una superficie perfecta a simple vista podría subir.');
   return { psa, psaAlt: alternativa !== psa ? alternativa : null, psaPartes: { centrado: cPSA, esquinas: kPSA, bordes: ePSA, superficie: sPSA }, razonesPSA,

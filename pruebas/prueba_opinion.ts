@@ -46,6 +46,6 @@ const np = (n: string, s: any, psa: number, bgsMin: number, bgsMax: number) => {
 np('perfecta', { front: L2(50.3, 50.5), back: L2(52, 53) }, 10, 9.5, 10);
 np('57/43', { front: L2(57, 51), back: L2(60, 55) }, 9, 9, 9.5);
 np('62/38', { front: L2(62, 51), back: L2(60, 55) }, 8, 8.5, 9);
-np('dorso 80/20', { front: L2(51, 51), back: L2(80, 55) }, 9, 9, 9.5);
+np('dorso 80/20 (estricto: 80 + 1 de margen)', { front: L2(51, 51), back: L2(80, 55) }, 9, 8.5, 9);
 np('esquina 3 % + borde 3 %', { front: L2(51, 51, 0.03, 0.03), back: L2(55, 55) }, 8, 9, 9.5);
 np('esquina 8 %', { front: L2(51, 51, 0.08), back: L2(55, 55) }, 8, 8, 9);
