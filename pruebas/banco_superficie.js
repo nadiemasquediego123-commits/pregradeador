@@ -10,7 +10,8 @@
   const DEF = {
     limpia: () => [],
     mancha: (g, r) => { const x = 140 + r() * 350, y = 200 + r() * 480, rad = 9 + r() * 10; const gr = g.createRadialGradient(x, y, 0, x, y, rad); gr.addColorStop(0, 'rgba(90,60,30,.55)'); gr.addColorStop(1, 'rgba(90,60,30,0)'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, rad, 0, 7); g.fill(); return [{ tipo: 'mancha', x: x / 630, y: y / 880 }]; },
-    rayon: (g, r) => { const x = 120 + r() * 300, y = 180 + r() * 450, a = r() * 3, L = 90 + r() * 120; g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 1.6; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * L, y + Math.sin(a) * L); g.stroke(); return [{ tipo: 'rayón', x: (x + Math.cos(a) * L / 2) / 630, y: (y + Math.sin(a) * L / 2) / 880 }]; },
+    rayon: (g, r) => { const x = 120 + r() * 300, y = 180 + r() * 450, a = r() * 3, L = 90 + r() * 120; g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 1.6; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * L, y + Math.sin(a) * L); g.stroke(); return [{ tipo: 'rayón', x: (x + Math.cos(a) * L / 2) / 630, y: (y + Math.sin(a) * L / 2) / 880, seg: [x / 630, y / 880, (x + Math.cos(a) * L) / 630, (y + Math.sin(a) * L) / 880] }]; },
+    rayonFino: (g, r) => { const x = 120 + r() * 300, y = 180 + r() * 450, a = r() * 3, L = 60 + r() * 80; g.strokeStyle = 'rgba(255,255,255,.3)'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * L, y + Math.sin(a) * L); g.stroke(); return [{ tipo: 'rayón', x: (x + Math.cos(a) * L / 2) / 630, y: (y + Math.sin(a) * L / 2) / 880, seg: [x / 630, y / 880, (x + Math.cos(a) * L) / 630, (y + Math.sin(a) * L) / 880] }]; },
     marcaClara: (g, r) => { const x = 140 + r() * 350, y = 200 + r() * 480; g.fillStyle = 'rgba(255,255,255,.6)'; g.beginPath(); g.ellipse(x, y, 7, 5, r() * 3, 0, 7); g.fill(); return [{ tipo: 'marca clara', x: x / 630, y: y / 880 }]; },
   };
   window.__ESCS = [
@@ -48,15 +49,16 @@
         tot.n++;
         if (!r || !r.concluyente) { tot.noConcl++; filas.push(`· ${k.nombre} · ${e.n}: no concluyente (calco ${r && r.alineado}, reflejo ${r && r.reflejo && r.reflejo.toFixed(2)}, ruido ${r && r.ruido})`); continue; }
         // un defecto se da por visto si algo detectado cae a ≤ 4 % de él
-        const cerca = (d, v) => Math.abs(d.x - v.x) <= 0.04 + d.w / 2 && Math.abs(d.y - v.y) <= 0.04 + d.h / 2;
+        const dSeg = (px, py, [ax, ay, bx, by]) => { const vx = bx - ax, vy = (by - ay) * 880 / 630, wx = px - ax, wy = (py - ay) * 880 / 630, t = Math.max(0, Math.min(1, (wx * vx + wy * vy) / (vx * vx + vy * vy))); return Math.hypot(wx - t * vx, wy - t * vy); };
+        const cerca = (d, v) => v.seg ? dSeg(d.x, d.y, v.seg) <= 0.03 : Math.abs(d.x - v.x) <= 0.04 + d.w / 2 && Math.abs(d.y - v.y) <= 0.04 + d.h / 2;
         const vistos = k.verdad.filter(v => r.defectos.some(d => cerca(d, v)));
         const inventados = r.defectos.filter(d => !k.verdad.some(v => cerca(d, v)));
         if (k.tipo === 'limpia') tot.limpias++; else { tot.conDef++; tot.vistos += vistos.length ? 1 : 0; }
-        tot.inventadas += inventados.length;
+        tot.inventadas += inventados.length; if (k.tipo === 'limpia' && inventados.length) tot.limpiasMal = (tot.limpiasMal || 0) + 1;
         const ok = vistos.length === k.verdad.length && !inventados.length;
-        if (!f.soloMal || !ok) filas.push(`${ok ? '✅' : '❌'} ${k.nombre} · ${e.n}: vistos ${vistos.length}/${k.verdad.length}, inventados ${inventados.length}${inventados.length ? ' [' + inventados.map(d => `${d.tipo} ${(d.x * 100).toFixed(0)},${(d.y * 100).toFixed(0)} f${d.fuerza} c${d.celdas}`).join('; ') + ']' : ''} (calco ${r.alineado}, ruido ${r.ruido})`);
+        if (!f.soloMal || !ok) filas.push(`${ok ? '✅' : '❌'} ${k.nombre} · ${e.n}: vistos ${vistos.length}/${k.verdad.length}, inventados ${inventados.length}${vistos.length ? ' {' + r.defectos.filter(d => k.verdad.some(v => cerca(d, v))).map(d => d.tipo + ' ' + d.nivel + ' f' + d.fuerza + ' p' + d.px).join(', ') + '}' : ''}${inventados.length ? ' [' + inventados.map(d => `${d.tipo} ${(d.x * 100).toFixed(0)},${(d.y * 100).toFixed(0)} f${d.fuerza} p${d.px} ${d.nivel}`).join('; ') + ']' : ''} (calco ${r.alineado}, ruido ${r.ruido})`);
       }
     }
-    return `fotos ${tot.n} · no concluyentes ${tot.noConcl} · con defecto vistos ${tot.vistos}/${tot.conDef} · limpias ${tot.limpias} · inventados ${tot.inventadas}\n` + filas.join('\n');
+    return `fotos ${tot.n} · no concluyentes ${tot.noConcl} · con defecto vistos ${tot.vistos}/${tot.conDef} · limpias ${tot.limpias} · inventados ${tot.inventadas} (limpias con algo inventado ${tot.limpiasMal || 0})\n` + filas.join('\n');
   };
 })();

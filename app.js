@@ -976,18 +976,34 @@ if (typeof document !== 'undefined') {
     return r;
   }
   // Lee una zona de la carta (fracciones) con un modo de Tesseract: 7 = una línea, 6 = bloque.
-  async function leerZona(data, w, h, quad, box, psm, ancho = 900) {
+  // solo la tinta oscura (el nombre va en negro casi siempre): borra fondos de colores, holo y dibujos
+  function soloOscuro(r) {
+    const d = r.data;
+    for (let i = 0; i < d.length; i += 4) { const v = Math.max(d[i], d[i + 1], d[i + 2]) < 110 ? 0 : 255; d[i] = d[i + 1] = d[i + 2] = v; }
+    return r;
+  }
+  async function leerZona(data, w, h, quad, box, psm, ancho = 900, modo = 'gris') {
     const wk = await lector();
-    const r = grisContraste(warpRegion(data, w, h, quad, box, ancho));
+    const r0 = warpRegion(data, w, h, quad, box, ancho), r = modo === 'oscuro' ? soloOscuro(r0) : grisContraste(r0);
     const cvs = document.createElement('canvas'); cvs.width = r.w; cvs.height = r.h;
     cvs.getContext('2d').putImageData(new ImageData(r.data, r.w, r.h), 0, 0);
     await wk.setParameters({ tessedit_pageseg_mode: psm });
     return (await wk.recognize(cvs)).data.text || '';
   }
+  // El nombre se lee varias veces: con letras de tamaño "normal" para el OCR (las muy grandes las lee
+  // mal) y en una franja más alta solo con la tinta oscura (aguanta un recorte algo corrido, la funda y
+  // fondos de colores). Si ninguna palabra sale en dos lecturas, se lee dos veces más (texto suelto y en
+  // grande). Las palabras repetidas pesan más al buscar (ver candidatos).
   async function leerNombre(data, w, h, quad) {
-    let t = await leerZona(data, w, h, quad, [0.05, 0.025, 0.7, 0.1], '7');
-    if (!parseCardText(t, '').words.length) t += ' ' + await leerZona(data, w, h, quad, [0.03, 0.02, 0.8, 0.115], '6');
-    return t;
+    const t = [await leerZona(data, w, h, quad, [0.05, 0.025, 0.8, 0.1], '7', 450),
+      await leerZona(data, w, h, quad, [0, -0.02, 0.9, 0.17], '6', 450, 'oscuro')];
+    const veces = {};
+    for (const x of t) for (const p of new Set(parseCardText(x, '').words.map(v => v.toLowerCase()))) veces[p] = (veces[p] || 0) + 1;
+    if (!Object.values(veces).some(v => v >= 2)) {
+      t.push(await leerZona(data, w, h, quad, [0, -0.02, 0.9, 0.17], '11', 450));
+      t.push(await leerZona(data, w, h, quad, [0.05, 0.025, 0.7, 0.1], '7'));
+    }
+    return t.join(' | ');
   }
   async function leerNumero(data, w, h, quad) {
     return [await leerZona(data, w, h, quad, [0, 0.925, 0.42, 0.995], '6', 1000), await leerZona(data, w, h, quad, [0.58, 0.925, 1, 0.995], '6', 1000)].join(' ');
@@ -1042,7 +1058,9 @@ if (typeof document !== 'undefined') {
     const setDe = c => sets[c.id.slice(0, c.id.lastIndexOf('-'))] || {};
     const pedidos = [];
     if (t.number) pedidos.push(fetchJSON(`${TCGDEX}/cards?localId=${encodeURIComponent(t.number)}`, 2).then(l => l.map(c => ({ ...c, porNumero: true }))));
-    const pal = [...new Set(t.words.map(w => w.toLowerCase()))].sort((a, b) => b.length - a.length).slice(0, 3);
+    // las palabras leídas en más de una lectura primero; luego las más largas
+    const veces = {}; for (const w of t.words) { const k = w.toLowerCase().replace(/[’']s$/, '').replace(/[^a-zà-ÿ0-9.\-]/g, ''); veces[k] = (veces[k] || 0) + 1; }
+    const pal = Object.keys(veces).filter(w => w.length >= 3).sort((a, b) => veces[b] - veces[a] || b.length - a.length).slice(0, 4);
     for (const w of pal) {
       pedidos.push(fetchJSON(`${TCGDEX}/cards?name=${encodeURIComponent(w)}`, 2));
       // OCR con letras mal leídas ("Charizad"): también el comienzo y el final de la palabra
@@ -1142,7 +1160,9 @@ if (typeof document !== 'undefined') {
       identEstado[c.id] = { ...(identEstado[c.id] || {}), numLeido: n.number ? n.number + (n.total ? '/' + n.total : '') : null };
       if (c.identManual) return;                                 // el usuario ya eligió otra
       const top = res.slice(0, 6).map(r => ({ ident: identDe(r.c, r.st), sim: r.sim, deCabeza: r.deCabeza }));
-      if (claro(res)) {
+      // con parecido general bajo (funda, reflejos) no basta con ganarle a las demás: su dibujo tiene que
+      // calzar zona por zona sobre la foto
+      if (claro(res) && (res[0].sim >= 0.78 || await calcaBien(foto, top[0]))) {
         identEstado[c.id] = { st: 'ok', top, numLeido: n.number ? n.number + (n.total ? '/' + n.total : '') : null };
         if (top[0].deCabeza) girarFrente(c);
         fijarCarta(c, top[0].ident, false);
@@ -1193,11 +1213,18 @@ if (typeof document !== 'undefined') {
         if (!reg) { res.push({ id, p: 0 }); continue; }
         const abajo = parecidoZona(foto.data, foto.w, foto.h, reg.aFoto, ref.base, [0.03, 0.9, 0.97, 0.985]);
         const p = reg.score + abajo + (num && sameNumber(id.number, num) ? 0.15 : 0);
-        res.push({ id, p, n: reg.n, abajo });
+        res.push({ id, p, n: reg.n, abajo, reg, base: ref.base });
       }
       res.sort((x, y) => y.p - x.p);
       const yo = res.find(x => x.id.id === actual.id);
-      const mejor = res[0];
+      let mejor = res[0];
+      // lo que las hace distintas (número, símbolo, sello) manda: si apunta a una, es esa; si no, no se cambia
+      const calzan = res.filter(x => x.reg && x.n >= 14 && x.reg.score >= 0.55);
+      if (calzan.length >= 2) {
+        const dif = difVersiones(foto.data, foto.w, foto.h, calzan.map(x => ({ aFoto: x.reg.aFoto, base: x.base })));
+        mejor = dif.gana >= 0 ? calzan[dif.gana] : yo;
+        if (mejor && yo && mejor !== yo) mejor = { ...mejor, p: Math.max(mejor.p, yo.p + 1) };
+      }
       if (mejor && mejor.id.id !== actual.id && (!yo || mejor.p > yo.p + 0.06) && mejor.n >= 12 && c.ident === actual && !c.identManual) {
         identEstado[c.id] = { ...(identEstado[c.id] || {}), st: 'ok', top: [{ ident: mejor.id }], version: `Es la de ${mejor.id.setName} #${mejor.id.number} (comparé ${res.length} versiones con el mismo dibujo)` };
         fijarCarta(c, mejor.id, false);
@@ -1207,20 +1234,37 @@ if (typeof document !== 'undefined') {
       }
     } catch (e) { /* si falla, queda la elegida */ }
   }
+  async function calcaBien(foto, t) {
+    try {
+      await loadRef({ ident: t.ident });
+      const r = refMem[t.ident.id]; if (!r || r === 'cargando' || !r.base) return false;
+      const q = t.deCabeza ? [foto.pts[2], foto.pts[3], foto.pts[0], foto.pts[1]] : foto.pts;
+      const reg = artRegister(new Uint8ClampedArray(warpImage(foto.data, foto.w, foto.h, q)), r.base, foto.data, foto.w, foto.h, q);
+      return !!reg && reg.n >= 14 && reg.score >= 0.55;
+    } catch (e) { return false; }
+  }
   async function calcarCandidatas(foto, top) {
     const res = [];
-    for (const t of top.slice(0, 3)) {
+    for (const t of top.slice(0, 4)) {
       if (!t.sim || t.sim < 0.3) continue;
       await loadRef({ ident: t.ident });
       const r = refMem[t.ident.id]; if (!r || r === 'cargando' || !r.base) continue;
       const q = t.deCabeza ? [foto.pts[2], foto.pts[3], foto.pts[0], foto.pts[1]] : foto.pts;
       const a = new Uint8ClampedArray(warpImage(foto.data, foto.w, foto.h, q));
       const reg = artRegister(a, r.base, foto.data, foto.w, foto.h, q);
-      res.push({ t, n: reg ? reg.n : 0, score: reg ? reg.score : 0 });
+      res.push({ t, n: reg ? reg.n : 0, score: reg ? reg.score : 0, reg, base: r.base });
     }
     res.sort((a, b) => b.n - a.n);
     const [m, s] = res;
-    return m && m.n >= 14 && m.score >= 0.55 && (!s || m.n >= s.n + 6) ? m.t : null;
+    if (m && m.n >= 14 && m.score >= 0.55 && (!s || m.n >= s.n + 6)) return m.t;
+    // el mismo dibujo calza en varias (reimpresiones): se decide por lo que las hace distintas
+    const mismas = res.filter(x => m && x.n >= 14 && x.score >= 0.55 && x.n >= m.n - 6);
+    if (mismas.length >= 2) {
+      const dif = difVersiones(foto.data, foto.w, foto.h, mismas.map(x => ({ aFoto: x.reg.aFoto, base: x.base })));
+      if (window.__dbgApp) window.__ultimoCalco = { dif, ids: mismas.map(x => x.t.ident.id) };
+      if (dif.gana >= 0) return mismas[dif.gana].t;
+    }
+    return null;
   }
   function identDe(c, st) {
     return { id: c.id, name: c.name, number: c.localId, printedTotal: st && st.cardCount ? st.cardCount.official : null,
@@ -2080,7 +2124,8 @@ if (typeof document !== 'undefined') {
     const p = gradePSA(sidesProv), b = gradeBGS(sidesProv), k = gradeCGC(sidesProv);
     const rec0 = sinDorsoAun ? recomendacion(gradePSA(sidesUsar), gradeBGS(sidesUsar), gradeCGC(sidesUsar)) : recomendacion(p, b, k);
     // la nota grande no puede prometer más que lo que PSA daría con lo que vi (sin falsas ilusiones)
-    const ap = conTechoPSA(approxScore(sidesUsar), p);
+    let ap = conTechoPSA(approxScore(sidesUsar), p);
+    { const t0 = topeAuto(c); if (t0) { const m = t0.psa + 0.4; if (ap.nota > m) ap = { ...ap, nota: m, rango: [Math.min(ap.rango[0], m - 0.6), m] }; } }
     const f = sidesUsar.front.res, d = sidesUsar.back ? sidesUsar.back.res : null;
     // Margen de la medida: entre fotos distintas de la misma carta el centrado varía ~±0,6 puntos.
     const MARGEN = rev.combinado ? 0.6 : 1.0;
@@ -2118,8 +2163,8 @@ if (typeof document !== 'undefined') {
     let np = !medidaMala && !sinCarta && !reconociendo ? notaPrecisa(sidesUsar) : null;
     // lo que marcaste tú en esquinas y superficie pone tope (la foto no ve todo)
     const tAuto = topeAuto(c);
-    if (np && tAuto && tAuto.psa < np.psa) np = { ...np, psa: tAuto.psa, psaAlt: null, razonesPSA: [...np.razonesPSA, 'por tu revisión: ' + tAuto.razones.join('; ')] };
-    if (np && tAuto) { const bn = parseFloat(String(np.bgsEtiqueta).replace(',', '.')); if (!isNaN(bn) && tAuto.bgs < bn) np = { ...np, bgsEtiqueta: String(tAuto.bgs).replace('.', ','), razonesBGS: [...np.razonesBGS, 'por tu revisión: ' + tAuto.razones.join('; ')] }; }
+    if (np && tAuto && tAuto.psa < np.psa) np = { ...np, psa: tAuto.psa, psaAlt: null, razonesPSA: [...np.razonesPSA, 'por la revisión: ' + tAuto.razones.join('; ')] };
+    if (np && tAuto) { const bn = parseFloat(String(np.bgsEtiqueta).replace(',', '.')); if (!isNaN(bn) && tAuto.bgs < bn) np = { ...np, bgsEtiqueta: String(tAuto.bgs).replace('.', ','), razonesBGS: [...np.razonesBGS, 'por la revisión: ' + tAuto.razones.join('; ')] }; }
     const notaLinea = np ? `<p>Nota más probable${sinDorsoAun ? ' <span class="soft">(si el dorso sale bien centrado)</span>' : ''}: <strong>PSA ${np.psa}${np.psaAlt != null ? ` (podría ser ${np.psaAlt})` : ''} · Beckett ${esc(np.bgsEtiqueta)}</strong></p>
         <ul class="avisos">${[...np.razonesPSA.map(x => 'PSA: ' + x), ...np.razonesBGS.map(x => 'Beckett: ' + x)].map(x => `<li>${esc(x)}</li>`).join('')}</ul>`
       : sinDorsoAun
@@ -2253,6 +2298,44 @@ if (typeof document !== 'undefined') {
   const ESQ_OP = ['Afilada', 'Algo de blanco', 'Blanco claro'];
   const SUP_OP = ['Impecable', 'Rozaduras leves', 'Arañazos visibles', 'Arañazos claros'];
   const ESQ_NOM = ['Arriba izq.', 'Arriba der.', 'Abajo der.', 'Abajo izq.'];
+  // ----- Superficie revisada sola: la foto enderezada contra la imagen oficial de la carta -----
+  const huellaBase = b => { let h = 0; for (let i = 0; i < b.length; i += 4999) h = (h * 31 + b[i]) | 0; return h; };
+  let supCalculando = null;
+  function supAutoDe(c) {
+    const ref = refOf(c), base = baseMem[c.id + ':front'];
+    if (!c.ident || !ref || !ref.base || !base) return c.supAuto || null;
+    const clave = c.ident.id + ':' + huellaBase(base);
+    if (c.supAuto && c.supAuto.clave === clave) return c.supAuto;
+    if (supCalculando !== c.id) {
+      supCalculando = c.id;
+      setTimeout(() => {
+        try {
+          const r = superficieAuto(base, ref.base);
+          c.supAuto = { clave, concluyente: r.concluyente, conOficial: r.conOficial, reflejo: +r.reflejo.toFixed(3), demasiados: !!r.demasiados, alineado: r.alineado,
+            defectos: r.defectos.map(d => ({ tipo: d.tipo, nivel: d.nivel, x: +d.x.toFixed(4), y: +d.y.toFixed(4), w: +d.w.toFixed(4), h: +d.h.toFixed(4), mm: d.mm, claro: d.claro })) };
+          save();
+        } catch (e) { c.supAuto = { clave, error: true, defectos: [] }; }
+        supCalculando = null;
+        if (c.id === curId && step === 4) { const y = window.scrollY; renderResult(); window.scrollTo(0, y); }
+      }, 60);
+    }
+    return 'calculando';
+  }
+  function htmlSupAuto(c) {
+    const sa = supAutoDe(c);
+    const nota = '<p class="tiny">Lo que una foto NO ve: rayones muy finos (de menos de ~0,1 mm), líneas de impresión y abolladuras suaves. Esos solo se ven con la linterna del teléfono de lado, moviendo la carta despacio.</p>';
+    if (sa === 'calculando') return '<div class="supAuto"><p><b>Revisando la superficie…</b> comparo tu carta con la imagen oficial, punto por punto.</p></div>';
+    if (!sa) return `<div class="supAuto"><p class="soft">${c.ident ? 'Cargando la imagen oficial para revisar la superficie…' : 'Para revisar la superficie sola necesito saber qué carta es: elígela arriba.'}</p></div>`;
+    if (sa.error || !sa.conOficial) return `<div class="supAuto"><p class="soft">No pude calzar tu foto con la imagen oficial, así que no revisé la superficie sola. Mírala tú con los filtros.</p>${nota}</div>`;
+    if (!sa.concluyente) {
+      const por = sa.reflejo >= 0.06 ? 'hay reflejos fuertes en la foto' : sa.demasiados ? 'la carta tiene holo o textura que la foto cambia mucho' : 'la foto no se parece lo suficiente a la imagen oficial (luz, holo o desenfoque)';
+      return `<div class="supAuto"><p><b>No puedo concluir con esta foto:</b> ${por}. Sácala con luz pareja, sin reflejos, y vuelve a intentarlo.</p>${nota}</div>`;
+    }
+    if (!sa.defectos.length) return `<div class="supAuto ok"><p><b>No vi rayones ni manchas</b> comparando con la imagen oficial.</p>${nota}</div>`;
+    const dondeVer = d => d.nivel === 'visible' ? 'se ve a simple vista' : d.tipo === 'rayón' ? 'sutil: se ve mejor en “Relieve”' : d.claro ? 'sutil: se ve mejor en “Negativo”' : 'sutil: se ve mejor en “Relieve”';
+    return `<div class="supAuto mal"><p><b>Vi ${sa.defectos.length === 1 ? '1 detalle' : sa.defectos.length + ' detalles'}</b> que la imagen oficial no tiene (marcados en la carta):</p>
+      <ol class="supLista">${sa.defectos.map(d => `<li class="${d.nivel}"><b>${d.tipo === 'rayón' ? 'Rayón' : d.tipo === 'mancha' ? 'Mancha o marca oscura' : 'Marca clara o rozadura'}</b> de ~${String(d.mm).replace('.', ',')} mm · ${dondeVer(d)}</li>`).join('')}</ol>${nota}</div>`;
+  }
   function topeAuto(c) {
     const a = c.autoeval || {}, esq = Object.values(a.esq || {}), raz = [];
     let psa = 10, bgs = 10;
@@ -2261,6 +2344,15 @@ if (typeof document !== 'undefined') {
     else if (claro === 1) { psa = Math.min(psa, 8); bgs = Math.min(bgs, 8); raz.push('marcaste blanco claro en una esquina'); }
     else if (algo >= 3) { psa = Math.min(psa, 8); bgs = Math.min(bgs, 8.5); raz.push(`marcaste algo de blanco en ${algo} esquinas`); }
     else if (algo) { psa = Math.min(psa, 9); bgs = Math.min(bgs, 9); raz.push(`marcaste algo de blanco en ${algo === 1 ? 'una esquina' : algo + ' esquinas'}`); }
+    // lo que vio la revisión automática de la superficie (comparada con la imagen oficial)
+    const sa = c.supAuto;
+    if (sa && sa.concluyente && sa.defectos.length && a.sup == null) {
+      const vis = sa.defectos.filter(d => d.nivel === 'visible').length, sut = sa.defectos.length - vis;
+      if (vis >= 3) { psa = Math.min(psa, 7); bgs = Math.min(bgs, 7.5); }
+      else if (vis) { psa = Math.min(psa, 8); bgs = Math.min(bgs, 8); }
+      else { psa = Math.min(psa, 9); bgs = Math.min(bgs, 9); }
+      raz.push(`la revisión automática vio ${[vis ? `${vis} ${vis === 1 ? 'detalle visible' : 'detalles visibles'}` : '', sut ? `${sut} ${sut === 1 ? 'detalle sutil' : 'detalles sutiles'}` : ''].filter(Boolean).join(' y ')} en la superficie`);
+    }
     const s = a.sup;
     if (s === 1) { psa = Math.min(psa, 9); bgs = Math.min(bgs, 9); raz.push('marcaste rozaduras leves en la superficie'); }
     if (s === 2) { psa = Math.min(psa, 8); bgs = Math.min(bgs, 8); raz.push('marcaste arañazos visibles'); }
@@ -2281,6 +2373,7 @@ if (typeof document !== 'undefined') {
       <p class="tiny">La foto no ve un blanqueado mínimo ni un rayón fino. Mira cada esquina ampliada y la superficie con los filtros, y marca lo que ves: lo que marques pone un tope a la nota.</p>
       <h4 style="margin:10px 0 0">Esquinas</h4>${esq}
       <h4 style="margin:16px 0 6px">Superficie</h4>
+      ${htmlSupAuto(c)}
       <div class="aeVistas">${['Normal', 'Negativo', 'Relieve'].map((n, i) => `<button class="${i ? 'light' : ''}" data-vista="${i}">${n}</button>`).join('')}</div>
       <canvas id="aeSup" width="${W}" height="${H}" style="width:100%;max-width:340px;display:block;margin:8px auto;border-radius:12px"></canvas>
       <p class="tiny">“Relieve” resalta rayones y abolladuras; “Negativo” hace saltar las marcas claras. Lo mejor: mira la carta real con la linterna del teléfono de lado, moviéndola despacio.</p>
@@ -2314,6 +2407,17 @@ if (typeof document !== 'undefined') {
         d[o + 3] = 255;
       }
       sup.getContext('2d').putImageData(im, 0, 0);
+      const sa = c.supAuto;
+      if (sa && sa.concluyente && baseF === baseMem[c.id + ':front']) {
+        const g = sup.getContext('2d');
+        sa.defectos.forEach((dd, i) => {
+          const x = dd.x * W, y = dd.y * H, r = Math.max(14, Math.max(dd.w * W, dd.h * H) / 2 + 8);
+          g.lineWidth = 4; g.strokeStyle = dd.nivel === 'visible' ? '#e53935' : '#fb8c00';
+          g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke();
+          g.fillStyle = g.strokeStyle; g.beginPath(); g.arc(x + r * 0.75, y - r * 0.75, 13, 0, 7); g.fill();
+          g.fillStyle = '#fff'; g.font = 'bold 18px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), x + r * 0.75, y - r * 0.75 + 1);
+        });
+      }
       box.querySelectorAll('[data-vista]').forEach(b => b.className = +b.dataset.vista === m ? '' : 'light');
     };
     vista(0);
@@ -2359,7 +2463,9 @@ if (typeof document !== 'undefined') {
       const ap = conTechoPSA(approxScore(S), S.back ? gradePSA(S) : null);
       const rec = recomendacion(gradePSA(S), gradeBGS(S), gradeCGC(S));
       const npL = !c.sides.front.incoherente ? notaPrecisa(S) : null;
-      right = npL ? `<div class="score" style="color:${toneColor(tone(npL.psa))}">PSA ${npL.psa}</div>` : `<div class="score" style="color:${toneColor(tone(ap.nota))}">${ap.nota.toFixed(1)}</div>`;
+      // el mismo tope que en el resultado (esquinas/superficie revisadas)
+      const tL = topeAuto(c), psaL = npL ? (tL ? Math.min(npL.psa, tL.psa) : npL.psa) : null, notaL = tL ? Math.min(ap.nota, tL.psa + 0.4) : ap.nota;
+      right = npL ? `<div class="score" style="color:${toneColor(tone(psaL))}">PSA ${psaL}</div>` : `<div class="score" style="color:${toneColor(tone(notaL))}">${notaL.toFixed(1)}</div>`;
       sub = rec.titulo;
       // igual que en el resultado: frente a ±1 punto de 55/45 es "en el límite"
       const cf = Math.max(c.sides.front.res.lr, c.sides.front.res.tb);
@@ -2483,7 +2589,15 @@ if (typeof document !== 'undefined') {
     }
     $('list').innerHTML = [...lista].reverse().map(c => itemHtml(c, !selModo)).join('');
     pintarSel();
+    $('list').querySelectorAll('.item').forEach(el => {
+      // mantener el dedo apretado sobre una carta (~½ s) también entra al modo "borrar varias", con esa marcada
+      let tm = null;
+      el.onpointerdown = () => { clearTimeout(tm); tm = setTimeout(() => { if (selModo) return; selModo = true; elegidas.clear(); elegidas.add(el.dataset.id); largo = true; renderList(); if (navigator.vibrate) navigator.vibrate(20); }, 550); };
+      el.onpointerup = el.onpointerleave = el.onpointercancel = () => clearTimeout(tm);
+      el.oncontextmenu = e => { if (selModo) e.preventDefault(); };
+    });
     $('list').querySelectorAll('.item').forEach(el => el.onclick = e => {
+      if (largo) { largo = false; return; }
       // modo "borrar varias": cada toque marca o desmarca la carta
       if (selModo) { const id = el.dataset.id; if (elegidas.has(id)) elegidas.delete(id); else elegidas.add(id); pintarSel(); return; }
       const del = e.target.closest('[data-del]');
@@ -2494,7 +2608,7 @@ if (typeof document !== 'undefined') {
     });
   }
   // ----- Borrar varias cartas de una vez: toca "Borrar varias", toca las cartas y "Borrar" -----
-  let selModo = false; const elegidas = new Set();
+  let selModo = false, largo = false; const elegidas = new Set();
   function pintarSel() {
     $('selBar').hidden = !selModo; $('selModo').hidden = selModo || !cards.length;
     $('selN').textContent = `${elegidas.size} ${elegidas.size === 1 ? 'elegida' : 'elegidas'}`;
@@ -2583,6 +2697,17 @@ if (typeof document !== 'undefined') {
       const auto = autoFrame(c, s, data, w, h, p, base);
       delete refMem.__banco;
       return { quad0: p, pts: auto && auto.pts || p, auto, how: el.how };
+    },
+    // banco de reconocimiento: el camino completo de "¿qué carta es?" con una foto
+    reconocerFoto: async (data, w, h) => {
+      const q = detectCardQuad(data, w, h, true), el = bestCardQuad(data, w, h, q, null);
+      if (!el.pts) return { st: 'sin carta' };
+      const c = { id: '__rec' + Math.random().toString(36).slice(2), sides: {} };
+      fotoFrente[c.id] = { data, w, h, pts: el.pts, pts0: el.pts, mesa: q ? q.bg : null, giro: false };
+      window.__ultimoCalco = null;
+      try { await reconocer1(c); if ((identEstado[c.id] || {}).st !== 'ok') await reconocer1(c); } finally { delete fotoFrente[c.id]; }   // como la app: un reintento
+      const e = identEstado[c.id] || {}; delete identEstado[c.id];
+      return { calco: window.__ultimoCalco, st: e.st, ident: c.ident || null, top: (e.top || []).slice(0, 4).map(x => x.ident && x.ident.id + ' ' + (x.sim != null ? x.sim.toFixed(2) : '')), numLeido: e.numLeido };
     },
     // banco de superficie: encontrar la carta, enderezarla y compararla con la oficial
     superficie: (data, w, h, refIm) => {

@@ -534,6 +534,81 @@ function parecidoZona(data, sw, sh, aFoto, base, box) {
   return va > 1e-6 && vb > 1e-6 ? (sab / n - (sa / n) * (sb / n)) / Math.sqrt(va * vb) : 0;
 }
 
+// Reimpresiones con el MISMO dibujo (otra expansión, otro número, un sello): se buscan los píxeles donde
+// las dos imágenes oficiales son distintas (número, símbolo de expansión, sello, rareza) y SOLO ahí se mira
+// a cuál de las dos se parece la foto (dos medidas que deben coincidir: parecido en las diferencias
+// grandes y lo que cada oficial deja sin explicar). cands: [{ aFoto, base }] (aFoto: oficial → foto, de
+// artRegister). Devuelve { gana: índice de la que le gana a todas o -1, pares }.
+function difVersiones(data, sw, sh, cands) {
+  const N = W * H;
+  // pasa-banda: suavizado leve (r=1) menos el promedio local (r=6) → letras, números, símbolos
+  const caja = (v, r) => {
+    const I = new Float64Array((W + 1) * (H + 1)), o = new Float32Array(N);
+    for (let y = 0; y < H; y++) { let f = 0; for (let x = 0; x < W; x++) { f += v[y * W + x]; I[(y + 1) * (W + 1) + x + 1] = I[y * (W + 1) + x + 1] + f; } }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(W, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
+      o[y * W + x] = (I[y1 * (W + 1) + x1] - I[y0 * (W + 1) + x1] - I[y1 * (W + 1) + x0] + I[y0 * (W + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+    }
+    return o;
+  };
+  const banda = v => { const a = caja(v, 1), b = caja(v, 6); for (let i = 0; i < N; i++) a[i] -= b[i]; return a; };
+  const L = q => 0.299 * data[q] + 0.587 * data[q + 1] + 0.114 * data[q + 2];
+  const B = [], P = [];
+  for (const c of cands) {
+    const b = new Float32Array(N), p = new Float32Array(N);
+    for (let i = 0; i < N; i++) b[i] = lum(c.base, i * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const [fx, fy] = c.aFoto(x + 0.5, y + 0.5);
+      let la = 0;
+      if (fx >= 0 && fy >= 0 && fx < sw - 1 && fy < sh - 1) {
+        const xi = fx | 0, yi = fy | 0, ax = fx - xi, ay = fy - yi, k = (yi * sw + xi) * 4, k2 = k + sw * 4;
+        la = (L(k) * (1 - ax) + L(k + 4) * ax) * (1 - ay) + (L(k2) * (1 - ax) + L(k2 + 4) * ax) * ay;
+      }
+      p[y * W + x] = la;
+    }
+    B.push(banda(b)); P.push(banda(p));
+  }
+  // sin los 12 px del canto (ahí manda el recorte, no la versión)
+  const dentro = i => { const x = i % W, y = (i / W) | 0; return x >= 12 && y >= 12 && x < W - 12 && y < H - 12; };
+  const corrM = (a, b, m) => {
+    let n = 0, sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
+    for (const i of m) { n++; sa += a[i]; sb += b[i]; saa += a[i] * a[i]; sbb += b[i] * b[i]; sab += a[i] * b[i]; }
+    if (n < 2) return 0;
+    const va = saa / n - (sa / n) ** 2, vb = sbb / n - (sb / n) ** 2;
+    return va > 1e-6 && vb > 1e-6 ? (sab / n - (sa / n) * (sb / n)) / Math.sqrt(va * vb) : 0;
+  };
+  const K = cands.length, pares = [];
+  for (let i = 0; i < K; i++) for (let j = i + 1; j < K; j++) {
+    // máscara: donde las dos oficiales son distintas de verdad (y un poco alrededor, por el calce)
+    const m0 = new Uint8Array(N);
+    for (let q = 0; q < N; q++) if (Math.abs(B[i][q] - B[j][q]) > 22 && dentro(q)) m0[q] = 1;
+    const m = [];
+    for (let y = 2; y < H - 2; y++) for (let x = 2; x < W - 2; x++) {
+      const q = y * W + x; let on = false;
+      for (let d = -2; d <= 2 && !on; d += 2) for (let e = -2; e <= 2; e += 2) if (m0[q + d * W + e]) { on = true; break; }
+      if (on) m.push(q);
+    }
+    const area = m.length / N;
+    const ci = corrM(P[i], B[i], m), cj = corrM(P[j], B[j], m);
+    // residuo: lo que cada oficial (con su ganancia) deja sin explicar de la foto; pesa más donde difieren mucho
+    const resid = (Pk, Bk) => { let pb = 0, bb = 0; for (const q of m) { pb += Pk[q] * Bk[q]; bb += Bk[q] * Bk[q]; } const g = bb > 0 ? pb / bb : 0; let r = 0; for (const q of m) r += (Pk[q] - g * Bk[q]) ** 2; return r; };
+    const ri = resid(P[i], B[i]), rj = resid(P[j], B[j]), dr = (rj - ri) / (ri + rj + 1e-9);
+    // máscara estricta: solo las diferencias grandes
+    const ms = m.filter(q => Math.abs(B[i][q] - B[j][q]) > 45);
+    const ci2 = corrM(P[i], B[i], ms), cj2 = corrM(P[j], B[j], ms);
+    pares.push({ i, j, px: m.length, area: +area.toFixed(3), ci: +ci.toFixed(3), cj: +cj.toFixed(3), dr: +dr.toFixed(3), px2: ms.length, d2: +(ci2 - cj2).toFixed(3), di: ci - cj });
+  }
+  // veredicto por par: las dos medidas (diferencias grandes y residuo) tienen que preferir la misma
+  for (const pr of pares) {
+    const sg = Math.sign(pr.dr);
+    pr.v = pr.px >= 150 && sg && Math.sign(pr.d2) === sg && ((Math.abs(pr.d2) >= 0.3 && pr.px2 >= 100 && Math.abs(pr.dr) >= 0.1) || (Math.abs(pr.dr) >= 0.2 && Math.abs(pr.d2) >= 0.05)) ? sg : 0;
+  }
+  // gana la que le gana a CADA una de las otras
+  let gana = -1;
+  for (let k = 0; k < K && gana < 0; k++) if (pares.every(pr => (pr.i !== k && pr.j !== k) || (pr.i === k ? pr.v > 0 : pr.v < 0))) gana = k;
+  return { gana, pares };
+}
+
 // Grosor de cada franja en la IMAGEN OFICIAL (limpia, sin luz ni funda): en 60 líneas por lado se
 // toma el color del borde junto al canto y se busca dónde cambia de verdad; mediana de las líneas.
 // Las imágenes oficiales modernas son el diseño digital, centrado: si los dos lados de un par
@@ -3174,86 +3249,182 @@ function oficialAlineada(ref, al) {
   }
   return out;
 }
-function superficieAuto(base, ref, frame) {
-  const M = 0.03;                                              // sin el 3 % del canto (eso lo mira el blanqueado)
-  const x0 = Math.round(W * M), x1 = Math.round(W * (1 - M)), y0 = Math.round(H * M), y1 = Math.round(H * (1 - M));
-  const C = 8, cw = Math.floor((x1 - x0) / C), chh = Math.floor((y1 - y0) / C);
-  let al = null, R = null;
-  if (ref) { al = alinearOficial(base, ref); if (al.ncc >= 0.55) R = oficialAlineada(ref, al); }
-  // colores: foto ≈ a·oficial + b por canal (la luz y la cámara), con mínimos cuadrados en dos vueltas
-  const gain = [[1, 0], [1, 0], [1, 0]];
-  if (R) for (let c = 0; c < 3; c++) {
-    for (let vuelta = 0; vuelta < 2; vuelta++) {
-      let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0; const lim = vuelta ? 40 : 1e9;
-      for (let y = y0; y < y1; y += 3) for (let x = x0; x < x1; x += 3) { const i = (y * W + x) * 4, r = R[i + c], p = base[i + c]; if (Math.abs(p - (gain[c][0] * r + gain[c][1])) > lim) continue; n++; sx += r; sy += p; sxx += r * r; sxy += r * p; }
-      const den = n * sxx - sx * sx; if (n > 100 && den > 0) { const a = (n * sxy - sx * sy) / den; gain[c] = [a, (sy - a * sx) / n]; }
+function superficieAuto(base, ref) {
+  const out = { conOficial: false, alineado: null, defectos: [], reflejo: 0, concluyente: false, oficial: null, al: null };
+  if (!ref) return out;
+  const al = alinearOficial(base, ref);
+  out.alineado = +al.ncc.toFixed(3); out.al = al;
+  if (al.ncc < 0.55) return out;
+  const R = oficialAlineada(ref, al);
+  out.conOficial = true; out.oficial = R;
+  const N = W * H, P = new Float32Array(N), Q0 = new Float32Array(N);
+  for (let i = 0; i < N; i++) { P[i] = lum(base, i * 4); Q0[i] = lum(R, i * 4); }
+  // 1) la foto es más borrosa que la imagen oficial: se desenfoca la oficial lo mismo (el que más se parece)
+  const caja = (A, r) => {
+    if (!r) return A;
+    const T = new Float32Array(N), O = new Float32Array(N), k = 2 * r + 1;
+    for (let y = 0; y < H; y++) { let s = 0; for (let x = -r; x <= r; x++) s += A[y * W + Math.min(W - 1, Math.max(0, x))]; for (let x = 0; x < W; x++) { T[y * W + x] = s / k; s += A[y * W + Math.min(W - 1, x + r + 1)] - A[y * W + Math.max(0, x - r)]; } }
+    for (let x = 0; x < W; x++) { let s = 0; for (let y = -r; y <= r; y++) s += T[Math.min(H - 1, Math.max(0, y)) * W + x]; for (let y = 0; y < H; y++) { O[y * W + x] = s / k; s += T[Math.min(H - 1, y + r + 1) * W + x] - T[Math.max(0, y - r) * W + x]; } }
+    return O;
+  };
+  const corr = (A, B) => { let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, n = 0; for (let y = 30; y < H - 30; y += 3) for (let x = 30; x < W - 30; x += 3) { const i = y * W + x, a = A[i], b = B[i]; sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b; n++; } const va = saa / n - (sa / n) ** 2, vb = sbb / n - (sb / n) ** 2; return va > 1 && vb > 1 ? (sab / n - sa * sb / n / n) / Math.sqrt(va * vb) : -1; };
+  let Q = Q0, mejorC = corr(P, Q0), rB = 0;
+  const desenf = A => rB === 1 ? caja(A, 1) : rB === 2 ? caja(caja(A, 2), 1) : A;
+  for (const r of [1, 2]) { const Qr = r === 1 ? caja(Q0, 1) : caja(caja(Q0, 2), 1); const c = corr(P, Qr); if (c > mejorC + 0.002) { mejorC = c; Q = Qr; rB = r; } }
+  // 2) calco fino por zonas: la foto enderezada no calza al píxel en toda la carta (perspectiva, curvatura)
+  const B = 48, bw = Math.ceil(W / B), bh = Math.ceil(H / B), off = new Float32Array(bw * bh * 2);
+  const bilQ = (x, y) => { if (x < 0 || y < 0 || x >= W - 1 || y >= H - 1) return null; const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = y0 * W + x0; return (Q[i] * (1 - fx) + Q[i + 1] * fx) * (1 - fy) + (Q[i + W] * (1 - fx) + Q[i + W + 1] * fx) * fy; };
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+    let best = -2, bdx = 0, bdy = 0;
+    const xs = bx * B, ys = by * B, xe = Math.min(W, xs + B), ye = Math.min(H, ys + B);
+    for (let dy = -2.5; dy <= 2.5; dy += 0.5) for (let dx = -2.5; dx <= 2.5; dx += 0.5) {
+      let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, n = 0;
+      for (let y = ys + 2; y < ye - 2; y += 2) for (let x = xs + 2; x < xe - 2; x += 2) { const b = bilQ(x + dx, y + dy); if (b == null) continue; const a = P[y * W + x]; sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b; n++; }
+      if (n < 50) continue;
+      const va = saa / n - (sa / n) ** 2, vb = sbb / n - (sb / n) ** 2;
+      const v = va > 4 && vb > 4 ? (sab / n - sa * sb / n / n) / Math.sqrt(va * vb) : -1;
+      if (v > best + 1e-4 || (Math.abs(v - best) <= 1e-4 && Math.hypot(dx, dy) < Math.hypot(bdx, bdy))) { best = v; bdx = dx; bdy = dy; }
     }
+    // zona lisa (sin dibujo): no dice nada del corrimiento
+    if (best < 0.5) { bdx = NaN; bdy = NaN; }
+    off[(by * bw + bx) * 2] = bdx; off[(by * bw + bx) * 2 + 1] = bdy;
   }
-  // por celda de 8×8 px (0,84 mm): diferencia con lo esperado, reflejo, y si la oficial ahí tiene un canto
-  const N = cw * chh, dif = new Float32Array(N), signo = new Float32Array(N), refl = new Uint8Array(N), canto = new Float32Array(N), fino = new Float32Array(N);
-  const L = (img, x, y) => lum(img, (y * W + x) * 4);
-  for (let cy = 0; cy < chh; cy++) for (let cx = 0; cx < cw; cx++) {
-    let s = 0, sg = 0, q = 0, k = 0, ed = 0, hf = 0;
-    for (let y = y0 + cy * C; y < y0 + cy * C + C; y++) for (let x = x0 + cx * C; x < x0 + cx * C + C; x++) {
-      const i = (y * W + x) * 4;
-      if (Math.max(base[i], base[i + 1], base[i + 2]) >= 246) q++;
-      if (R) {
-        let dd = 0, dl = 0;
-        for (let c = 0; c < 3; c++) { const e = base[i + c] - (gain[c][0] * R[i + c] + gain[c][1]); dd += Math.abs(e); dl += e; }
-        s += dd; sg += dl;
-        if (x > 0 && y > 0 && x < W - 1 && y < H - 1) {
-          ed += Math.abs(L(R, x + 1, y) - L(R, x - 1, y)) + Math.abs(L(R, x, y + 1) - L(R, x, y - 1));
-          // relieve: lo fino de la foto que no está en lo fino de la oficial (rayones)
-          const hp = L(base, x, y) - (L(base, x - 1, y) + L(base, x + 1, y) + L(base, x, y - 1) + L(base, x, y + 1)) / 4;
-          const hr = (L(R, x, y) - (L(R, x - 1, y) + L(R, x + 1, y) + L(R, x, y - 1) + L(R, x, y + 1)) / 4) * gain[1][0];
-          hf += Math.abs(hp - hr);
-        }
+  // mediana con las vecinas (una zona engañada por un defecto no tuerce el calco) y relleno de las lisas
+  const med = a => { const s = a.filter(v => !isNaN(v)).sort((p, q) => p - q); return s.length ? s[s.length >> 1] : 0; };
+  const offS = new Float32Array(off.length);
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) for (let c = 0; c < 2; c++) {
+    const v = []; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const a = bx + i, b = by + j; if (a >= 0 && b >= 0 && a < bw && b < bh) v.push(off[(b * bw + a) * 2 + c]); }
+    offS[(by * bw + bx) * 2 + c] = med(v);
+  }
+  const offAt = (x, y, c) => {
+    const u = Math.max(0, Math.min(bw - 1.001, x / B - 0.5)), v = Math.max(0, Math.min(bh - 1.001, y / B - 0.5)), u0 = u | 0, v0 = v | 0, fu = u - u0, fv = v - v0;
+    const g = (a, b) => offS[(Math.min(bh - 1, b) * bw + Math.min(bw - 1, a)) * 2 + c];
+    return (g(u0, v0) * (1 - fu) + g(u0 + 1, v0) * fu) * (1 - fv) + (g(u0, v0 + 1) * (1 - fu) + g(u0 + 1, v0 + 1) * fu) * fv;
+  };
+  const Qa = new Float32Array(N);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = bilQ(x + offAt(x, y, 0), y + offAt(x, y, 1)); Qa[y * W + x] = v == null ? Q[y * W + x] : v; }
+  // lo mismo por canal de color (una mancha café cambia más el color que el brillo)
+  const Pc = [0, 1, 2].map(c => { const A = new Float32Array(N); for (let i = 0; i < N; i++) A[i] = base[i * 4 + c]; return A; });
+  const Qc = [0, 1, 2].map(c => {
+    let A = new Float32Array(N); for (let i = 0; i < N; i++) A[i] = R[i * 4 + c];
+    A = desenf(A);
+    const O = new Float32Array(N);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const u = x + offAt(x, y, 0), v = y + offAt(x, y, 1), i = y * W + x;
+      if (u < 0 || v < 0 || u >= W - 1 || v >= H - 1) { O[i] = A[i]; continue; }
+      const x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0, j = y0 * W + x0;
+      O[i] = (A[j] * (1 - fx) + A[j + 1] * fx) * (1 - fy) + (A[j + W] * (1 - fx) + A[j + W + 1] * fx) * fy;
+    }
+    return O;
+  });
+  // 3) luz y cámara cambian el tono de a poco: foto ≈ a·oficial + b, ajustado por zonas de 64 px
+  const G = 64, gw = Math.ceil(W / G), gh = Math.ceil(H / G);
+  const ajuste = (FP, FQ) => {
+    const ga = new Float32Array(gw * gh), gb = new Float32Array(gw * gh);
+    for (let by = 0; by < gh; by++) for (let bx = 0; bx < gw; bx++) {
+      let a = 1, b = 0;
+      for (let vuelta = 0; vuelta < 3; vuelta++) {
+        let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0; const lim = vuelta ? 30 - vuelta * 6 : 1e9;
+        for (let y = Math.max(0, by * G - 16); y < Math.min(H, by * G + G + 16); y += 2) for (let x = Math.max(0, bx * G - 16); x < Math.min(W, bx * G + G + 16); x += 2) { const i = y * W + x, r = FQ[i], p = FP[i]; if (P[i] >= 246 || Math.abs(p - (a * r + b)) > lim) continue; n++; sx += r; sy += p; sxx += r * r; sxy += r * p; }
+        const den = n * sxx - sx * sx;
+        if (n > 60 && den > n * n * 25) { a = Math.max(0.5, Math.min(1.6, (n * sxy - sx * sy) / den)); b = (sy - a * sx) / n; } else if (n > 60) { a = 1; b = (sy - sx) / n; }
       }
-      k++;
+      ga[by * gw + bx] = a; gb[by * gw + bx] = b;
     }
-    const id = cy * cw + cx;
-    dif[id] = s / k; signo[id] = sg / k; refl[id] = q / k > 0.25 ? 1 : 0; canto[id] = ed / k; fino[id] = hf / k;
+    return [ga, gb];
+  };
+  const [ga, gb] = ajuste(P, Qa), gc = [0, 1, 2].map(c => ajuste(Pc[c], Qc[c]));
+  const gAt = (A, x, y) => { const u = Math.max(0, Math.min(gw - 1.001, x / G - 0.5)), v = Math.max(0, Math.min(gh - 1.001, y / G - 0.5)), u0 = u | 0, v0 = v | 0, fu = u - u0, fv = v - v0; const g = (a, b) => A[Math.min(gh - 1, b) * gw + Math.min(gw - 1, a)]; return (g(u0, v0) * (1 - fu) + g(u0 + 1, v0) * fu) * (1 - fv) + (g(u0, v0 + 1) * (1 - fu) + g(u0 + 1, v0 + 1) * fu) * fv; };
+  // 4) diferencia tolerante a 1 px de calco: lo más parecido entre la oficial y sus 8 vecinas
+  const M = Math.round(W * 0.035), MY = Math.round(H * 0.03);
+  const E = new Float32Array(N), valido = new Uint8Array(N), grad = new Float32Array(N);
+  let refl = 0, tot = 0;
+  for (let y = MY; y < H - MY; y++) for (let x = M; x < W - M; x++) {
+    const i = y * W + x, a = gAt(ga, x, y), b = gAt(gb, x, y), p = P[i];
+    tot++;
+    const sat = Math.max(base[i * 4], base[i * 4 + 1], base[i * 4 + 2]) >= 246;
+    if (sat) { refl++; continue; }
+    let e = 1e9, bj = 0;
+    for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) { const v = p - (a * Qa[i + j * W + k] + b); if (Math.abs(v) < Math.abs(e)) { e = v; bj = j * W + k; } }
+    // color: lo que cambia cada canal además del brillo (con la misma vecina que mejor calzó)
+    let cm = 1e9;
+    for (const dj of [bj, 0]) {
+      const ec = [0, 1, 2].map(c => Pc[c][i] - (gAt(gc[c][0], x, y) * Qc[c][i + dj] + gAt(gc[c][1], x, y)));
+      const m = (ec[0] + ec[1] + ec[2]) / 3, v = Math.sqrt(((ec[0] - m) ** 2 + (ec[1] - m) ** 2 + (ec[2] - m) ** 2) / 2);
+      if (v < cm) cm = v;
+    }
+    E[i] = Math.abs(e) >= cm * 0.8 ? e : Math.sign(e || -1) * cm * 0.8; valido[i] = 1;
+    grad[i] = Math.abs(Qa[i + 1] - Qa[i - 1]) + Math.abs(Qa[i + W] - Qa[i - W]);
   }
-  const out = { conOficial: !!R, alineado: al ? +al.ncc.toFixed(3) : null, defectos: [], reflejo: 0, concluyente: false, oficial: R, al };
-  out.reflejo = refl.reduce((a, b) => a + b, 0) / N;
-  if (!R) return out;
-  const med = a => { const s = Array.from(a).sort((p, q) => p - q); return s[s.length >> 1]; };
-  const mDif = med(dif), mFino = med(fino);
-  out.ruido = +mDif.toFixed(1);
-  // ¿se puede concluir? calco bueno, poco reflejo y la foto parecida a la oficial en general (holo fuerte no)
-  out.concluyente = al.ncc >= 0.7 && out.reflejo < 0.06 && mDif < 40;
-  // celdas raras: mucho más distintas que sus vecinas (una mancha es local; la luz o el holo cambian todo
-  // de a poco), fuera de los cantos del dibujo (un medio píxel de calco ahí da diferencia) y sin reflejo
-  const malas = new Uint8Array(N);
-  for (let cy = 0; cy < chh; cy++) for (let cx = 0; cx < cw; cx++) {
-    const id = cy * cw + cx; if (refl[id]) continue;
-    const vec = [], vf = [];
-    for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) { const a = cx + i, b = cy + j; if (a < 0 || b < 0 || a >= cw || b >= chh || (!i && !j)) continue; vec.push(dif[b * cw + a]); vf.push(fino[b * cw + a]); }
-    const lv = med(vec), lf = med(vf), tol = 1 + canto[id] / 18;
-    const mancha = dif[id] > Math.max(30, lv * 2.2) * tol && dif[id] - lv > 22 * tol;
-    const raya = fino[id] > Math.max(9, lf * 2.6) * tol && fino[id] - lf > 6 * tol;
-    if (mancha) malas[id] = 1; else if (raya) malas[id] = 2;
+  out.reflejo = tot ? refl / tot : 0;
+  // 5) ruido de la foto: global y por zona (en el holo o el brillo de la carta la foto difiere más)
+  const S = 32, sw2 = Math.ceil(W / S), sh2 = Math.ceil(H / S), sig = new Float32Array(sw2 * sh2);
+  const todos = [];
+  for (let by = 0; by < sh2; by++) for (let bx = 0; bx < sw2; bx++) {
+    const v = [];
+    for (let y = by * S; y < Math.min(H, by * S + S); y += 2) for (let x = bx * S; x < Math.min(W, bx * S + S); x += 2) { const i = y * W + x; if (valido[i]) v.push(Math.abs(E[i])); }
+    if (v.length < 40) { sig[by * sw2 + bx] = NaN; continue; }
+    v.sort((p, q) => p - q); const s = 1.4826 * v[v.length >> 1]; sig[by * sw2 + bx] = s; todos.push(s);
   }
-  // grupos de celdas vecinas
-  const vis = new Uint8Array(N);
-  for (let id = 0; id < N; id++) {
-    if (!malas[id] || vis[id]) continue;
-    const pila = [id], cel = []; vis[id] = 1;
-    while (pila.length) { const c = pila.pop(); cel.push(c); const cx = c % cw, cy = (c / cw) | 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const a = cx + i, b = cy + j; if (a < 0 || b < 0 || a >= cw || b >= chh) continue; const n2 = b * cw + a; if (malas[n2] && !vis[n2]) { vis[n2] = 1; pila.push(n2); } } }
-    const xs = cel.map(c => c % cw), ys = cel.map(c => (c / cw) | 0);
+  todos.sort((p, q) => p - q);
+  const sigG = todos.length ? todos[todos.length >> 1] : 99;
+  out.ruido = +sigG.toFixed(1);
+  out.concluyente = al.ncc >= 0.7 && out.reflejo < 0.06 && sigG < 9 && mejorC >= 0.8;
+  // 6) píxeles raros: bien por encima del ruido de su zona; junto a un canto del dibujo se exige más
+  const raro = new Int8Array(N);
+  for (let y = MY + 1; y < H - MY - 1; y++) for (let x = M + 1; x < W - M - 1; x++) {
+    const i = y * W + x; if (!valido[i]) continue;
+    let sl = sig[((y / S) | 0) * sw2 + ((x / S) | 0)]; if (isNaN(sl)) sl = sigG;
+    // vecindad de la zona: si las de al lado son ruidosas (holo), cuenta la más ruidosa
+    const umbral = Math.max(12, 4.5 * Math.max(sigG, Math.min(sl, sigG * 3)), grad[i] * 0.22);
+    if (Math.abs(E[i]) > umbral) raro[i] = E[i] > 0 ? 1 : -1;
+  }
+  // 7) grupos (8-vecinos, con un puente de 1 px para que un rayón fino no se corte)
+  const vis = new Uint8Array(N), defs = [];
+  for (let s0 = 0; s0 < N; s0++) {
+    if (!raro[s0] || vis[s0]) continue;
+    const pila = [s0], px = []; vis[s0] = 1;
+    while (pila.length) {
+      const c = pila.pop(); px.push(c);
+      const cx = c % W, cy = (c / W) | 0;
+      for (let j = -2; j <= 2; j++) for (let k = -2; k <= 2; k++) { if (!j && !k) continue; const x = cx + k, y = cy + j; if (x < 0 || y < 0 || x >= W || y >= H) continue; const n2 = y * W + x; if (raro[n2] && !vis[n2]) { vis[n2] = 1; pila.push(n2); } }
+    }
+    if (px.length < 10) continue;
+    let mx = 0, my = 0, se = 0, sab = 0, sg = 0;
+    for (const c of px) { mx += c % W; my += (c / W) | 0; se += E[c]; sab += Math.abs(E[c]); sg += grad[c]; }
+    mx /= px.length; my /= px.length;
+    let cxx = 0, cyy = 0, cxy = 0;
+    for (const c of px) { const dx = c % W - mx, dy = ((c / W) | 0) - my; cxx += dx * dx; cyy += dy * dy; cxy += dx * dy; }
+    cxx /= px.length; cyy /= px.length; cxy /= px.length;
+    const tr = cxx + cyy, dt = Math.sqrt(Math.max(0, (cxx - cyy) ** 2 / 4 + cxy * cxy));
+    const l1 = tr / 2 + dt, l2 = Math.max(0.25, tr / 2 - dt);
+    const largo = Math.sqrt(12 * l1), ancho = Math.sqrt(12 * l2);
+    // fuerza: lo que marca el centro del defecto (el 30 % más marcado), no el promedio con su orilla difusa
+    const absE = px.map(c => Math.abs(E[c])).sort((p, q) => q - p), nTop = Math.max(1, Math.round(absE.length * 0.3));
+    const fuerza = absE.slice(0, nTop).reduce((t, v) => t + v, 0) / nTop, signo = se / px.length;
+    // diminuto y débil: grano de la foto
+    if (px.length < 25 && fuerza < 45) continue;
+    // débil y montado sobre un canto del dibujo: medio píxel de calco, no un defecto. Una mancha grande o un
+    // rayón largo y fino se aceptan con menos contraste que un punto suelto
+    const gradMed = sg / px.length;
+    const req0 = px.length >= 150 ? 15 : px.length >= 60 ? 18 : 22;
+    const req = largo * MM_PX >= 4 && largo >= ancho * 5 ? Math.min(req0, 15) : req0;
+    if (fuerza < req + gradMed * 0.25) continue;
+    const xs = px.map(c => c % W), ys = px.map(c => (c / W) | 0);
     const bx0 = Math.min(...xs), bx1 = Math.max(...xs), by0 = Math.min(...ys), by1 = Math.max(...ys);
-    const largo = Math.max(bx1 - bx0 + 1, by1 - by0 + 1), ancho = Math.min(bx1 - bx0 + 1, by1 - by0 + 1);
-    const fuerza = cel.reduce((a, c) => a + dif[c], 0) / cel.length, sg = cel.reduce((a, c) => a + signo[c], 0) / cel.length;
-    const rayas = cel.filter(c => malas[c] === 2).length;
-    // una sola celda suelta y débil es ruido de la foto
-    if (cel.length === 1 && fuerza < 45 && fino[cel[0]] < 16) continue;
-    const alargada = largo >= 4 && largo >= ancho * 3 && cel.length <= largo * 2.2;
-    const tipo = alargada || rayas > cel.length / 2 ? 'rayón' : sg < -20 ? 'mancha' : sg > 20 ? 'marca clara' : 'marca';
-    out.defectos.push({ tipo, x: (x0 + (bx0 + bx1 + 1) / 2 * C) / W, y: (y0 + (by0 + by1 + 1) / 2 * C) / H,
-      w: (bx1 - bx0 + 1) * C / W, h: (by1 - by0 + 1) * C / H, mm: +((largo * C) * MM_PX).toFixed(1), fuerza: +fuerza.toFixed(0), celdas: cel.length });
+    const rayon = largo * MM_PX >= 2 && largo >= ancho * 4;
+    const tipo = rayon ? 'rayón' : signo < 0 ? 'mancha' : 'marca clara';
+    // ¿se ve a simple vista? contraste fuerte y tamaño ≥ ~1 mm; si no, es sutil (se ve con Relieve / Negativo)
+    const tam = Math.max(largo, Math.sqrt(px.length)) * MM_PX;
+    const nivel = fuerza >= 28 && tam >= 1 ? 'visible' : 'sutil';
+    defs.push({ tipo, nivel, x: (bx0 + bx1 + 1) / 2 / W, y: (by0 + by1 + 1) / 2 / H, w: (bx1 - bx0 + 1) / W, h: (by1 - by0 + 1) / H,
+      mm: +(Math.max(largo, ancho) * MM_PX).toFixed(1), fuerza: Math.round(fuerza), px: px.length, claro: signo > 0, canto: Math.round(gradMed) });
   }
-  out.defectos.sort((a, b) => b.celdas * b.fuerza - a.celdas * a.fuerza);
-  out.defectos = out.defectos.slice(0, 8);
+  defs.sort((a, b) => b.px * b.fuerza - a.px * a.fuerza);
+  // muchas marcas sueltas por toda la carta = la foto (holo, textura), no defectos
+  out.demasiados = defs.length > 12;
+  if (out.demasiados) out.concluyente = false;
+  out.defectos = defs.slice(0, 10);
   return out;
 }
 
