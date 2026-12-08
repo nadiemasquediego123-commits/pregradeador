@@ -1259,7 +1259,7 @@ function measureCentering(d, sw, sh, pts, guess, tol = 1.2, depth = 0, igual = f
 // Se alinean ~80 líneas a su propio canto y se promedia la fuerza del salto: los brillos (al azar) se
 // borran y queda el fin del borde. Después se eligen, entre los saltos fuertes de cada lado, los que
 // cumplen la regla física del frente (el borde mide lo mismo en mm a los 4 lados: izq+der = arr+abj).
-function medirAgregado(d, sw, sh, pts, ventana = 1.2) {
+function medirAgregado(d, sw, sh, pts, ventana = 1.2, dorso = false) {
   const Hm = homography([[0, 0], [W, 0], [W, H], [0, H]], pts);
   const map = (u, v) => { const den = Hm[6] * u + Hm[7] * v + 1; return [(Hm[0] * u + Hm[1] * v + Hm[2]) / den, (Hm[3] * u + Hm[4] * v + Hm[5]) / den]; };
   const bil = (x, y) => {
@@ -1269,7 +1269,8 @@ function medirAgregado(d, sw, sh, pts, ventana = 1.2) {
     return o;
   };
   const pxPer = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]) / W;
-  const st = 0.25, n0 = -8, n1 = 62, N = Math.round((n1 - n0) / st);
+  // dorso: el borde azul es más ancho y arriba+abajo mide ~0,58 mm más que izquierda+derecha
+  const st = 0.25, n0 = -8, n1 = dorso ? 80 : 62, N = Math.round((n1 - n0) / st), DES = dorso ? 7.3 : 0;
   const half = Math.max(3, Math.round(Math.max(ventana, 1.2 / pxPer) / st));
   const kOf = n => Math.round((n - n0) / st);
   const sides = {
@@ -1305,7 +1306,7 @@ function medirAgregado(d, sw, sh, pts, ventana = 1.2) {
       if (nu.length < L * 0.3 || nu.length === usa.length) break;
       usa = nu;
     }
-    const M = kOf(54) - kOf(0), agg = new Float32Array(M), parecido = new Float32Array(M);
+    const M = kOf(dorso ? 72 : 54) - kOf(0), agg = new Float32Array(M), parecido = new Float32Array(M);
     const cantoK = lineas.map(l => Math.round(a * l.t + b));
     for (let m = 0; m < M; m++) {
       const v = lineas.map((l, i) => l.g[cantoK[i] + m] || 0).sort((p, q) => p - q);
@@ -1329,7 +1330,8 @@ function medirAgregado(d, sw, sh, pts, ventana = 1.2) {
       const vb = vuelveBorde(m);
       cands.push({ w: (m + off) * st, v: agg[m] / mx, texto: vb > 0.5 });
     }
-    const buenos = cands.filter(c => !c.texto);
+    // (el dorso no tiene texto en el borde, y junto al canto derecho el remolino es del mismo azul que el borde)
+    const buenos = dorso ? cands : cands.filter(c => !c.texto);
     res[key] = (buenos.length ? buenos : cands).sort((p, q) => q.v - p.v).slice(0, 5);
     if (!res[key].length) return null;
   }
@@ -1338,9 +1340,11 @@ function medirAgregado(d, sw, sh, pts, ventana = 1.2) {
   for (const l of res.iL) for (const r of res.iR) for (const t of res.iT) for (const b of res.iB) {
     // cuanto más exacto cuadre, mejor: un salto algo más débil que cuadra justo le gana a uno más
     // fuerte que apenas cuadra (en la carta real la diferencia es ~0,2 mm)
-    const desf = Math.abs(l.w + r.w - t.w - b.w) * 0.105, fuerza = l.v + r.v + t.v + b.v - desf;
+    const desf = Math.abs(l.w + r.w - t.w - b.w + DES) * 0.105, fuerza = l.v + r.v + t.v + b.v - desf;
     const o = { w: { iL: l.w, iR: r.w, iT: t.w, iB: b.w }, desf, fuerza };
-    if (desf <= 0.6 && (!mejor || fuerza > mejor.fuerza)) mejor = o;
+    // dorso: el dibujo del reverso mide siempre lo mismo → izq+der ≈ 6,3 mm y arr+abj ≈ 7,07 mm
+    const talla = !dorso || (Math.abs((l.w + r.w) * 0.105 - 6.3) <= 0.7 && Math.abs((t.w + b.w) * 0.105 - 7.07) <= 0.7);
+    if (desf <= 0.6 && talla && (!mejor || fuerza > mejor.fuerza)) mejor = o;
     if (!mejorCualquiera || fuerza > mejorCualquiera.fuerza) mejorCualquiera = o;
   }
   const el = mejor || mejorCualquiera, w = el.w;
@@ -1364,8 +1368,8 @@ function medirAgregado(d, sw, sh, pts, ventana = 1.2) {
 
 // Lado entero con dos ventanas (fina y ancha): solo es segura si las dos dan lo mismo (±1,5 puntos).
 // Conviene pasarle el recorte ya corregido por measureCentering (el canto real).
-function medirLadoEntero(d, sw, sh, pts) {
-  const a = medirAgregado(d, sw, sh, pts, 1.2), b = medirAgregado(d, sw, sh, pts, 2.5);
+function medirLadoEntero(d, sw, sh, pts, dorso = false) {
+  const a = medirAgregado(d, sw, sh, pts, 1.2, dorso), b = medirAgregado(d, sw, sh, pts, 2.5, dorso);
   if (!a || !b) return null;
   const r = (p, q) => p / (p + q) * 100;
   const dif = Math.max(Math.abs(r(a.frame.iL, a.frame.iR) - r(b.frame.iL, b.frame.iR)), Math.abs(r(a.frame.iT, a.frame.iB) - r(b.frame.iT, b.frame.iB)));
@@ -3279,7 +3283,19 @@ function explicarCentrado(frame, dorso = false) {
   const resumen = estado === 'bien' ? `${quien} está bien centrado para PSA 10: los dos pares de bordes están dentro de ${lim10}/${100 - lim10} con margen.`
     : estado === 'raya' ? (doble && ejes.every(e => e.estado === 'bien') ? `${quien} está corrido en las DOS direcciones a la vez (en diagonal). Cada una por separado entra en ${lim10}/${100 - lim10}, pero según varios coleccionistas PSA es más duro cuando el descentrado es doble: no lo daría por seguro.` : `${quien} está en la raya del 10 de PSA (${peor.ratio}): puede salir 10 o 9.`)
     : `${quien} está mal centrado para PSA 10: ${peor.eje.toLowerCase()} da ${peor.ratio} y el máximo es ${lim10}/${100 - lim10}. Por centrado, lo máximo sería PSA ${Math.min(...ejes.map(e => e.psa))}.`;
-  return { ejes, estado, resumen, doble, psaMax: Math.min(...ejes.map(e => e.psa)), bgs10: ejes.every(e => e.bgsOk) };
+  // Topes por centrado en cada casa (solo el centrado; esquinas, bordes y superficie pueden bajarlo).
+  // TAG puntúa sobre 1000 (estimación desde su rúbrica publicada): frente ~10 puntos por cada punto de
+  // descentrado (55/45 ≈ 950 = Gem Mint 10, ≤ 51/49 ≈ Pristine), dorso ~4 por punto (65/35 ≈ 940).
+  const pp = peor.pct;
+  const tagScore = Math.max(0, Math.round(1000 - (dorso ? 4 : 10) * (pp - 50)));
+  const tag = dorso
+    ? { score: tagScore, nota: pp <= 65 ? 10 : pp <= 75 ? 9 : pp <= 85 ? 8 : 7, etiqueta: pp <= 65 ? 'Gem Mint 10' : pp <= 75 ? '9' : pp <= 85 ? '8' : '7 o menos', req: 'En el dorso TAG Gem 10 pide ~65/35; 9, ~75/25.' }
+    : { score: tagScore, nota: pp <= 55 ? 10 : pp <= 60 ? 9 : pp <= 65 ? 8 : 7, etiqueta: pp <= 51 ? 'Pristine 10' : pp <= 55 ? 'Gem Mint 10' : pp <= 60 ? '9' : pp <= 65 ? '8' : '7 o menos', req: 'TAG Gem 10 pide ~55/45; Pristine ~51/49; 9, ~60/40.' };
+  const cgc = dorso ? { nota: pp <= 75 ? 10 : pp <= 90 ? 9 : 8, etiqueta: pp <= 55 ? 'Pristine 10' : pp <= 75 ? 'Gem Mint 10' : pp <= 90 ? '9' : '8 o menos' }
+    : { nota: pp <= 55 ? 10 : pp <= 60 ? 9 : pp <= 65 ? 8 : 7, etiqueta: pp <= 50.5 ? 'Pristine 10' : pp <= 55 ? 'Gem Mint 10' : pp <= 60 ? '9' : pp <= 65 ? '8' : '7 o menos' };
+  const bgsTope = dorso ? (pp <= 55 ? '10' : pp <= 60 ? '9.5' : pp <= 65 ? '9' : pp <= 75 ? '8.5' : '8 o menos')
+    : (pp <= 50.5 ? '10' : pp <= 55 ? '9.5' : pp <= 60 ? '9' : pp <= 65 ? '8.5' : '8 o menos');
+  return { ejes, estado, resumen, doble, psaMax: Math.min(...ejes.map(e => e.psa)), bgs10: ejes.every(e => e.bgsOk), peor: pp, tag, cgc, bgsTope };
 }
 
 // Opinión sincera (estricta) apuntando SIEMPRE al 10, en PSA y en Beckett. Mandar a gradear cuesta

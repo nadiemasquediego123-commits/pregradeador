@@ -421,6 +421,7 @@ if (typeof document !== 'undefined') {
     const pts0 = pts.map(p => [p[0], p[1]]);   // el recorte de la foto tal cual: todo se rehace desde aquí
     pts = procesar(c, side, data, fz.width, fz.height, pts, mesaColor);
     if (side === 'front') fotoFrente[c.id] = { data, w: fz.width, h: fz.height, pts, pts0, mesa: mesaColor, huella: huellaFoto(data), giro: false };
+    else { for (const k in fotoLado) if (!k.startsWith(c.id + ':')) delete fotoLado[k]; fotoLado[c.id + ':' + side] = { data, w: fz.width, h: fz.height, pts }; }
     if (fz.width) showFrozen();
     drawWarp();
   }
@@ -460,11 +461,43 @@ if (typeof document !== 'undefined') {
   const ALTO_MIN = 900;
   function autoFrame(c, s, data, sw, sh, quad, base) {
     const r = autoFrame0(c, s, data, sw, sh, quad, base);
-    if (s !== 'front' || !r || r.incoherente) return r;
+    if (!r || r.incoherente) return r;
     const q = r.pts || quad, alto = (Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]) + Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])) / 2;
     return alto >= ALTO_MIN ? r : { ...r, seguro: false, dudosos: ['centrado'], incoherente: true, motivo: 'chica' };
   }
+  // DORSO: el reverso es igual en todas las cartas: borde azul de ~3,15 mm a los lados y ~3,54 mm arriba y
+  // abajo (con la carta perfecta). Se mide por lado entero (promedia 80 líneas, el remolino se borra) y se
+  // confirma con la medida línea a línea; solo se da número si las dos coinciden, cuadran con el tamaño
+  // del dibujo del reverso y el recuadro cae sobre el canto real.
+  const FRAME_DORSO = { iL: 5, iR: 5, iT: 4.02, iB: 4.02 };
+  function autoDorso(data, sw, sh, quad, base) {
+    const mm = f => ({ lr: (f.iL + f.iR) * 0.63, tb: (f.iT + f.iB) * 0.88 });
+    const cuadraDorso = f => { const m = mm(f); return Math.abs(m.lr - 6.3) <= 0.7 && Math.abs(m.tb - 7.07) <= 0.7 && Math.abs(m.tb - m.lr - 0.77) <= 0.6; };
+    const g0 = detectFrame(base), todas = [];
+    for (const [guess, tol] of [[g0, 2], [FRAME_DORSO, 3.5]]) {
+      if (!guess) continue;
+      const m = measureCentering(data, sw, sh, quad, guess, tol);
+      if (m && Object.values(m.frame).every(v => v > 0.5 && v < 20)) todas.push(m);
+    }
+    const pts = (todas.find(m => m.pts) || {}).pts || quad;
+    const cantoDudoso = todas.length > 0 && todas.every(m => m.dudosos.some(k => ['iL', 'iR', 'iT', 'iB'].includes(k)));
+    const le = medirLadoEntero(data, sw, sh, pts, true);
+    const fina = le ? measureCentering(data, sw, sh, pts, le.frame, 0.8) : null;
+    const dif = le && fina ? difCentrado(le.frame, fina.frame) : 99;
+    const firme = ladosFirmes(data, sw, sh, pts).ok;
+    const seguro = !!(le && le.seguro && le.coherente && cuadraDorso(le.frame) && dif <= 0.8 && !cantoDudoso && firme);
+    const base0 = le || todas[0];
+    if (!base0) return null;
+    // el dibujo del reverso tiene un filo más claro por dentro: el salto se ve ~0,4 px (≈0,04 mm) más adentro
+    // de donde empieza el dibujo a la izquierda, derecha y arriba (abajo no). Medido al subpíxel en el reverso.
+    const CORR = { iL: 0.40 / W * 100, iR: 0.38 / W * 100, iT: 0.34 / H * 100, iB: 0.01 / H * 100 };
+    const frameC = {}; for (const k in base0.frame) frameC[k] = +(base0.frame[k] - CORR[k]).toFixed(3);
+    const motivo = seguro ? null : !le ? 'sinlado' : cantoDudoso ? 'canto' : !firme ? 'recuadro' : !cuadraDorso(le.frame) ? 'tamaño' : dif > 0.8 ? 'discrepan' : 'dudoso';
+    if (window.__dbgDorso) console.log('dorso', JSON.stringify({ le: le && le.frame, leSeg: le && le.seguro, coh: le && le.coherente, fina: fina && fina.frame, dif, firme, cantoDudoso, motivo }));
+    return { frame: frameC, fino: true, seguro, dudosos: seguro ? [] : ['centrado'], pts, metodo: 'lado', estable: seguro, incoherente: !seguro, motivo, confirmada: seguro };
+  }
   function autoFrame0(c, s, data, sw, sh, quad, base) {
+    if (s === 'back') return autoDorso(data, sw, sh, quad, base);
     // Con la imagen oficial: el dibujo mide siempre lo mismo y al imprimirse solo se corre. Cuánto se
     // corrió respecto a la oficial dice el grosor de cada franja, aunque el borde se confunda con el
     // dibujo (arte completo, plateadas, holo). El canto visible solo afina si coincide.
@@ -499,11 +532,20 @@ if (typeof document !== 'undefined') {
       // hasta 8 puntos. Se mide sobre el canto ya corregido.
       const ptsL = ms.length && ms[0].pts ? ms[0].pts : quad;
       const le = cantoDudoso ? null : medirLadoEntero(data, sw, sh, ptsL);
-      if (le && le.seguro) lado = { frame: le.frame, fino: true, seguro: true, dudosos: [], pts: ptsL, metodo: 'lado', estable: true, incoherente: false };
-      if (gen && estable && lado && difCentrado(gen.frame, lado.frame) > 1.5) {
+      // y se confirma midiendo línea a línea justo ahí: con un borde muy fino y brillos (85/15 dorado) el
+      // lado entero se corrió 2 puntos y la medida línea a línea no lo acompañaba (en las buenas: ≤0,2)
+      const fnL = le && le.seguro ? measureCentering(data, sw, sh, ptsL, le.frame, 0.8, 0, true) : null;
+      if (le && le.seguro && fnL && difCentrado(fnL.frame, le.frame) <= 0.8) lado = { frame: le.frame, fino: true, seguro: true, dudosos: [], pts: ptsL, metodo: 'lado', estable: true, incoherente: false };
+      // (el lado entero aunque no se haya confirmado sirve de testigo: si choca con la general, alguna falla)
+      const testigo = lado || (le && le.seguro ? le : null);
+      if (gen && estable && testigo && difCentrado(gen.frame, testigo.frame) > 1.5) {
         // no coinciden: la general se dejó engañar por un brillo o un texto del borde
         gen = { ...gen, estable: false, seguro: false, dudosos: ['centrado'], incoherente: true };
       } else if (gen && estable && lado) gen = { ...gen, confirmada: true };
+      if (gen && estable && !lado && testigo && fnL && difCentrado(fnL.frame, testigo.frame) > 0.8) {
+        // el lado entero no se confirmó línea a línea: zona difícil (brillos, borde fino); la general sola no basta
+        gen = { ...gen, estable: false, seguro: false, dudosos: ['centrado'], incoherente: true };
+      }
       if (!(ro && ro.frameFino && ro.base)) {
         // sin carta elegida no hay calco que avise de un recuadro mal puesto: cada lado del recuadro
         // tiene que caer sobre el canto real; si no, no se da número
@@ -695,7 +737,10 @@ if (typeof document !== 'undefined') {
     };
     if (dur) interiorRaf = requestAnimationFrame(paso); else paso(t0);
     const ent = c.sides[side];
-    if (ent && ent.incoherente && side === 'front' && ent.motivoSinMedir === 'chica') $('centTxt').innerHTML = `⚠️ <strong>La carta salió muy chica en la foto</strong>, así que no te doy el centrado: cada franja del borde mide tan pocos puntos de la foto que un error mínimo ya cambia el resultado. Repite la foto <strong>más cerca</strong>: que la carta ocupe unos dos tercios de la foto (con un poco de fondo alrededor).`;
+    if (ent && ent.incoherente && side === 'back') $('centTxt').innerHTML = ent.motivoSinMedir === 'chica'
+      ? `⚠️ <strong>El dorso salió muy chico en la foto</strong>, así que no te doy su centrado. Repite la foto <strong>más cerca</strong> (la carta ocupando unos dos tercios de la foto).`
+      : `⚠️ <strong>No pude medir bien el centrado del dorso</strong>, así que no lo uso para la nota (no te doy un número que no sea el real). Repite la foto del dorso sin funda, derecha y sobre algo liso de un color distinto al azul (blanco, gris o madera clara).`;
+    else if (ent && ent.incoherente && side === 'front' && ent.motivoSinMedir === 'chica') $('centTxt').innerHTML = `⚠️ <strong>La carta salió muy chica en la foto</strong>, así que no te doy el centrado: cada franja del borde mide tan pocos puntos de la foto que un error mínimo ya cambia el resultado. Repite la foto <strong>más cerca</strong>: que la carta ocupe unos dos tercios de la foto (con un poco de fondo alrededor).`;
     else if (ent && ent.incoherente && side === 'front') $('centTxt').innerHTML = `⚠️ <strong>No pude medir bien el centrado en esta foto</strong>, así que no te doy un número que no sea el real. Pasa cuando el canto de la carta casi no se distingue del fondo o el borde tiene brillos que se confunden. ${c.ident ? 'Revisa que la versión elegida sea la exacta, o repite' : 'Elige la carta exacta arriba, o repite'} la foto sin funda, sobre algo liso de un color distinto al borde de la carta (oscuro si el borde es claro).`;
     else if (ent) $('centTxt').innerHTML = `Centrado: izquierda-derecha <strong>${ratio(ent.res.lr)}</strong> · arriba-abajo <strong>${ratio(ent.res.tb)}</strong>`
       + `<span class="leyenda"><span class="ley canto"></span>canto de la carta <span class="ley fin"></span>fin del borde · comparo lo ancho del borde (amarillo) en cada lado</span>`;
@@ -724,6 +769,170 @@ if (typeof document !== 'undefined') {
     if (base) { const ref = refBaseFor(c, side, base); ent.res = analyze(base, pxFrame(f), ref, ent.mesa); ent.marks = zoomMarcas(defectMap(base, ent.res, pxFrame(f), ref, ent.mesa), base, side === 'front' && !ref); }
     drawWarp();
     if (persist) save();
+  }
+
+  // ----- Editor a mano del centrado: dos rectángulos -----
+  // Verde (círculos) = canto de la carta; azul (cuadrados) = donde termina el borde impreso. Se arrastra
+  // cada lado; mientras se arrastra, una lupa muestra la foto original ampliada. Al soltar, la línea se
+  // pega al salto de color más claro que tenga cerca (el verde busca más lejos que el azul).
+  const fotoLado = {};   // id:lado -> { data, w, h, pts } (solo memoria)
+  function fotoDeLado(c, s) { return (s === 'front' && fotoFrente[c.id]) || fotoLado[c.id + ':' + s] || null; }
+  function abrirEditor(s0) {
+    const sd = s0 || side, c = cur(), ent = c && c.sides[sd], foto = c && fotoDeLado(c, sd);
+    if (!ent || !foto) { toast('Toma la foto de nuevo para poder ajustarla a mano'); return; }
+    const M = 40, EW = W + 2 * M, EH = H + 2 * M;
+    const Hm = homography([[0, 0], [W, 0], [W, H], [0, H]], foto.pts);
+    const aFoto = (u, v) => { const k = Hm[6] * u + Hm[7] * v + 1; return [(Hm[0] * u + Hm[1] * v + Hm[2]) / k, (Hm[3] * u + Hm[4] * v + Hm[5]) / k]; };
+    const bil = (x, y) => {
+      if (x < 0 || y < 0 || x >= foto.w - 1 || y >= foto.h - 1) return [235, 235, 240];
+      const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = (y0 * foto.w + x0) * 4, j = i + foto.w * 4, d = foto.data, o = [0, 0, 0];
+      for (let q = 0; q < 3; q++) o[q] = (d[i + q] * (1 - fx) + d[i + 4 + q] * fx) * (1 - fy) + (d[j + q] * (1 - fx) + d[j + 4 + q] * fx) * fy;
+      return o;
+    };
+    // la carta enderezada con M px de foto alrededor (para ver el fondo y poder correr el canto hacia afuera)
+    const ext = document.createElement('canvas'); ext.width = EW; ext.height = EH;
+    const ex = ext.getContext('2d'), img = ex.createImageData(EW, EH);
+    for (let y = 0; y < EH; y++) for (let x = 0; x < EW; x++) {
+      const [px, py] = aFoto(x - M + 0.5, y - M + 0.5), c3 = bil(px - 0.5, py - 0.5), o = (y * EW + x) * 4;
+      img.data[o] = c3[0]; img.data[o + 1] = c3[1]; img.data[o + 2] = c3[2]; img.data[o + 3] = 255;
+    }
+    ex.putImageData(img, 0, 0);
+    const lum = (x, y) => { const xi = Math.max(0, Math.min(EW - 1, Math.round(x))), yi = Math.max(0, Math.min(EH - 1, Math.round(y))), o = (yi * EW + xi) * 4; return img.data[o] + img.data[o + 1] + img.data[o + 2]; };
+    const f0 = pxFrame(ent.frame);
+    const ini = { o: { l: 0, t: 0, r: W, b: H }, i: { l: f0.l, t: f0.t, r: W - f0.r, b: H - f0.b } };
+    let st = JSON.parse(JSON.stringify(ini));
+    const dorso = sd === 'back';
+
+    const ov = document.createElement('div'); ov.className = 'editor';
+    ov.innerHTML = `<div class="wrap">
+      <h2>Ajustar el centrado a mano</h2>
+      <p class="tiny">Arrastra cada línea. <b style="color:#16a34a">Verde (●)</b>: el canto de la carta. <b style="color:#2563eb">Azul (■)</b>: donde termina el borde ${dorso ? 'azul y empieza el dibujo' : 'y empieza el dibujo'}. Al soltar, la línea se pega sola al borde más nítido que tenga cerca.</p>
+      <div class="edLienzo"><canvas width="${EW}" height="${EH}"></canvas></div>
+      <div class="edFino"><span class="edElegida"></span><button class="light" data-mv="-1">−</button><button class="light" data-mv="1">+</button></div>
+      <div class="edCifras"></div>
+      <label class="edOpc"><input type="checkbox" id="edOcultar"> Ocultar cifras mientras ajusto</label>
+      <label class="edOpc"><input type="checkbox" id="edPegar" checked> Pegar la línea al borde al soltar</label>
+      <div class="row" style="margin-top:10px"><button class="light" data-ed="reset">↺ Volver a lo automático</button><button class="light" data-ed="cancel">Cancelar</button></div>
+      <button data-ed="ok" style="margin-top:8px;width:100%">✅ Usar este centrado</button>
+    </div>`;
+    document.body.appendChild(ov); document.body.classList.add('sinScroll');
+    const cv2 = ov.querySelector('canvas'), g = cv2.getContext('2d'), cifras = ov.querySelector('.edCifras');
+    cv2.style.maxWidth = `calc(64vh * ${EW / EH})`;
+    let drag = null, elegida = { rect: 'i', lado: 'l' };   // drag: { rect:'o'|'i', lado:'l'|'t'|'r'|'b', px, py }
+    const NOMBRE_LINEA = { o: 'Verde (canto)', i: 'Azul (fin del borde)' }, NOMBRE_LADO = { l: 'izquierda', r: 'derecha', t: 'arriba', b: 'abajo' };
+    const mmX = 63 / W, mmY = 88 / H;
+    const medidas = () => {
+      const o = st.o, i = st.i, sx = W / (o.r - o.l), sy = H / (o.b - o.t);
+      const L = (i.l - o.l) * sx, R = (o.r - i.r) * sx, T = (i.t - o.t) * sy, B = (o.b - i.b) * sy;
+      return { L, R, T, B, lr: L / (L + R) * 100, tb: T / (T + B) * 100 };
+    };
+    const pinta = () => {
+      g.drawImage(ext, 0, 0);
+      const o = st.o, i = st.i, X = u => u + M, Y = v => v + M;
+      g.save(); g.fillStyle = 'rgba(250,204,21,.16)'; g.beginPath(); g.rect(X(o.l), Y(o.t), o.r - o.l, o.b - o.t); g.rect(X(i.l), Y(i.t), i.r - i.l, i.b - i.t); g.fill('evenodd'); g.restore();
+      g.lineWidth = 2; g.strokeStyle = '#16a34a'; g.strokeRect(X(o.l), Y(o.t), o.r - o.l, o.b - o.t);
+      g.strokeStyle = '#2563eb'; g.strokeRect(X(i.l), Y(i.t), i.r - i.l, i.b - i.t);
+      const asas = (r, redondo, col) => {
+        const pts2 = [[X(r.l), Y((r.t + r.b) / 2)], [X(r.r), Y((r.t + r.b) / 2)], [X((r.l + r.r) / 2), Y(r.t)], [X((r.l + r.r) / 2), Y(r.b)]];
+        for (const [x, y] of pts2) { g.fillStyle = col; g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); if (redondo) g.arc(x, y, 11, 0, 7); else g.rect(x - 10, y - 10, 20, 20); g.fill(); g.stroke(); }
+      };
+      asas(o, true, '#16a34a'); asas(i, false, '#2563eb');
+      const m = medidas(), ocultar = drag && ov.querySelector('#edOcultar').checked;
+      if (!ocultar) {
+        g.save(); g.font = '700 20px Nunito, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+        const et = (tx, x, y) => { const w = g.measureText(tx).width + 14; g.fillStyle = 'rgba(17,24,39,.8)'; g.beginPath(); g.roundRect(x - w / 2, y - 14, w, 28, 14); g.fill(); g.fillStyle = '#fff'; g.fillText(tx, x, y + 1); };
+        et(Math.round(m.lr) + '%', X(i.l) + 42, Y(H / 2)); et(Math.round(100 - m.lr) + '%', X(i.r) - 42, Y(H / 2));
+        et(Math.round(m.tb) + '%', X(W / 2), Y(i.t) + 30); et(Math.round(100 - m.tb) + '%', X(W / 2), Y(i.b) - 30);
+        g.restore();
+      }
+      cifras.hidden = !!ocultar;
+      ov.querySelector('.edElegida').textContent = `${NOMBRE_LINEA[elegida.rect]} · ${NOMBRE_LADO[elegida.lado]}: mover 0,03 mm`;
+      const ex2 = explicarCentrado({ iL: m.L / W * 100, iR: m.R / W * 100, iT: m.T / H * 100, iB: m.B / H * 100 }, dorso);
+      cifras.innerHTML = `<div class="edFila"><span>Izq.-der.</span><b>${m.lr.toFixed(1)}/${(100 - m.lr).toFixed(1)}</b><small>${(m.L * mmX).toFixed(2)} mm · ${(m.R * mmX).toFixed(2)} mm</small></div>
+        <div class="edFila"><span>Arr.-abajo</span><b>${m.tb.toFixed(1)}/${(100 - m.tb).toFixed(1)}</b><small>${(m.T * mmY).toFixed(2)} mm · ${(m.B * mmY).toFixed(2)} mm</small></div>
+        <div class="edFila"><span>Tope por centrado</span><b>PSA ${ex2.psaMax}</b><small>Beckett ${esc(ex2.bgsTope)} · TAG ${ex2.tag.nota} · CGC ${ex2.cgc.nota}</small></div>`;
+      if (drag) lupa(drag.px, drag.py);
+    };
+    // lupa: la foto ampliada ×4 alrededor del dedo, con las líneas, en la esquina contraria
+    const lupa = (px, py) => {
+      const R = 74, Z = 4, cx = px < EW / 2 ? EW - R - 10 : R + 10, cy = py < EH / 2 ? EH - R - 10 : R + 10;
+      g.save(); g.beginPath(); g.arc(cx, cy, R, 0, 7); g.clip();
+      g.imageSmoothingEnabled = false;
+      g.drawImage(cv2, px - R / Z, py - R / Z, 2 * R / Z, 2 * R / Z, cx - R, cy - R, 2 * R, 2 * R);
+      g.restore();
+      g.strokeStyle = '#fff'; g.lineWidth = 4; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.stroke();
+      g.strokeStyle = 'rgba(17,24,39,.6)'; g.lineWidth = 1; g.beginPath(); g.moveTo(cx - 8, cy); g.lineTo(cx + 8, cy); g.moveTo(cx, cy - 8); g.lineTo(cx, cy + 8); g.stroke();
+    };
+    const aLienzo = e => { const r = cv2.getBoundingClientRect(); return [(e.clientX - r.left) * EW / r.width, (e.clientY - r.top) * EH / r.height, EW / r.width]; };
+    const LADOS = ['l', 'r', 't', 'b'];
+    cv2.addEventListener('pointerdown', e => {
+      const [x, y, k] = aLienzo(e);
+      let mejor = null;
+      for (const rect of ['i', 'o']) for (const lado of LADOS) {
+        const r = st[rect], vert = lado === 'l' || lado === 'r';
+        const pos = vert ? r[lado] + M : r[lado] + M, a0 = (vert ? r.t : r.l) + M, a1 = (vert ? r.b : r.r) + M;
+        const along = vert ? y : x, d = Math.abs((vert ? x : y) - pos) + Math.max(0, a0 - along, along - a1);
+        if (d <= 26 * Math.max(1, k) && (!mejor || d < mejor.d)) mejor = { rect, lado, d };
+      }
+      if (!mejor) return;
+      e.preventDefault(); cv2.setPointerCapture(e.pointerId);
+      drag = { rect: mejor.rect, lado: mejor.lado, px: x, py: y, x0: x, y0: y, v0: st[mejor.rect][mejor.lado] }; elegida = { rect: mejor.rect, lado: mejor.lado }; pinta();
+    });
+    cv2.addEventListener('pointermove', e => {
+      if (!drag) return;
+      // movimiento fino: la línea avanza un tercio de lo que se mueve el dedo (la lupa muestra dónde cae)
+      const [x, y] = aLienzo(e), vert = drag.lado === 'l' || drag.lado === 'r', v = drag.v0 + ((vert ? x - drag.x0 : y - drag.y0)) / 3;
+      const o = st.o, i = st.i, lim = { o: { l: [-M, i.l - 2], r: [i.r + 2, W + M], t: [-M, i.t - 2], b: [i.b + 2, H + M] }, i: { l: [o.l + 2, i.r - 50], r: [i.l + 50, o.r - 2], t: [o.t + 2, i.b - 50], b: [i.t + 50, o.b - 2] } }[drag.rect][drag.lado];
+      st[drag.rect][drag.lado] = Math.max(lim[0], Math.min(lim[1], v));
+      drag.px = x; drag.py = y; pinta();
+    });
+    // pegar al salto de color más fuerte cerca (perfil promediado a lo largo del 60 % central del lado)
+    const pegar = (rect, lado) => {
+      const r = st[rect], vert = lado === 'l' || lado === 'r', p0 = r[lado], rad = rect === 'o' ? 7 : 3, paso = 0.25;
+      const a0 = vert ? r.t + (r.b - r.t) * 0.2 : r.l + (r.r - r.l) * 0.2, a1 = vert ? r.t + (r.b - r.t) * 0.8 : r.l + (r.r - r.l) * 0.8;
+      const perfil = p => { let s = 0, n = 0; for (let a = a0; a <= a1; a += 3) { s += vert ? lum(p + M, a + M) : lum(a + M, p + M); n++; } return s / n; };
+      let mejor = null;
+      for (let p = p0 - rad; p <= p0 + rad; p += paso) {
+        const gq = Math.abs(perfil(p + 1) - perfil(p - 1));
+        if (!mejor || gq > mejor.g) mejor = { p, g: gq };
+      }
+      if (mejor && mejor.g >= 12) r[lado] = mejor.p;
+    };
+    const suelta = () => {
+      if (!drag) return;
+      if (ov.querySelector('#edPegar').checked) pegar(drag.rect, drag.lado);
+      drag = null; pinta();
+    };
+    cv2.addEventListener('pointerup', suelta); cv2.addEventListener('pointercancel', suelta);
+    ov.querySelector('#edOcultar').addEventListener('change', pinta);
+    const cerrar = () => { ov.remove(); document.body.classList.remove('sinScroll'); };
+    ov.addEventListener('click', e => {
+      const a = e.target.closest('[data-ed],[data-mv]'); if (!a) return;
+      if (a.dataset.mv) { const r = st[elegida.rect], lado = elegida.lado; r[lado] += +a.dataset.mv * 0.25; pinta(); return; }
+      if (a.dataset.ed === 'reset') { st = JSON.parse(JSON.stringify(ini)); pinta(); }
+      else if (a.dataset.ed === 'cancel') cerrar();
+      else if (a.dataset.ed === 'ok') {
+        const o = st.o, nuevos = [aFoto(o.l, o.t), aFoto(o.r, o.t), aFoto(o.r, o.b), aFoto(o.l, o.b)], m = medidas();
+        const frame = { iL: +(m.L / W * 100).toFixed(3), iR: +(m.R / W * 100).toFixed(3), iT: +(m.T / H * 100).toFixed(3), iB: +(m.B / H * 100).toFixed(3) };
+        cerrar(); aplicarManual(c, sd, foto, nuevos, frame);
+      }
+    });
+    pinta();
+  }
+  function aplicarManual(c, s, foto, nuevos, frame) {
+    const ent = c.sides[s]; if (!ent) return;
+    foto.pts = nuevos;
+    const base = new Uint8ClampedArray(warpImage(foto.data, foto.w, foto.h, nuevos));
+    baseMem[c.id + ':' + s] = base;
+    const ref = refBaseFor(c, s, base);
+    Object.assign(ent, { frame, res: analyze(base, pxFrame(frame), ref, ent.mesa), quality: qualityCheck(base, ref), incoherente: false, motivoSinMedir: null,
+      metodo: 'manual', manual: true, frameAuto: false, frameSeguro: true, confirmada: false, frameDudosos: [], thumb: miniatura(base) });
+    ent.marks = zoomMarcas(defectMap(base, ent.res, pxFrame(frame), ref, ent.mesa), base, s === 'front' && !ref);
+    if (s === side && fzCard === c.id && fzSide === s) { pts = nuevos.map(p => [p[0], p[1]]); if (!$('modoRevision').hidden) showFrozen(); }
+    writeSliders(frame); interiorVisto = null;
+    save();
+    if (step === 4) renderResult(); else { drawWarp(); renderQuality(); }
+    toast('Centrado ajustado a mano ✋');
   }
 
   // ----- Reconocer la carta desde la foto -----
@@ -1779,7 +1988,7 @@ if (typeof document !== 'undefined') {
     const misma = abre(lrs) <= 2.5 && abre(tbs) <= 2.5;
     const med = a => a.reduce((s, v) => s + v, 0) / a.length;
     const r1 = x => `${x.toFixed(1)}/${(100 - x).toFixed(1)}`;
-    const conDorso = todas.filter(x => x.sides.back && x.sides.back.res);
+    const conDorso = todas.filter(x => x.sides.back && x.sides.back.res && !x.sides.back.incoherente);
     let sides = c.sides;
     if (misma) {
       const front = { ...c.sides.front, res: { ...c.sides.front.res, lr: med(lrs), tb: med(tbs) } };
@@ -1829,7 +2038,13 @@ if (typeof document !== 'undefined') {
           <div class="cent-pie"><span>${esc(e.a.nombre)} ${e.a.mm.toFixed(2).replace('.', ',')} mm</span><span>${esc(e.b.nombre)} ${e.b.mm.toFixed(2).replace('.', ',')} mm</span></div>
           <ul class="avisos">${e.frases.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
       }).join('');
-      partes.push(`<h4 style="margin:12px 0 4px">${icono} ${k === 'front' ? 'Frente' : 'Dorso'}</h4><p>${esc(ex.resumen)}</p>${barras}`);
+      const topes = `<div class="topes">
+          <div><span>Tope PSA</span><b>${ex.psaMax}</b></div>
+          <div><span>Tope Beckett</span><b>${esc(ex.bgsTope)}</b></div>
+          <div><span>Tope TAG</span><b>${ex.tag.nota}</b><small>~${ex.tag.score}/1000</small></div>
+          <div><span>Tope CGC</span><b>${ex.cgc.nota}</b></div></div>
+        <p class="tiny">Solo por centrado (peor eje ${ex.peor.toFixed(1).replace('.', ',')}/${(100 - ex.peor).toFixed(1).replace('.', ',')}). ${esc(ex.tag.req)} Esquinas, bordes y superficie pueden bajarlo.</p>`;
+      partes.push(`<h4 style="margin:12px 0 4px">${icono} ${k === 'front' ? 'Frente' : 'Dorso'}</h4><p>${esc(ex.resumen)}</p>${topes}${barras}`);
     }
     if (!partes.length) return '';
     return `<div class="box veredicto"><h3>¿Está bien centrada? La verdad, lado por lado</h3>
@@ -1844,7 +2059,7 @@ if (typeof document !== 'undefined') {
     // Varias fotos de la misma carta: si miden casi igual son la MISMA copia y se promedian (más
     // fotos = medida más segura); si difieren mucho son copias distintas y se dice cuál mandar.
     const rev = revisiones(c);
-    const sidesUsar = rev.combinado ? rev.sides : c.sides;
+    const sidesUsar = limpiarDorso(rev.combinado ? rev.sides : c.sides);
     // Sin dorso: nota provisional "si el dorso sale bien" (el dorso casi nunca limita: PSA 10 pide 75/25).
     const sidesProv = sidesUsar.back ? sidesUsar : { front: sidesUsar.front, back: { res: { ...sidesUsar.front.res, lr: 50, tb: 50 } } };
     const sinDorsoAun = !sidesUsar.back;
@@ -1880,13 +2095,17 @@ if (typeof document !== 'undefined') {
     // ----- veredicto claro: ¿la mando o no? -----
     const ie = identEstado[c.id];
     // con la medida general la nota no depende de saber la carta; con la oficial, sí
-    const general = ['general', 'lado'].includes(c.sides.front.metodo) && c.sides.front.frameSeguro;
+    const general = ['general', 'lado', 'manual'].includes(c.sides.front.metodo) && c.sides.front.frameSeguro;
     const reconociendo = !general && !c.ident && ie && ie.st === 'buscando';
     const sinCarta = !general && !c.ident && !reconociendo;
     const notaDe = g => g.techo === null ? 'menos de 9' : (g.etiqueta || String(g.techo));
     const medidaMala = c.sides.front.incoherente && !rev.combinado;
     // NOTA PRECISA (la más probable, buena o mala) en PSA y Beckett, con lo que la limita
-    const np = !medidaMala && !sinCarta && !reconociendo ? notaPrecisa(sidesUsar) : null;
+    let np = !medidaMala && !sinCarta && !reconociendo ? notaPrecisa(sidesUsar) : null;
+    // lo que marcaste tú en esquinas y superficie pone tope (la foto no ve todo)
+    const tAuto = topeAuto(c);
+    if (np && tAuto && tAuto.psa < np.psa) np = { ...np, psa: tAuto.psa, psaAlt: null, razonesPSA: [...np.razonesPSA, 'por tu revisión: ' + tAuto.razones.join('; ')] };
+    if (np && tAuto) { const bn = parseFloat(String(np.bgsEtiqueta).replace(',', '.')); if (!isNaN(bn) && tAuto.bgs < bn) np = { ...np, bgsEtiqueta: String(tAuto.bgs).replace('.', ','), razonesBGS: [...np.razonesBGS, 'por tu revisión: ' + tAuto.razones.join('; ')] }; }
     const notaLinea = np ? `<p>Nota más probable${sinDorsoAun ? ' <span class="soft">(si el dorso sale bien centrado)</span>' : ''}: <strong>PSA ${np.psa}${np.psaAlt != null ? ` (podría ser ${np.psaAlt})` : ''} · Beckett ${esc(np.bgsEtiqueta)}</strong></p>
         <ul class="avisos">${[...np.razonesPSA.map(x => 'PSA: ' + x), ...np.razonesBGS.map(x => 'Beckett: ' + x)].map(x => `<li>${esc(x)}</li>`).join('')}</ul>`
       : sinDorsoAun
@@ -1906,7 +2125,7 @@ if (typeof document !== 'undefined') {
     const malos = marcas.filter(x => x.sev === 'bad'), leves = marcas.filter(x => x.sev !== 'bad');
     if (malos.length) avisos.push(`${malos.length} detalle${malos.length > 1 ? 's' : ''} que baja${malos.length > 1 ? 'n' : ''} la nota (mira “Dónde están los detalles”).`);
     if (leves.length) avisos.push(`${leves.length} detalle${leves.length > 1 ? 's' : ''} leve${leves.length > 1 ? 's' : ''} por confirmar: míralo${leves.length > 1 ? 's' : ''} tú con una lámpara de lado.`);
-    const decision = op && !sinDorsoAun ? (op.decision === 'si' ? ['ok', '✅ ' + op.titulo] : ['bad', '❌ ' + op.titulo]) : { enviar: ['ok', '✅ Sí, la mandaría a gradear'], dudosa: ['mid', '🤔 Solo si te conviene un 9'], no: ['bad', '❌ No la mandaría'], falta: ['mid', '📷 Falta la foto del dorso'], limite: ['mid', '⚖️ En el límite: puede salir 10 o 9'] }[rec.estado];
+    const decision = op && !sinDorsoAun ? (op.decision === 'si' ? ['ok', '✅ ' + op.titulo] : ['bad', '❌ ' + op.titulo]) : { enviar: ['ok', '✅ Sí, la mandaría a gradear'], dudosa: ['mid', '🤔 Solo si te conviene un 9'], no: ['bad', '❌ No la mandaría'], falta: ['mid', c.sides.back ? '📷 Repite la foto del dorso' : '📷 Falta la foto del dorso'], limite: ['mid', '⚖️ En el límite: puede salir 10 o 9'] }[rec.estado];
     const veredicto = medidaMala
       ? `<div class="box veredicto bad"><h3>Mi recomendación</h3><p><strong>No pude medir bien el centrado del frente de esta carta</strong>, así que no te doy una nota: prefiero decirte eso a darte un número falso.</p>
           ${c.sides.front.motivoSinMedir === 'chica' ? '<p><strong>La carta salió muy chica en la foto.</strong> Repítela más cerca: que ocupe unos dos tercios de la foto.</p>' : ''}
@@ -1946,6 +2165,16 @@ if (typeof document !== 'undefined') {
 
       ${medidaMala ? '' : cajaCentrado(c)}
 
+      <div class="box noPrint">
+        <h3>Ajustar e informe</h3>
+        <p class="tiny">Si ves que alguna línea no cayó justo en el canto o en el fin del borde, corrígela tú: verás el centrado en % y en mm mientras la mueves, con lupa.</p>
+        <div class="row">${['front', 'back'].filter(s => c.sides[s] && fotoDeLado(c, s)).map(s => `<button class="light" data-ajustar="${s}">✋ ${s === 'front' ? 'Frente' : 'Dorso'} a mano</button>`).join('') || '<span class="tiny">Para ajustar a mano, vuelve a tomar la foto (la foto original solo se guarda mientras la app está abierta).</span>'}</div>
+        <div class="row" style="margin-top:8px"><button class="light" id="copiarInf">📋 Copiar informe</button><button class="light" id="pdfInf">🖨️ Guardar PDF</button></div>
+        <p class="tiny">“Guardar PDF” abre la ventana de imprimir: elige “Guardar como PDF”.</p>
+      </div>
+
+      ${cajaAutoeval(c)}
+
       ${rev.html}
 
       ${colBox(c)}
@@ -1959,7 +2188,7 @@ if (typeof document !== 'undefined') {
 
       <h3 style="margin:4px 4px 10px">Lo que podría sacar en cada empresa</h3>
       <div class="cos" style="margin-bottom:14px">${coTile('PSA', p)}${coTile('BGS', b)}${coTile('CGC', k)}</div>
-      ${sinDorsoAun ? '<p class="tiny" style="margin:-6px 4px 14px">Provisional: supone que el dorso sale bien centrado. Súbelo para confirmarlo.</p>' : ''}
+      ${sinDorsoAun ? `<p class="tiny" style="margin:-6px 4px 14px">${c.sides.back ? 'Provisional: no pude medir con seguridad el centrado del dorso y supone que sale bien. Repite la foto del dorso para confirmarlo.' : 'Provisional: supone que el dorso sale bien centrado. Súbelo para confirmarlo.'}</p>` : ''}
 
       <div class="grid2">
         <div class="box">
@@ -1975,7 +2204,7 @@ if (typeof document !== 'undefined') {
             <div><div class="soft">Frente</div><div class="v">${r1(Math.max(f.lr, f.tb))}</div><div class="tiny">izq-der ${r1(f.lr)} · arriba-abajo ${r1(f.tb)} · margen ±${MARGEN.toFixed(1).replace('.', ',')}<br>PSA 10 pide 55/45 o mejor</div></div>
             <div><div class="soft">Dorso</div><div class="v">${d ? r1(Math.max(d.lr, d.tb)) : '—'}</div>${d ? `<div class="tiny">izq-der ${r1(d.lr)} · arriba-abajo ${r1(d.tb)}</div>` : ''}<div class="tiny">PSA 10 pide 75/25 o mejor</div></div>
           </div>
-          <p class="tiny" style="margin-top:8px">${general ? (c.sides.front.metodo === 'lado' ? '📏 Medido directo en tu foto, lado por lado entero: así los brillos del borde no me engañan.' : '📏 Medido directo en tu foto: cada canto y dónde termina cada franja, igual para cualquier carta.') + (c.sides.front.confirmada ? ' Lo confirmé con una segunda medida ✓' : '') : c.sides.front.metodo === 'oficial' ? '🖼️ El borde de esta carta engaña a la medida general (textura o dibujo hasta el filo): lo medí calcando su imagen oficial, filo por filo.' : '⚠️ Medida aproximada: elige la carta arriba para confirmarla con su imagen oficial.'}</p>
+          <p class="tiny" style="margin-top:8px">${c.sides.front.manual ? '✋ Ajustado a mano por ti: el centrado sale de las líneas que pusiste.' : general ? (c.sides.front.metodo === 'lado' ? '📏 Medido directo en tu foto, lado por lado entero: así los brillos del borde no me engañan.' : '📏 Medido directo en tu foto: cada canto y dónde termina cada franja, igual para cualquier carta.') + (c.sides.front.confirmada ? ' Lo confirmé con una segunda medida ✓' : '') : c.sides.front.metodo === 'oficial' ? '🖼️ El borde de esta carta engaña a la medida general (textura o dibujo hasta el filo): lo medí calcando su imagen oficial, filo por filo.' : '⚠️ Medida aproximada: elige la carta arriba para confirmarla con su imagen oficial.'}</p>
         </div>
       </div>
 
@@ -1991,7 +2220,118 @@ if (typeof document !== 'undefined') {
     const colClick = () => { toggleCol(c.id); $('colBtn').closest('.box').outerHTML = colBox(c); $('colBtn').onclick = colClick; };
     $('colBtn').onclick = colClick;
     diagSel = -1; wireDiag(c);
+    wireAutoeval(c);
+    out.querySelectorAll('[data-ajustar]').forEach(b => b.onclick = () => abrirEditor(b.dataset.ajustar));
+    $('copiarInf').onclick = async () => { try { await navigator.clipboard.writeText(textoInforme(c, np, sidesUsar)); toast('Informe copiado 📋'); } catch (e) { toast('No pude copiar el informe'); } };
+    $('pdfInf').onclick = () => window.print();
     loadPrices(c);
+  }
+
+  // Un dorso cuyo centrado no se pudo medir con seguridad no cuenta para la nota: es como no tener dorso
+  // (se pide repetir esa foto). Así nunca se usa un centrado del dorso que no sea el real.
+  function limpiarDorso(sides) {
+    if (!sides || !sides.back || !sides.back.incoherente) return sides;
+    return { front: sides.front };
+  }
+
+  // ----- Revísala tú: esquinas y superficie, como lo hace un gradeador con lupa y luz de lado -----
+  // La foto no ve bien un blanqueado mínimo ni un rayón fino: lo que tú marcas pone un TOPE a la nota.
+  const ESQ_OP = ['Afilada', 'Algo de blanco', 'Blanco claro'];
+  const SUP_OP = ['Impecable', 'Rozaduras leves', 'Arañazos visibles', 'Arañazos claros'];
+  const ESQ_NOM = ['Arriba izq.', 'Arriba der.', 'Abajo der.', 'Abajo izq.'];
+  function topeAuto(c) {
+    const a = c.autoeval || {}, esq = Object.values(a.esq || {}), raz = [];
+    let psa = 10, bgs = 10;
+    const claro = esq.filter(v => v === 2).length, algo = esq.filter(v => v === 1).length;
+    if (claro >= 2) { psa = Math.min(psa, 7); bgs = Math.min(bgs, 7.5); raz.push(`marcaste blanco claro en ${claro} esquinas`); }
+    else if (claro === 1) { psa = Math.min(psa, 8); bgs = Math.min(bgs, 8); raz.push('marcaste blanco claro en una esquina'); }
+    else if (algo >= 3) { psa = Math.min(psa, 8); bgs = Math.min(bgs, 8.5); raz.push(`marcaste algo de blanco en ${algo} esquinas`); }
+    else if (algo) { psa = Math.min(psa, 9); bgs = Math.min(bgs, 9); raz.push(`marcaste algo de blanco en ${algo === 1 ? 'una esquina' : algo + ' esquinas'}`); }
+    const s = a.sup;
+    if (s === 1) { psa = Math.min(psa, 9); bgs = Math.min(bgs, 9); raz.push('marcaste rozaduras leves en la superficie'); }
+    if (s === 2) { psa = Math.min(psa, 8); bgs = Math.min(bgs, 8); raz.push('marcaste arañazos visibles'); }
+    if (s === 3) { psa = Math.min(psa, 6); bgs = Math.min(bgs, 7); raz.push('marcaste arañazos claros'); }
+    return raz.length ? { psa, bgs, razones: raz } : null;
+  }
+  function cajaAutoeval(c) {
+    const a = c.autoeval || {}, lados = ['front', 'back'].filter(s => baseMem[c.id + ':' + s]);
+    if (!lados.length) return '';
+    const t = topeAuto(c);
+    const esq = lados.map(s => `<p class="soft" style="margin:10px 0 4px">${s === 'front' ? 'Frente' : 'Dorso'}</p><div class="aeEsq">${[0, 1, 2, 3].map(i => {
+      const k = s + ':' + i, v = a.esq && a.esq[k];
+      return `<div class="aeCelda"><canvas data-esq="${k}" width="180" height="180"></canvas><small>${ESQ_NOM[i]}</small>
+        <div class="aeOps">${ESQ_OP.map((o, j) => `<button class="${v === j ? 'on' : ''}" data-ae="esq" data-k="${k}" data-v="${j}">${o}</button>`).join('')}</div></div>`;
+    }).join('')}</div>`).join('');
+    return `<div class="box" id="autoBox">
+      <h3>Revísala tú (como un gradeador)</h3>
+      <p class="tiny">La foto no ve un blanqueado mínimo ni un rayón fino. Mira cada esquina ampliada y la superficie con los filtros, y marca lo que ves: lo que marques pone un tope a la nota.</p>
+      <h4 style="margin:10px 0 0">Esquinas</h4>${esq}
+      <h4 style="margin:16px 0 6px">Superficie</h4>
+      <div class="aeVistas">${['Normal', 'Negativo', 'Relieve'].map((n, i) => `<button class="${i ? 'light' : ''}" data-vista="${i}">${n}</button>`).join('')}</div>
+      <canvas id="aeSup" width="${W}" height="${H}" style="width:100%;max-width:340px;display:block;margin:8px auto;border-radius:12px"></canvas>
+      <p class="tiny">“Relieve” resalta rayones y abolladuras; “Negativo” hace saltar las marcas claras. Lo mejor: mira la carta real con la linterna del teléfono de lado, moviéndola despacio.</p>
+      <div class="aeOps aeSupOps">${SUP_OP.map((o, j) => `<button class="${a.sup === j ? 'on' : ''}" data-ae="sup" data-v="${j}">${o}</button>`).join('')}</div>
+      <div class="topes" style="margin-top:12px">${t ? `<div><span>Hasta esta nota</span><b>PSA ${t.psa}</b></div><div><span>Beckett</span><b>${String(t.bgs).replace('.', ',')}</b></div>` : '<div><span>Con lo que marcaste</span><b>sin tope</b></div>'}</div>
+      ${t ? `<p class="tiny">Por lo que marcaste: ${esc(t.razones.join('; '))}.</p>` : ''}
+    </div>`;
+  }
+  function wireAutoeval(c) {
+    const box = $('autoBox'); if (!box) return;
+    box.querySelectorAll('canvas[data-esq]').forEach(cv3 => {
+      const [s, i] = cv3.dataset.esq.split(':'), base = baseMem[c.id + ':' + s];
+      if (!base) return;
+      const S = 64, x0 = +i === 1 || +i === 2 ? W - S : 0, y0 = +i >= 2 ? H - S : 0;
+      const tmp = document.createElement('canvas'); tmp.width = S; tmp.height = S;
+      const id = tmp.getContext('2d').createImageData(S, S);
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const o = ((y0 + y) * W + x0 + x) * 4, p = (y * S + x) * 4; id.data[p] = base[o]; id.data[p + 1] = base[o + 1]; id.data[p + 2] = base[o + 2]; id.data[p + 3] = 255; }
+      tmp.getContext('2d').putImageData(id, 0, 0);
+      const g = cv3.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(tmp, 0, 0, 180, 180);
+    });
+    const sup = $('aeSup'), baseF = baseMem[c.id + ':front'] || baseMem[c.id + ':back'];
+    const vista = m => {
+      if (!sup || !baseF) return;
+      const im = new ImageData(W, H), d = im.data;
+      const L = i => (baseF[i] * 0.3 + baseF[i + 1] * 0.59 + baseF[i + 2] * 0.11);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const o = (y * W + x) * 4;
+        if (m === 0) { d[o] = baseF[o]; d[o + 1] = baseF[o + 1]; d[o + 2] = baseF[o + 2]; }
+        else if (m === 1) { d[o] = 255 - baseF[o]; d[o + 1] = 255 - baseF[o + 1]; d[o + 2] = 255 - baseF[o + 2]; }
+        else { const a = x > 0 && y > 0 ? L(o - (W + 1) * 4) : L(o), b = x < W - 1 && y < H - 1 ? L(o + (W + 1) * 4) : L(o), v = Math.max(0, Math.min(255, 128 + (b - a) * 3)); d[o] = d[o + 1] = d[o + 2] = v; }
+        d[o + 3] = 255;
+      }
+      sup.getContext('2d').putImageData(im, 0, 0);
+      box.querySelectorAll('[data-vista]').forEach(b => b.className = +b.dataset.vista === m ? '' : 'light');
+    };
+    vista(0);
+    box.onclick = e => {
+      const vb = e.target.closest('[data-vista]'); if (vb) { vista(+vb.dataset.vista); return; }
+      const b = e.target.closest('[data-ae]'); if (!b) return;
+      c.autoeval = c.autoeval || {};
+      if (b.dataset.ae === 'esq') { c.autoeval.esq = c.autoeval.esq || {}; const v = +b.dataset.v; if (c.autoeval.esq[b.dataset.k] === v) delete c.autoeval.esq[b.dataset.k]; else c.autoeval.esq[b.dataset.k] = v; }
+      else { const v = +b.dataset.v; c.autoeval.sup = c.autoeval.sup === v ? undefined : v; }
+      save();
+      const y = window.scrollY; renderResult(); window.scrollTo(0, y);
+    };
+  }
+
+  // ----- Informe: copiar el texto o guardarlo como PDF (imprimir) -----
+  function textoInforme(c, np, sidesUsar) {
+    const f = sidesUsar.front, d = sidesUsar.back, r1 = x => `${x.toFixed(1)}/${(100 - x).toFixed(1)}`;
+    const mm = (s, k) => { const fr = s.frame; return k === 'lr' ? `${(fr.iL * 0.63).toFixed(2)} mm / ${(fr.iR * 0.63).toFixed(2)} mm` : `${(fr.iT * 0.88).toFixed(2)} mm / ${(fr.iB * 0.88).toFixed(2)} mm`; };
+    const rq = (s, k) => { const fr = s.frame, a = k === 'lr' ? fr.iL : fr.iT, b = k === 'lr' ? fr.iR : fr.iB; return r1(a / (a + b) * 100); };
+    const nom = c.ident ? `${c.ident.name} · ${c.ident.setName} #${c.ident.number}` : (c.nombre || 'Carta');
+    const L = [`Informe de pre-gradeo · ${nom}`, `Fecha: ${c.fecha}`, ''];
+    if (f.incoherente) L.push('Frente: centrado sin medir (foto no segura).');
+    else { const ex = explicarCentrado(f.frame, false); L.push(`Frente (izq/der, arriba/abajo): izq-der ${rq(f, 'lr')} (${mm(f, 'lr')}) · arriba-abajo ${rq(f, 'tb')} (${mm(f, 'tb')})${f.manual ? ' · ajustado a mano' : ''}`, `  Tope por centrado: PSA ${ex.psaMax} · Beckett ${ex.bgsTope} · TAG ${ex.tag.nota} (~${ex.tag.score}/1000) · CGC ${ex.cgc.nota}`); }
+    if (d) { const ex = explicarCentrado(d.frame, true); L.push(`Dorso: izq-der ${rq(d, 'lr')} (${mm(d, 'lr')}) · arriba-abajo ${rq(d, 'tb')} (${mm(d, 'tb')})${d.manual ? ' · ajustado a mano' : ''}`, `  Tope por centrado: PSA ${ex.psaMax} · Beckett ${ex.bgsTope} · TAG ${ex.tag.nota} · CGC ${ex.cgc.nota}`); }
+    else L.push(c.sides.back ? 'Dorso: centrado sin medir (repetir foto).' : 'Dorso: sin foto.');
+    const t = topeAuto(c), a = c.autoeval || {};
+    if (a.esq && Object.keys(a.esq).length) L.push('Esquinas (revisión propia): ' + Object.entries(a.esq).map(([k, v]) => `${k.startsWith('front') ? 'frente' : 'dorso'} ${ESQ_NOM[+k.split(':')[1]].toLowerCase()}: ${ESQ_OP[v].toLowerCase()}`).join(', '));
+    if (a.sup != null) L.push('Superficie (revisión propia): ' + SUP_OP[a.sup].toLowerCase());
+    if (t) L.push(`Tope por la revisión propia: PSA ${t.psa} · Beckett ${t.bgs}`);
+    if (np) L.push('', `Nota más probable: PSA ${np.psa} · Beckett ${np.bgsEtiqueta}`);
+    L.push('', 'Estimación desde fotos; criterios no oficiales.');
+    return L.join('\n');
   }
 
   // ----- Listas -----
@@ -2001,17 +2341,18 @@ if (typeof document !== 'undefined') {
     const img = miniCarta(c, true);
     let right = '<span class="chip info">Sin terminar</span>', sub = c.fecha;
     if (c.sides.front) {
-      const ap = conTechoPSA(approxScore(c.sides), c.sides.back ? gradePSA(c.sides) : null);
-      const rec = recomendacion(gradePSA(c.sides), gradeBGS(c.sides), gradeCGC(c.sides));
-      const npL = !c.sides.front.incoherente ? notaPrecisa(c.sides) : null;
+      const S = limpiarDorso(c.sides);
+      const ap = conTechoPSA(approxScore(S), S.back ? gradePSA(S) : null);
+      const rec = recomendacion(gradePSA(S), gradeBGS(S), gradeCGC(S));
+      const npL = !c.sides.front.incoherente ? notaPrecisa(S) : null;
       right = npL ? `<div class="score" style="color:${toneColor(tone(npL.psa))}">PSA ${npL.psa}</div>` : `<div class="score" style="color:${toneColor(tone(ap.nota))}">${ap.nota.toFixed(1)}</div>`;
       sub = rec.titulo;
       // igual que en el resultado: frente a ±1 punto de 55/45 es "en el límite"
       const cf = Math.max(c.sides.front.res.lr, c.sides.front.res.tb);
-      if (c.sides.back && (rec.estado === 'enviar' || rec.estado === 'dudosa') && cf > 54 && cf <= 56) sub = 'En el límite del 10 en PSA';
+      if (S.back && (rec.estado === 'enviar' || rec.estado === 'dudosa') && cf > 54 && cf <= 56) sub = 'En el límite del 10 en PSA';
       // la misma opinión estricta que en el resultado (centrado sin medir → sin opinión)
       const mk = ['front', 'back'].flatMap(kk => (c.sides[kk] && c.sides[kk].marks) || []).filter(x => !/Centrado|Aviso/.test(x.tipo || ''));
-      const op = c.sides.back && !c.sides.front.incoherente ? opinionSincera(c.sides, mk.filter(x => x.sev === 'bad').length, mk.filter(x => x.sev !== 'bad').length) : null;
+      const op = S.back && !c.sides.front.incoherente ? opinionSincera(S, mk.filter(x => x.sev === 'bad').length, mk.filter(x => x.sev !== 'bad').length) : null;
       if (c.sides.front.incoherente) sub = 'Centrado sin medir';
       else if (op) sub = `${op.decision === 'si' ? '✅' : '❌'} ${op.titulo} · ${op.puntaje}/10`;
     }
@@ -2136,6 +2477,7 @@ if (typeof document !== 'undefined') {
       return { nota: ap && ap.nota, partes: ap && ap.partes, lr: sd.res.lr, tb: sd.res.tb, metodo: sd.metodo, incoherente: sd.incoherente,
         marcas: (sd.marks || []).filter(m => !/Centrado|Aviso/.test(m.tipo)).map(m => m.tipo + ': ' + (m.detalle || '')), how: el.how, pts: fin.map(p => p.map(Math.round)) };
     } };
+  $('ajustarMano').onclick = () => abrirEditor();
   $('verFoto').onclick = () => { if (fz.width && pts.length === 4) { marcoVisto = null; showFrozen(); } };
   $('siguiente').onclick = () => goStep(side === 'front' ? 3 : 4);
   $('saltarDorso').onclick = () => goStep(4);

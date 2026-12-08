@@ -362,3 +362,43 @@ button:active { transform: scale(.96); }
 .cent-pie { display: flex; justify-content: space-between; font-size: .8rem; opacity: .75; margin-top: 2px; }
 /* logo de la cabecera: el ícono de la app (carta con bola roja y blanca) */
 .logo img { width: 36px; height: 36px; border-radius: 11px; display: block; }
+/* topes por centrado (PSA, Beckett, TAG, CGC) */
+.topes { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin:8px 0 4px; }
+.topes div { background:var(--brand-soft); border-radius:12px; padding:6px 4px; text-align:center; }
+.topes span { display:block; font-size:11px; color:var(--soft); }
+.topes b { display:block; font-size:24px; font-weight:900; line-height:1.1; }
+.topes small { display:block; font-size:11px; color:var(--soft); }
+
+/* Editor a mano del centrado */
+body.sinScroll { overflow: hidden; }
+.editor { position: fixed; inset: 0; z-index: 50; background: var(--bg); overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.editor h2 { margin: 4px 0 6px; }
+.edLienzo { text-align: center; margin: 8px 0; }
+.edLienzo canvas { width: 100%; height: auto; border-radius: 12px; touch-action: none; background: #ddd; box-shadow: var(--shadow); }
+.edCifras { display: grid; gap: 6px; }
+.edFila { display: grid; grid-template-columns: 1fr auto; align-items: baseline; background: var(--card); border-radius: 12px; padding: 8px 12px; }
+.edFila span { color: var(--soft); font-size: 14px; }
+.edFila b { font-size: 18px; text-align: right; }
+.edFila small { grid-column: 1 / -1; color: var(--soft); font-size: 13px; }
+.edOpc { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 15px; }
+
+/* Revísala tú: esquinas y superficie */
+.aeEsq { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.aeCelda { background: var(--soft-bg, #faf9fd); border-radius: 12px; padding: 6px; text-align: center; }
+.aeCelda canvas { width: 100%; max-width: 160px; border-radius: 8px; image-rendering: auto; }
+.aeCelda small { display: block; color: var(--soft); font-size: 12px; margin: 2px 0 4px; }
+.aeOps { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
+.aeOps button { font-size: 12px; padding: 5px 8px; border-radius: 99px; background: var(--card); color: var(--ink); border: 1px solid var(--line); box-shadow: none; width: auto; }
+.aeOps button.on { background: var(--brand); color: #fff; border-color: var(--brand); }
+.aeSupOps button { font-size: 14px; padding: 7px 10px; }
+.aeVistas { display: flex; gap: 6px; }
+.aeVistas button { flex: 1; font-size: 14px; padding: 7px; }
+
+@media print {
+  .tabs, button, .noPrint, .aeOps, .aeVistas, .toast { display: none !important; }
+  body { background: #fff; padding: 0; }
+  .box { box-shadow: none; break-inside: avoid; border: 1px solid #ddd; }
+}
+.edFino { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px; }
+.edFino span { flex: 1; font-size: 14px; color: var(--soft); }
+.edFino button { width: 52px; font-size: 22px; padding: 4px 0; }
