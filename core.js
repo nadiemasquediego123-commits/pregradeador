@@ -804,6 +804,20 @@ function contornoCarta() {
   return P;
 }
 let contornoMemo = null;
+// ¿El tramo s0..s1 del contorno, en la franja de control (0,9–1,5 mm adentro), está aclarado como por un
+// velo de luz respecto de la misma franja a los lados? (proporción hacia el blanco pareja en R, G y B y < 0,85)
+// canto=true: compara el filo (0,1–0,5 mm) con la franja de control del mismo tramo (raya de luz en el canto)
+function veloBlanco(d, P, N, s0, s1, canto = false) {
+  const px = (x, y) => { const i = (Math.max(0, Math.min(H - 1, Math.round(y))) * W + Math.max(0, Math.min(W - 1, Math.round(x)))) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+  const media = (ss, t0 = DESG_C0, t1 = DESG_C1) => { const a = [0, 0, 0]; let n = 0; for (const s of ss) { const [x, y, nx, ny] = P[((s % N) + N) % N]; for (let t = t0; t <= t1; t += t1 - t0 > 5 ? 2 : 1) { const c = px(x + nx * t, y + ny * t); a[0] += c[0]; a[1] += c[1]; a[2] += c[2]; n++; } } return n ? a.map(v => v / n) : null; };
+  const dentro = [], fuera = [];
+  for (let s = s0; s <= s1; s++) dentro.push(s);
+  for (let k = 25; k <= 110; k += 3) { fuera.push(s0 - k); fuera.push(s1 + k); }
+  const c = canto ? media(dentro, 1, 5) : media(dentro), b = canto ? media(dentro) : media(fuera);
+  if (!c || !b) return false;
+  const a = [0, 1, 2].map(ch => (c[ch] - b[ch]) / Math.max(12, 255 - b[ch]));
+  return Math.min(...a) > 0.05 && Math.max(...a) < 0.85 && Math.max(...a) - Math.min(...a) < 0.25;
+}
 function residuoContorno(d) {
   const P = contornoMemo || (contornoMemo = contornoCarta()), N = P.length;
   const px = (x, y, c) => { x = Math.max(0, Math.min(W - 1.001, x)); y = Math.max(0, Math.min(H - 1.001, y)); const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = (y0 * W + x0) * 4 + c;
@@ -835,7 +849,7 @@ function residuoContorno(d) {
     for (let s = 0; s < N + PASO; s += PASO) { const a = []; for (let k = -VEN; k <= VEN; k += 2) { const j = ((s + k) % N + N) % N; a.push((lu[t * N + j] - wv[t * N + j]) / 0.6); } a.sort((p, q) => p - q); bc.push(a[a.length >> 1]); }
     for (let s = 0; s < N; s++) { const k = Math.floor(s / PASO), f = s / PASO - k; resC[t * N + s] = (lu[t * N + s] - wv[t * N + s]) / 0.6 - (bc[k] * (1 - f) + bc[k + 1] * f); }
   }
-  return { P, N, res, resL, resC };
+  return { P, N, res, resL, resC, lu };
 }
 // d: carta enderezada W×H; ref (opcional): imagen oficial enderezada (lo claro que también está en la
 // oficial es diseño, no desgaste). Devuelve las manchas: { zona, s0, s1, largo, prof, area, pico, x, y, mm }
@@ -874,7 +888,7 @@ function fugaMesa(d, P, N, mesa) {
 function desgasteBorde(d, ref, mesa) {
   const hit = desgCache.get(d), mk = mesa ? mesa.map(Math.round).join(',') : '';
   if (hit && hit.ref === (ref || null) && hit.mk === mk) return hit.out;
-  const { P, N, res, resL, resC } = residuoContorno(d);
+  const { P, N, res, resL, resC, lu } = residuoContorno(d);
   const fuga = fugaMesa(d, P, N, mesa);
   const rr0 = ref ? residuoContorno(ref) : null;
   // la oficial nunca calza al píxel con la foto: lo claro de la oficial cuenta en ±4 px a lo largo y ±2 hacia adentro
@@ -914,6 +928,21 @@ function desgasteBorde(d, ref, mesa) {
     const cuenta = new Uint16Array(N); for (const [sc] of grandes) for (let k = -150; k <= 150; k++) cuenta[((sc + k) % N + N) % N]++;
     for (let s = 0; s < N; s++) if (cuenta[s] < 4) texMax[s] = 0;
   }
+  // CANTO ILUMINADO: una raya de luz pegada al canto (la luz que pega en el filo, el brillo de una funda)
+  // aclara el filo de forma pareja a lo largo de casi todo un lado. El blanqueado real nunca es así de
+  // parejo y largo. Si más de la mitad de un lado tiene el filo claramente más claro que el borde de color
+  // de detrás (0,9–1,5 mm), ese lado se toma como luz: no se marca desgaste ahí y se avisa.
+  const ladoLuz = {};
+  { const zs = {}; for (let s = 0; s < N; s++) { const z = P[s][4]; if (z.length > 2) (zs[z] = zs[z] || []).push(s); }
+    for (const [z, ss] of Object.entries(zs)) {
+      let n = 0;
+      for (const s of ss) {
+        let a = 0, b = 0; for (let t = 1; t <= 5; t++) a += lu[t * N + s]; for (let t = DESG_C0; t <= DESG_C1; t++) b += lu[t * N + s];
+        const da = a / 5, db = b / (DESG_C1 - DESG_C0 + 1);
+        if (da - db > 22 || (da - db > 10 && (da - db) / Math.max(12, 255 - db) > 0.2)) n++;   // borde amarillo: ya es claro
+      }
+      if (n > 0.5 * ss.length) ladoLuz[z] = true;
+    } }
   const flag = new Uint8Array(N * (DESG_T + 1));
   for (let t = 1; t <= DESG_T - 1; t++) for (let s = 0; s < N; s++) {
     const i = t * N + s;
@@ -921,7 +950,7 @@ function desgasteBorde(d, ref, mesa) {
     if (res[i] > umbral[t] && resL[i] > 12 && !(rr && rr.res[i] > umbral[t] * 0.5)) flag[i] = 1;
   }
   // manchas conectadas (el contorno es circular)
-  const vis = new Uint8Array(flag.length), out = [];
+  const vis = new Uint8Array(flag.length), out = [], luz = [];
   for (let i0 = 0; i0 < flag.length; i0++) {
     if (!flag[i0] || vis[i0]) continue;
     const pila = [i0]; vis[i0] = 1; const pts = [];
@@ -942,6 +971,19 @@ function desgasteBorde(d, ref, mesa) {
     if (!ref && pts.reduce((a, i) => a + resC[i], 0) / pts.length > 12) continue;
     const tex = Math.max(...ss.map(s => texMax[s]));
     if (tex && (pts.length <= 1.5 * tex || Math.min(...ts) > 1)) continue;
+    { const zl = {}; for (const s of ss) zl[P[s][4]] = (zl[P[s][4]] || 0) + 1;
+      const zm = Object.entries(zl).sort((p, q) => q[1] - p[1])[0][0];
+      if (ladoLuz[zm] && veloBlanco(d, P, N, s0, s1, true)) { luz.push({ s0, s1, zona: zm, canto: true }); continue; } }
+    // LUZ (flash, reflejo, raya de luz sobre el canto, brillo de la mica): aclara también MÁS ADENTRO
+    // (franja de control, 0,9–1,5 mm), donde el desgaste no llega. El blanqueado solo aclara el filo y el
+    // borde de color sigue igual justo detrás. Si detrás también está claro en una proporción parecida, es luz.
+    { const blobL = pts.reduce((a, i) => a + resL[i], 0) / pts.length;
+      let cs = 0, cn = 0;
+      for (let q = s0; q <= s1; q++) { const sq = q % N; for (let t = DESG_C0; t <= DESG_C1; t++) { cs += resL[t * N + sq]; cn++; } }
+      const ctrl = cn ? cs / cn : 0;
+      // la luz es un VELO blanco parejo (cada canal se acerca al blanco en la misma proporción, sin llegar);
+      // un blanqueado grande que llega hasta la franja de control es blanco pleno: ése sí cuenta
+      if (ctrl > 8 && ctrl > 0.4 * blobL && veloBlanco(d, P, N, s0, s1)) { luz.push({ s0, s1, zona: P[Math.round((s0 + s1) / 2) % N][4] }); continue; } }
     const sm = Math.round((s0 + s1) / 2) % N, [x, y, nx, ny] = P[sm];
     const zonas = {}; for (const s of ss) zonas[P[s][4]] = (zonas[P[s][4]] || 0) + 1;
     const zona = Object.entries(zonas).sort((p, q) => q[1] - p[1])[0][0];
@@ -952,6 +994,7 @@ function desgasteBorde(d, ref, mesa) {
   // cuánto del contorno tiene borde con textura (brillos/holo): ahí el puntito chico no se distingue
   let conTex = 0; for (let s = 0; s < N; s++) if (texMax[s]) conTex++;
   out.textura = conTex / N;
+  out.luz = luz;          // tramos descartados por ser luz (para avisar: "ahí había un brillo")
   desgCache.set(d, { ref: ref || null, mk, out });
   return out;
 }
@@ -1491,12 +1534,14 @@ function summarize(sub) {
 }
 
 // frame: { l, r, t, b } bordes del marco de la ilustración, en px normalizados.
-function analyze(d, frame, ref, mesa) {
+// cantosDudosos: el recorte no se pudo confirmar (sin las 4 esquinas redondas de una carta y sin centrado
+// medido): lo que parezca blanqueado puede ser la mesa o el dibujo, así que no se cuenta (se avisa).
+function analyze(d, frame, ref, mesa, cantosDudosos = false) {
   const x1 = frame.l, x2 = W - frame.r, y1 = frame.t, y2 = H - frame.b;
   const lr = centeringPct(frame.l, frame.r);
   const tb = centeringPct(frame.t, frame.b);
-  const corners = ['TL', 'TR', 'BR', 'BL'].map(c => cornerWhitening(d, c, ref, mesa));
-  const edges = ['top', 'bottom', 'left', 'right'].map(s => edgeWhitening(d, s, ref, mesa));
+  const corners = cantosDudosos ? [0, 0, 0, 0] : ['TL', 'TR', 'BR', 'BL'].map(c => cornerWhitening(d, c, ref, mesa));
+  const edges = cantosDudosos ? [0, 0, 0, 0] : ['top', 'bottom', 'left', 'right'].map(s => edgeWhitening(d, s, ref, mesa));
   const noise = surfaceNoise(d, { x1, y1, x2, y2 });
   const sub = {
     centrado: centeringScore(Math.max(lr, tb)),
@@ -1505,7 +1550,7 @@ function analyze(d, frame, ref, mesa) {
     superficie: surfaceScore(noise),
   };
   const mesaClara = !!(mesa && (mesa[0] + mesa[1] + mesa[2]) / 3 > 140);
-  return { lr, tb, corners, edges, noise, sub, overall: summarize(sub), conOficial: !!ref, mesaClara };
+  return { lr, tb, corners, edges, noise, sub, overall: summarize(sub), conOficial: !!ref, mesaClara, cantosDudosos };
 }
 
 // Defectos: qué se ve, si se puede corregir y cómo.
@@ -2324,6 +2369,13 @@ function quitarFranjaAjena(d, sw, sh, pts) {
   }
   const media = (k, a, b) => { const o = [0, 0, 0]; let n = 0; for (let i = Math.max(0, a); i <= Math.min(MAXN, b); i++) { const c = prof[k][i]; if (!c) continue; o[0] += c[0]; o[1] += c[1]; o[2] += c[2]; n++; } return n ? o.map(x => x / n) : null; };
   const dist = (a, b) => a && b ? Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) : 999;
+  // LUZ sobre el borde (flash, reflejo, raya de luz): es el MISMO color del borde con un velo blanco encima,
+  // parejo en R, G y B. Una franja ajena (mesa, otra carta, su sombra) cambia el color de otra manera.
+  const esLuz = (c, base) => {
+    if (!c || !base) return false;
+    const a = [0, 1, 2].map(ch => (c[ch] - base[ch]) / Math.max(12, 255 - base[ch]));
+    return Math.min(...a) > 0.08 && Math.max(...a) < 0.8 && Math.max(...a) - Math.min(...a) < 0.22;   // blanco del todo: puede ser una mesa blanca
+  };
   const K = ['l', 'r', 't', 'b'], cerca = {};
   for (const k of K) cerca[k] = media(k, 4, 10);
   // otra carta DEL MISMO COLOR asomando: dentro de la franja del borde aparece una raya (el canto de la carta
@@ -2334,7 +2386,7 @@ function quitarFranjaAjena(d, sw, sh, pts) {
     const B = cerca[k];
     for (let n = 9; n <= MAXN - 10; n++) {
       const centro = media(k, n - 1, n + 1);
-      if (dist(centro, B) > 45 && dist(media(k, n + 5, n + 10), B) < 35 && dist(media(k, n - 9, n - 5), B) < 35) {
+      if (dist(centro, B) > 45 && dist(media(k, n + 5, n + 10), B) < 35 && dist(media(k, n - 9, n - 5), B) < 35 && !esLuz(centro, B)) {
         let fin = n; while (fin < n + 6 && dist(prof[k][fin + 1], B) > 30) fin++;
         rayas[k] = fin + 1; break;
       }
@@ -2357,13 +2409,13 @@ function quitarFranjaAjena(d, sw, sh, pts) {
   // los lados del grupo tienen que ser un borde parejo (no un dibujo que llega al canto)
   for (const k of grupo) if (dist(media(k, 3, 6), media(k, 8, 12)) > 40) return pts;
   const nuevo = { l: 0, r: 0, t: 0, b: 0 };
-  let movidos = 0;
+  let movidos = 0, conVelo = false;
   for (const k of K) {
     if (grupo.includes(k)) continue;
     let hallado = null;
     for (let n = 6; n <= MAXN - 14; n++) {
       const antes = media(k, n - 6, n - 2), despues = media(k, n + 2, n + 9), lejos = media(k, n + 3, n + 7);
-      if (dist(despues, ref) < 40 && dist(lejos, ref) < 40 && dist(antes, ref) > 70) { hallado = n; break; }
+      if (dist(despues, ref) < 40 && dist(lejos, ref) < 40 && dist(antes, ref) > 70) { hallado = n; if (esLuz(antes, ref)) conVelo = true; break; }
     }
     if (hallado == null) continue;
     // al subpíxel: el salto de color más fuerte cerca
@@ -2378,6 +2430,9 @@ function quitarFranjaAjena(d, sw, sh, pts) {
   });
   const a = cardShape(pts), b = cardShape(P);
   if (!b.ok || b.ratioErr > Math.max(0.035, a.ratioErr + 0.01)) return pts;
+  // la franja parece un velo de luz (el canto mismo iluminado) o algo gris pegado (otra carta): solo se
+  // quita si así la forma queda más cerca de 63×88; si ya era una carta, la franja era su canto con luz
+  if (conVelo && !(b.ratioErr < a.ratioErr - 0.004)) return pts;
   return P;
 }
 
@@ -3181,7 +3236,16 @@ function surfaceGrid(d, rect, cols = 4, rows = 5) {
 function defectMap(d, res, frame, ref, mesa) {
   const marks = [];
   // blanqueado: una marca por cada mancha (las que están a ≤ 1,2 mm se juntan), con su tamaño en mm
-  const todas = desgasteBorde(d, ref, mesa), ms = todas.slice().sort((p, q) => p.s0 - q.s0), grupos = [];
+  const todas0 = desgasteBorde(d, ref, mesa), dud = !!(res && res.cantosDudosos), todas = dud ? Object.assign([], { textura: 0, luz: [] }) : todas0;
+  const ms = todas.slice().sort((p, q) => p.s0 - q.s0), grupos = [];
+  if (dud) marks.push({ tipo: 'Aviso', donde: 'Cantos sin confirmar', x: 0.5, y: 0, sev: 'info',
+    detalle: 'no pude confirmar dónde está el canto de la carta en esta foto (el borde se confunde con el fondo o con un brillo), así que no revisé el blanqueado: repite la foto sobre un fondo de otro color que el borde y sin luz directa' });
+  // la luz (flash, reflejo, raya de luz) que se descartó: se avisa dónde, sin bajar la nota
+  if (!dud && todas0.luz && todas0.luz.length) {
+    const zs = [...new Set(todas0.luz.map(l => l.zona))].map(z => (EDGE_ES[z] || CORNER_ES[z] || z).toLowerCase());
+    marks.push({ tipo: 'Aviso', donde: 'Brillo de luz', x: 0.5, y: 0, sev: 'info',
+      detalle: `vi brillo de luz (flash, reflejo o la mica) sobre ${zs.join(', ')}: no lo cuento como blanqueado. Si quieres revisar ese tramo, saca otra foto con la luz desde otro lado` });
+  }
   if (todas.textura > 0.3) marks.push({ tipo: 'Aviso', donde: 'Borde con brillos', x: 0.5, y: 0, sev: 'info',
     detalle: 'este borde tiene brillos o textura impresa que se ven igual que un puntito blanco. Solo marco el blanqueado claramente más grande que esos brillos: los puntitos muy chicos revísalos tú con lupa' });
   for (const m of ms) {

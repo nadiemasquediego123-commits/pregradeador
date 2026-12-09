@@ -437,8 +437,11 @@ if (typeof document !== 'undefined') {
     const ref = refBaseFor(c, s, base);
     const frame = auto ? auto.frame : { ...FRAME_FALLBACK };
     if (s === side) writeSliders(frame);
-    const res = analyze(base, pxFrame(frame), ref, mesa);
-    c.sides[s] = { res, quality: qualityCheck(base, ref), frame, frameAuto: !!(auto && auto.fino),
+    // recorte sin confirmar (sin centrado medido y sin las 4 esquinas redondas de una carta): no se revisa
+    // el blanqueado, porque lo "blanco" podría ser la mesa, el dibujo o un brillo
+    const cantosDudosos = !(auto && auto.fino && auto.seguro) && esquinasRedondas(data, w, h, quad).redondas < 3;
+    const res = analyze(base, pxFrame(frame), ref, mesa, cantosDudosos);
+    c.sides[s] = { res, cantosDudosos, quality: qualityCheck(base, ref), frame, frameAuto: !!(auto && auto.fino),
       frameSeguro: !!(auto && auto.fino && auto.seguro), confirmada: !!(auto && auto.confirmada), incoherente: !!(auto && auto.incoherente) || (s === 'front' && !(auto && auto.fino)), motivoSinMedir: auto && auto.motivo || null, frameDudosos: auto && auto.dudosos || [], mesa, metodo: auto && auto.metodo || 'aprox',
       dibujo: auto && auto.dibujo ? { dx: +auto.dibujo.dx.toFixed(2), dy: +auto.dibujo.dy.toFixed(2), sx: auto.dibujo.sx, sy: auto.dibujo.sy, score: +auto.dibujo.score.toFixed(3) } : null,
       marks: zoomMarcas(defectMap(base, res, pxFrame(frame), ref, mesa), base, s === 'front' && !ref), thumb: miniatura(base) };
@@ -780,7 +783,7 @@ if (typeof document !== 'undefined') {
     if (!ent) return;
     ent.frame = f;
     const base = baseMem[c.id + ':' + side];
-    if (base) { const ref = refBaseFor(c, side, base); ent.res = analyze(base, pxFrame(f), ref, ent.mesa); ent.marks = zoomMarcas(defectMap(base, ent.res, pxFrame(f), ref, ent.mesa), base, side === 'front' && !ref); }
+    if (base) { const ref = refBaseFor(c, side, base); ent.res = analyze(base, pxFrame(f), ref, ent.mesa, !!ent.cantosDudosos); ent.marks = zoomMarcas(defectMap(base, ent.res, pxFrame(f), ref, ent.mesa), base, side === 'front' && !ref); }
     drawWarp();
     if (persist) save();
   }
@@ -939,7 +942,7 @@ if (typeof document !== 'undefined') {
     const base = new Uint8ClampedArray(warpImage(foto.data, foto.w, foto.h, nuevos));
     baseMem[c.id + ':' + s] = base;
     const ref = refBaseFor(c, s, base);
-    Object.assign(ent, { frame, res: analyze(base, pxFrame(frame), ref, ent.mesa), quality: qualityCheck(base, ref), incoherente: false, motivoSinMedir: null,
+    Object.assign(ent, { frame, cantosDudosos: false, res: analyze(base, pxFrame(frame), ref, ent.mesa), quality: qualityCheck(base, ref), incoherente: false, motivoSinMedir: null,
       metodo: 'manual', manual: true, frameAuto: false, frameSeguro: true, confirmada: false, frameDudosos: [], thumb: miniatura(base) });
     ent.marks = zoomMarcas(defectMap(base, ent.res, pxFrame(frame), ref, ent.mesa), base, s === 'front' && !ref);
     if (s === side && fzCard === c.id && fzSide === s) { pts = nuevos.map(p => [p[0], p[1]]); if (!$('modoRevision').hidden) showFrozen(); }
@@ -1549,7 +1552,7 @@ if (typeof document !== 'undefined') {
     const base = baseMem[c.id + ':' + s], ent = c.sides[s];
     if (!base || !ent) return;
     const ref = refBaseFor(c, s, base);
-    ent.res = analyze(base, pxFrame(ent.frame), ref, ent.mesa);
+    ent.res = analyze(base, pxFrame(ent.frame), ref, ent.mesa, !!ent.cantosDudosos);
     ent.quality = qualityCheck(base, ref);
     ent.marks = zoomMarcas(defectMap(base, ent.res, pxFrame(ent.frame), ref, ent.mesa), base, s === 'front' && !ref);
     save();
@@ -2697,6 +2700,19 @@ if (typeof document !== 'undefined') {
       const auto = autoFrame(c, s, data, w, h, p, base);
       delete refMem.__banco;
       return { quad0: p, pts: auto && auto.pts || p, auto, how: el.how };
+    },
+    // banco de luz: el camino REAL de la app (recorte → procesar: centrado + esquinas + bordes) con una foto
+    procesarFoto: (data, w, h, s = 'front', refIm = null) => {
+      const c = { id: '__luz', sides: {} };
+      if (refIm) { c.ident = { id: '__luz' }; refMem.__luz = refDesdeImagen(refIm); }
+      try {
+        const q = detectCardQuad(data, w, h, true), ref = s === 'front' ? (refIm ? refMem.__luz : null) : { sig: BACK_SIG };
+        const el = bestCardQuad(data, w, h, q, ref && ref.sig);
+        let p = el.pts; if (!p) return null;
+        if (ref) { const m = matchReference(data, w, h, p, ref.sig, q ? q.bg : [30, 30, 30]); if (m && m.sim > 0.3) p = m.pts; }
+        const fin = procesar(c, s, data, w, h, p, q ? q.bg : null);
+        return { pts: fin, how: el.how, lado: c.sides[s] };
+      } finally { delete refMem.__luz; delete baseMem['__luz:' + s]; }
     },
     // banco de reconocimiento: el camino completo de "¿qué carta es?" con una foto
     reconocerFoto: async (data, w, h) => {

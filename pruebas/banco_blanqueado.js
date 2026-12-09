@@ -115,10 +115,16 @@
         if (!r) { filas.push(`${card.nombre} · ${e.n}: NO LA ENCONTRÓ`); continue; }
         // la app no da por bueno un recorte con la forma deformada (avisa "estirada"): no se cuenta
         if (cardShape(r.pts).ratioErr > 0.04) { filas.push(`⚠️ ${card.nombre} · ${e.n}: recorte dudoso (la app avisa) [${r.how}]`); continue; }
-        const base = new Uint8ClampedArray(warpImage(ph.data, ph.w, ph.h, r.pts));
-        const mesa = q ? q.bg : null;
-        const res = { corners: ['TL', 'TR', 'BR', 'BL'].map(k => cornerWhitening(base, k, null, mesa)) };
-        const marks = defectMap(base, res, null, null, mesa).filter(m => m.tipo !== 'Superficie' && m.tipo !== 'Aviso');
+        let marks;
+        if (filtro.app) {   // el camino REAL de la app (procesar): incluye "cantos sin confirmar"
+          const ra = __dbgApp.procesarFoto(ph.data, ph.w, ph.h, card.dorso ? 'back' : 'front');
+          marks = ((ra && ra.lado.marks) || []).filter(m => m.tipo !== 'Superficie' && m.tipo !== 'Aviso');
+        } else {
+          const base = new Uint8ClampedArray(warpImage(ph.data, ph.w, ph.h, r.pts));
+          const mesa = q ? q.bg : null;
+          const res = { corners: ['TL', 'TR', 'BR', 'BL'].map(k => cornerWhitening(base, k, null, mesa)) };
+          marks = defectMap(base, res, null, null, mesa).filter(m => m.tipo !== 'Superficie' && m.tipo !== 'Aviso');
+        }
         const usadas = new Set(); let vistos = 0;
         for (const d of card.defs) {
           const k = d.tipo + (d.tipo === 'punto' ? (d.r < 3.5 ? ' chico' : ' grande') : '');
