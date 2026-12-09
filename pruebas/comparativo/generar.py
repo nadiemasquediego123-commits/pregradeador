@@ -16,18 +16,23 @@ def oficial(path):
     cache = os.path.join(OUT, path.replace('/', '_') + '.png')
     if not os.path.exists(cache):
         urllib.request.urlretrieve(f'https://assets.tcgdex.net/en/{path}/high.png', cache)
-    im = Image.open(cache).convert('RGB')
-    return im.crop((24, 24, im.width - 24, im.height - 24))   # sin su borde amarillo
+    return Image.open(cache).convert('RGBA')
 
+# La carta ES la imagen oficial (mismo dibujo, misma escala, como una carta real), con el cuadro interior
+# corrido dentro del borde amarillo para darle el centrado pedido. Borde impreso de estas cartas: 24 px.
+B0 = 24
 def carta(path, lr, tb):
+    of = oficial(path)
+    w, h = of.size
     rnd = np.random.default_rng(1)
-    base = np.zeros((CH, CW, 3), np.float32) + BC
-    base += rnd.normal(0, 2.0, base.shape)
-    im = Image.fromarray(base.clip(0, 255).astype(np.uint8))
-    L, T = round(S * lr / 100), round(S * tb / 100)
-    cara = oficial(path).resize((CW - S, CH - S), Image.LANCZOS)
+    fondo = (np.zeros((h, w, 3), np.float32) + BC + rnd.normal(0, 2.0, (h, w, 3))).clip(0, 255).astype(np.uint8)
+    im = Image.fromarray(fondo)
+    cara = of.convert('RGB').crop((B0, B0, w - B0, h - B0))
+    Sx, Sy = 2 * B0, 2 * B0
+    L, T = round(Sx * lr / 100), round(Sy * tb / 100)
     im.paste(cara, (L, T))
-    return im, {'lr': L / S * 100, 'tb': T / S * 100}
+    im = im.resize((CW, CH), Image.LANCZOS)        # 600×825 → 63×88 mm (lo mismo que hace la app con la oficial)
+    return im, {'lr': L / Sx * 100, 'tb': T / Sy * 100}
 
 def mascara():
     m = Image.new('L', (CW, CH), 0); ImageDraw.Draw(m).rounded_rectangle((0, 0, CW - 1, CH - 1), RC, fill=255); return m

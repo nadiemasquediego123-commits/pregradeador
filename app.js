@@ -442,7 +442,7 @@ if (typeof document !== 'undefined') {
     const cantosDudosos = !(auto && auto.fino && auto.seguro) && esquinasRedondas(data, w, h, quad).redondas < 3;
     const res = analyze(base, pxFrame(frame), ref, mesa, cantosDudosos);
     c.sides[s] = { res, cantosDudosos, quality: qualityCheck(base, ref), frame, frameAuto: !!(auto && auto.fino),
-      frameSeguro: !!(auto && auto.fino && auto.seguro), confirmada: !!(auto && auto.confirmada), incoherente: !!(auto && auto.incoherente) || (s === 'front' && !(auto && auto.fino)), motivoSinMedir: auto && auto.motivo || null, frameDudosos: auto && auto.dudosos || [], mesa, metodo: auto && auto.metodo || 'aprox',
+      frameSeguro: !!(auto && auto.fino && auto.seguro), confirmada: !!(auto && auto.confirmada), incoherente: !!(auto && auto.incoherente) || (s === 'front' && !(auto && auto.fino)), motivoSinMedir: auto && auto.motivo || null, frameDudosos: auto && auto.dudosos || [], mesa, metodo: auto && auto.metodo || 'aprox', aprox: auto && auto.aprox || 0,
       dibujo: auto && auto.dibujo ? { dx: +auto.dibujo.dx.toFixed(2), dy: +auto.dibujo.dy.toFixed(2), sx: auto.dibujo.sx, sy: auto.dibujo.sy, score: +auto.dibujo.score.toFixed(3) } : null,
       marks: zoomMarcas(defectMap(base, res, pxFrame(frame), ref, mesa), base, s === 'front' && !ref), thumb: miniatura(base) };
     baseMem[c.id + ':' + s] = base;
@@ -524,7 +524,7 @@ if (typeof document !== 'undefined') {
     // solo se usa cuando hace falta (arte completo, borde que se confunde con el dibujo, foto dudosa).
     // Se mide desde dos puntos de partida distintos: si las dos medidas no coinciden, el borde de esta
     // carta engaña al método general (bordes con textura, holo, arte completo) y no se usa.
-    let gen = null, lado = null, cantoDudoso = false;
+    let gen = null, lado = null, cantoDudoso = false, genArranques = false;
     if (s === 'front') {
       const g0 = detectFrame(base), ms = [], todas = [];
       for (const [guess, tol] of [[g0, 2], [FRAME_FALLBACK, 3.5]]) {
@@ -540,6 +540,7 @@ if (typeof document !== 'undefined') {
       // suma izquierda+derecha debe ser igual a arriba+abajo. Si no, se midió mal (brillos holo, texto).
       const coherente = m => m.coherente !== false && Math.abs((m.frame.iL + m.frame.iR) * 0.63 - (m.frame.iT + m.frame.iB) * 0.88) <= 0.6;
       const estable = ms.length === 2 && difCentrado(ms[0].frame, ms[1].frame) <= 1 && coherente(ms[0]);
+      genArranques = estable && !cantoDudoso;
       const estable2 = estable && !cantoDudoso;
       // sin medida segura NO se da número: "No pude medir bien" (mejor eso que un centrado que no es)
       if (ms.length) gen = { frame: ms[0].frame, fino: true, seguro: estable2, dudosos: estable2 ? [] : ['centrado'], pts: ms[0].pts, metodo: 'general', estable: estable2, incoherente: !estable2 };
@@ -571,6 +572,12 @@ if (typeof document !== 'undefined') {
         if (lado) { if (firme(lado.pts)) return lado; lado = null; }
       }
     }
+    const promedioCon = (frame, pts, cuadra) => {
+      const g0 = gen && gen.frame && genArranques ? gen : null;
+      if (!g0 || !cuadra || difCentrado(g0.frame, frame) > 3) return null;
+      const fr = {}; for (const kk in frame) fr[kk] = +((frame[kk] + g0.frame[kk]) / 2).toFixed(2);
+      return { frame: fr, fino: true, seguro: true, dudosos: [], pts: g0.pts || pts, metodo: 'promedio', incoherente: false, aprox: +(difCentrado(g0.frame, frame) / 2).toFixed(1) };
+    };
     if (ro && ro.frameFino && ro.base) {
       // 1) calcar el dibujo oficial por zonas (corrige recortes torcidos o comidos) y buscar el canto
       const reg = artRegister(base, ro.base, data, sw, sh, quad);
@@ -590,6 +597,12 @@ if (typeof document !== 'undefined') {
           if (lado && difCentrado(lado.frame, frame) <= 1.5) return { ...lado, confirmada: true };
           // el calco no cuadra con la regla del borde, pero el lado entero sí es seguro: vale el lado entero
           if (lado && !cuadra) return lado;
+          // v50 (comparativo con otras apps): la medida general (estable en sus dos arranques) y el calco
+          // oficial no coinciden al ±1,5 pero sí al ±3: las dos miden la misma carta con 1–2 puntos de
+          // diferencia. Antes no se daba número (6 de 12 cartas limpias del set quedaban "sin medir", y las
+          // otras apps siempre dan uno). Ahora se da el PROMEDIO marcado como aproximado (±la mitad de la
+          // diferencia): en el set el promedio quedó a ≤1 punto de la verdad en las 6.
+          const pr = promedioCon(frame, pts, cuadra); if (pr) return pr;
           // el calco SOLO (sin una medida directa que lo confirme) no da número: en el banco acertó 1 vez y
           // se pasó 1–1,6 puntos otras 2; si choca con una medida directa, alguna de las dos se equivoca.
           const vale = false;
@@ -649,6 +662,7 @@ if (typeof document !== 'undefined') {
             frame[a] = +(imp[a] + d).toFixed(2); frame[b] = +(imp[b] - d).toFixed(2);
           }
           const vale2 = false;   // igual que el calco: solo no basta
+          const pr = promedioCon(frame, q2, Math.abs((frame.iL + frame.iR) * 0.63 - (frame.iT + frame.iB) * 0.88) <= 0.6); if (pr) return pr;
           return { frame, fino: true, seguro: vale2, dudosos: [], pts: q2, dibujo: fit, metodo: 'oficial', incoherente: !vale2 };
         }
       }
@@ -760,6 +774,7 @@ if (typeof document !== 'undefined') {
     else if (ent && ent.incoherente && side === 'front' && ent.motivoSinMedir === 'chica') $('centTxt').innerHTML = `⚠️ <strong>La carta salió muy chica en la foto</strong>, así que no te doy el centrado: cada franja del borde mide tan pocos puntos de la foto que un error mínimo ya cambia el resultado. Repite la foto <strong>más cerca</strong>: que la carta ocupe unos dos tercios de la foto (con un poco de fondo alrededor).`;
     else if (ent && ent.incoherente && side === 'front') $('centTxt').innerHTML = `⚠️ <strong>No pude medir bien el centrado en esta foto</strong>, así que no te doy un número que no sea el real. Pasa cuando el canto de la carta casi no se distingue del fondo o el borde tiene brillos que se confunden. ${c.ident ? 'Revisa que la versión elegida sea la exacta, o repite' : 'Elige la carta exacta arriba, o repite'} la foto sin funda, sobre algo liso de un color distinto al borde de la carta (oscuro si el borde es claro).`;
     else if (ent) $('centTxt').innerHTML = `Centrado: izquierda-derecha <strong>${ratio(ent.res.lr)}</strong> · arriba-abajo <strong>${ratio(ent.res.tb)}</strong>`
+      + (ent.aprox ? `<br><small>≈ aproximado (±${String(ent.aprox).replace('.', ',')} puntos): mis dos formas de medir dieron números un poco distintos y te doy el promedio. Si está justo en el límite de una nota, mídelo a mano.</small>` : '')
       + `<span class="leyenda"><span class="ley canto"></span>canto de la carta <span class="ley fin"></span>fin del borde · comparo lo ancho del borde (amarillo) en cada lado</span>`;
   }
 
@@ -942,7 +957,7 @@ if (typeof document !== 'undefined') {
     const base = new Uint8ClampedArray(warpImage(foto.data, foto.w, foto.h, nuevos));
     baseMem[c.id + ':' + s] = base;
     const ref = refBaseFor(c, s, base);
-    Object.assign(ent, { frame, cantosDudosos: false, res: analyze(base, pxFrame(frame), ref, ent.mesa), quality: qualityCheck(base, ref), incoherente: false, motivoSinMedir: null,
+    Object.assign(ent, { frame, cantosDudosos: false, res: analyze(base, pxFrame(frame), ref, ent.mesa), quality: qualityCheck(base, ref), incoherente: false, motivoSinMedir: null, aprox: 0,
       metodo: 'manual', manual: true, frameAuto: false, frameSeguro: true, confirmada: false, frameDudosos: [], thumb: miniatura(base) });
     ent.marks = zoomMarcas(defectMap(base, ent.res, pxFrame(frame), ref, ent.mesa), base, s === 'front' && !ref);
     if (s === side && fzCard === c.id && fzSide === s) { pts = nuevos.map(p => [p[0], p[1]]); if (!$('modoRevision').hidden) showFrozen(); }
@@ -2337,6 +2352,7 @@ if (typeof document !== 'undefined') {
     if (!sa.defectos.length) return `<div class="supAuto ok"><p><b>No vi rayones ni manchas</b> comparando con la imagen oficial.</p>${nota}</div>`;
     const dondeVer = d => d.nivel === 'visible' ? 'se ve a simple vista' : d.tipo === 'rayón' ? 'sutil: se ve mejor en “Relieve”' : d.claro ? 'sutil: se ve mejor en “Negativo”' : 'sutil: se ve mejor en “Relieve”';
     return `<div class="supAuto mal"><p><b>Vi ${sa.defectos.length === 1 ? '1 detalle' : sa.defectos.length + ' detalles'}</b> que la imagen oficial no tiene (marcados en la carta):</p>
+      <p class="tiny">Ojo: con una foto a veces confundo letras chicas, la trama de impresión o un brillo con un detalle. Por eso, sin confirmar, solo le quito el 10. Míralo tú con la linterna del teléfono de lado: si lo ves, márcalo abajo en tu revisión y ahí sí baja la nota.</p>
       <ol class="supLista">${sa.defectos.map(d => `<li class="${d.nivel}"><b>${d.tipo === 'rayón' ? 'Rayón' : d.tipo === 'mancha' ? 'Mancha o marca oscura' : 'Marca clara o rozadura'}</b> de ~${String(d.mm).replace('.', ',')} mm · ${dondeVer(d)}</li>`).join('')}</ol>${nota}</div>`;
   }
   function topeAuto(c) {
@@ -2351,9 +2367,11 @@ if (typeof document !== 'undefined') {
     const sa = c.supAuto;
     if (sa && sa.concluyente && sa.defectos.length && a.sup == null) {
       const vis = sa.defectos.filter(d => d.nivel === 'visible').length, sut = sa.defectos.length - vis;
-      if (vis >= 3) { psa = Math.min(psa, 7); bgs = Math.min(bgs, 7.5); }
-      else if (vis) { psa = Math.min(psa, 8); bgs = Math.min(bgs, 8); }
-      else { psa = Math.min(psa, 9); bgs = Math.min(bgs, 9); }
+      // v50 (comparativo con 12 cartas de verdad conocida): la revisión automática marcó detalles en 8 cartas
+      // de superficie LIMPIA y las bajaba a PSA 7–8, tanto como a las que sí tenían un rayón o una mancha.
+      // Como la foto sola no distingue unos de otros, lo que ve la app sin confirmar deja la nota en 9 como
+      // mucho (no en 10) y pide revisarlo con la linterna; si Diego marca el rayón o la mancha, ahí sí baja.
+      psa = Math.min(psa, 9); bgs = Math.min(bgs, 9);
       raz.push(`la revisión automática vio ${[vis ? `${vis} ${vis === 1 ? 'detalle visible' : 'detalles visibles'}` : '', sut ? `${sut} ${sut === 1 ? 'detalle sutil' : 'detalles sutiles'}` : ''].filter(Boolean).join(' y ')} en la superficie`);
     }
     const s = a.sup;

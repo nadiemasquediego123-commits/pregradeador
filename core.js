@@ -3400,6 +3400,7 @@ function superficieAuto(base, ref) {
   const [ga, gb] = ajuste(P, Qa), gc = [0, 1, 2].map(c => ajuste(Pc[c], Qc[c]));
   const gAt = (A, x, y) => { const u = Math.max(0, Math.min(gw - 1.001, x / G - 0.5)), v = Math.max(0, Math.min(gh - 1.001, y / G - 0.5)), u0 = u | 0, v0 = v | 0, fu = u - u0, fv = v - v0; const g = (a, b) => A[Math.min(gh - 1, b) * gw + Math.min(gw - 1, a)]; return (g(u0, v0) * (1 - fu) + g(u0 + 1, v0) * fu) * (1 - fv) + (g(u0, v0 + 1) * (1 - fu) + g(u0 + 1, v0 + 1) * fu) * fv; };
   // 4) diferencia tolerante a 1 px de calco: lo más parecido entre la oficial y sus 8 vecinas
+  const QaVar = [caja(Qa, 1)];
   const M = Math.round(W * 0.035), MY = Math.round(H * 0.03);
   const E = new Float32Array(N), valido = new Uint8Array(N), grad = new Float32Array(N);
   let refl = 0, tot = 0;
@@ -3407,9 +3408,14 @@ function superficieAuto(base, ref) {
     const i = y * W + x, a = gAt(ga, x, y), b = gAt(gb, x, y), p = P[i];
     tot++;
     const sat = Math.max(base[i * 4], base[i * 4 + 1], base[i * 4 + 2]) >= 246;
-    if (sat) { refl++; continue; }
+    // un blanco quemado solo es reflejo si la carta impresa ahí NO es blanca (agua, nubes, arte claro):
+    // si la oficial también es casi blanca, es el dibujo, no la luz (Gyarados y Pikachu se rendían por esto)
+    if (sat) { if (Qa[i] < 215) refl++; continue; }
     let e = 1e9, bj = 0;
     for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) { const v = p - (a * Qa[i + j * W + k] + b); if (Math.abs(v) < Math.abs(e)) { e = v; bj = j * W + k; } }
+    // la nitidez de la foto cambia por zonas (enfoque, movimiento): también vale la oficial un poco más
+    // borrosa AHÍ (un defecto real no se explica con eso)
+    for (const Qv of QaVar) { const v = p - (a * Qv[i] + b); if (Math.abs(v) < Math.abs(e)) { e = v; bj = 0; } }
     // color: lo que cambia cada canal además del brillo (con la misma vecina que mejor calzó)
     let cm = 1e9;
     for (const dj of [bj, 0]) {
