@@ -2165,7 +2165,7 @@ if (typeof document !== 'undefined') {
           ? [op.bgs10 ? 'Mándala a PSA; en Beckett también tiene opción de 10, pero es más arriesgado.' : 'Mándala a PSA: en Beckett el 10 pide 50/50 y no llega.', 'Antes de mandarla, revisa la superficie con luz de lado y lupa: rayones finos o líneas de impresión no salen en la foto y bajan el 10.', 'Mándala en funda nueva y toploader o card saver, sin cinta.']
           : [...op.razones, 'Si crees que la foto salió mal (reflejo, funda, luz), repítela antes de decidir.'] };
     }
-    const t = { enviar: 'ok', dudosa: 'mid', no: 'bad', falta: 'mid', limite: 'mid' }[rec.estado];
+    let t = { enviar: 'ok', dudosa: 'mid', no: 'bad', falta: 'mid', limite: 'mid' }[rec.estado];
     const defs = [];
     ['front', 'back'].forEach(kk => { const s = c.sides[kk]; if (s) defects(s.res).forEach(x => defs.push({ lado: kk === 'front' ? 'Frente' : 'Dorso', ...x })); });
 
@@ -2178,13 +2178,25 @@ if (typeof document !== 'undefined') {
     const notaDe = g => g.techo === null ? 'menos de 9' : (g.etiqueta || String(g.techo));
     const medidaMala = c.sides.front.incoherente && !rev.combinado;
     // NOTA PRECISA (la más probable, buena o mala) en PSA y Beckett, con lo que la limita
-    let np = !medidaMala && !sinCarta && !reconociendo ? notaPrecisa(sidesUsar) : null;
-    // lo que marcaste tú en esquinas y superficie pone tope (la foto no ve todo)
+    // lo que marcaste tú (y lo que vio la revisión automática) entra en la subnota de ESA parte: la nota
+    // final sale de las mismas 4 partes que se muestran, nunca de un tope aparte (v51)
     const tAuto = topeAuto(c);
-    if (np && tAuto && tAuto.psa < np.psa) np = { ...np, psa: tAuto.psa, psaAlt: null, razonesPSA: [...np.razonesPSA, 'por la revisión: ' + tAuto.razones.join('; ')] };
-    if (np && tAuto) { const bn = parseFloat(String(np.bgsEtiqueta).replace(',', '.')); if (!isNaN(bn) && tAuto.bgs < bn) np = { ...np, bgsEtiqueta: String(tAuto.bgs).replace('.', ','), razonesBGS: [...np.razonesBGS, 'por la revisión: ' + tAuto.razones.join('; ')] }; }
+    const np = !medidaMala && !sinCarta && !reconociendo ? notaPrecisa(sidesUsar, tAuto ? tAuto.partes : {}, supLimpiaDe(c)) : null;
+    // la opinión "¿la mando buscando el 10?" no puede decir que sí si la nota más probable no es 10
+    if (op && np && np.psa < 10 && op.psa10) {
+      const lim = np.desglose.filter(d => d.psa === np.psa && d.psa < 10)[0] || np.desglose.find(d => d.psa < 10);
+      op.psa10 = false; op.bgs10 = false; op.decision = 'no'; op.puntaje = Math.min(op.puntaje, np.psa >= 9 ? 4 : 2);
+      op.titulo = np.psa >= 9 ? 'No la mandaría buscando el 10' : 'No la mandaría';
+      op.psaTxt = `No: ${lim ? lim.parte.toLowerCase() + ' — ' + lim.por : 'no llega'}.`;
+      op.bgsTxt = 'No: si no llega al 10 de PSA, tampoco al de Beckett.';
+      if (!sinDorsoAun) rec = { estado: 'no', titulo: op.titulo, pasos: [op.psaTxt] };
+    }
+    t = { enviar: 'ok', dudosa: 'mid', no: 'bad', falta: 'mid', limite: 'mid' }[rec.estado];
+    const n1 = v => String(v).replace('.', ',');
     const notaLinea = np ? `<p>Nota más probable${sinDorsoAun ? ' <span class="soft">(si el dorso sale bien centrado)</span>' : ''}: <strong>PSA ${np.psa}${np.psaAlt != null ? ` (podría ser ${np.psaAlt})` : ''} · Beckett ${esc(np.bgsEtiqueta)}</strong></p>
-        <ul class="avisos">${[...np.razonesPSA.map(x => 'PSA: ' + x), ...np.razonesBGS.map(x => 'Beckett: ' + x)].map(x => `<li>${esc(x)}</li>`).join('')}</ul>`
+        <table class="desglose"><tr><th>Parte</th><th>PSA</th><th>Beckett</th><th>Por qué</th></tr>${np.desglose.map(d => `<tr class="${d.psa === np.psa && d.psa < 10 ? 'manda' : ''}"><td><b>${d.parte}</b></td><td>${d.psa}</td><td>${n1(d.bgs)}</td><td>${esc(d.por)}</td></tr>`).join('')}</table>
+        <p class="tiny"><b>Cómo sale la nota:</b> PSA pone la nota de la PEOR parte (marcada en la tabla)${np.razonesPSA.some(x => /más de un defecto/.test(x)) ? ' y, si hay dos defectos menores, baja un punto más' : ''}. Beckett promedia sus 4 subnotas y no deja que la final pase en más de medio punto a la más baja.</p>
+        <ul class="avisos">${[...np.razonesPSA.filter(x => !/^Lo que la deja/.test(x)).map(x => 'PSA: ' + x), ...np.razonesBGS.filter(x => !/^Subnotas:/.test(x)).map(x => 'Beckett: ' + x)].map(x => `<li>${esc(x)}</li>`).join('')}</ul>`
       : sinDorsoAun
       ? `<p>Si el dorso sale bien centrado: <strong>PSA ${esc(notaDe(p))} · BGS ${esc(notaDe(b))} · CGC ${esc(notaDe(k))}</strong>. <span class="soft">Súbelo para la nota final.</span></p>`
       : `<p>Nota que espero: <strong>PSA ${esc(notaDe(p))} · BGS ${esc(notaDe(b))} · CGC ${esc(notaDe(k))}</strong> <span class="soft">(general ${ap.nota.toFixed(1)}, entre ${ap.rango[0].toFixed(1)} y ${ap.rango[1].toFixed(1)})</span></p>`;
@@ -2220,6 +2232,7 @@ if (typeof document !== 'undefined') {
             ${notaLinea}
             ${rev.combinado ? `<p class="tiny">✓ Medida con tus ${rev.n} fotos de esta carta (promedio): más fotos, más segura.</p>` : ''}
             ${rec.estado === 'limite' ? `<p>Lo que decide entre 10 y 9: <strong>el centrado del frente</strong>.</p>` : centF > 55 || (centD != null && centD > 75) ? `<p>Lo que la deja sin 10: <strong>el centrado${centF > 55 ? ' del frente' : ' del dorso'}</strong>.</p>`
+              : np ? (np.psa < 10 ? `<p>Lo que la deja en PSA ${np.psa}: <strong>${np.desglose.filter(d => d.psa === Math.min(...np.desglose.map(x => x.psa))).map(d => d.parte.toLowerCase()).join(' y ')}</strong>.</p>` : '<p>No vi nada que le baje la nota en PSA.</p>')
               : peor && peor[1] < 9.95 ? `<p>Lo que más le baja la nota: <strong>${nomParte[peor[0]] || peor[0]} (${peor[1].toFixed(1)})</strong>.</p>` : '<p>No vi nada que le baje la nota.</p>'}
             ${avisos.length ? `<ul class="avisos">${avisos.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
             <p class="tiny">Es lo que se ve en tus fotos. Los rayones finos de la superficie no salen en foto: revísala con luz de lado antes de mandarla.</p>
@@ -2356,30 +2369,34 @@ if (typeof document !== 'undefined') {
       <ol class="supLista">${sa.defectos.map(d => `<li class="${d.nivel}"><b>${d.tipo === 'rayón' ? 'Rayón' : d.tipo === 'mancha' ? 'Mancha o marca oscura' : 'Marca clara o rozadura'}</b> de ~${String(d.mm).replace('.', ',')} mm · ${dondeVer(d)}</li>`).join('')}</ol>${nota}</div>`;
   }
   function topeAuto(c) {
-    const a = c.autoeval || {}, esq = Object.values(a.esq || {}), raz = [];
-    let psa = 10, bgs = 10;
+    // v51: cada tope va a SU parte (esquinas o superficie), para que la nota final y las subnotas cuadren
+    const a = c.autoeval || {}, esq = Object.values(a.esq || {}), raz = [], partes = {};
+    const pon = (k, psa, bgs, por) => { const t = partes[k]; if (!t || psa < t.psa) partes[k] = { psa, bgs: Math.min(bgs, t ? t.bgs : 10), por }; raz.push(por); };
     const claro = esq.filter(v => v === 2).length, algo = esq.filter(v => v === 1).length;
-    if (claro >= 2) { psa = Math.min(psa, 7); bgs = Math.min(bgs, 7.5); raz.push(`marcaste blanco claro en ${claro} esquinas`); }
-    else if (claro === 1) { psa = Math.min(psa, 8); bgs = Math.min(bgs, 8); raz.push('marcaste blanco claro en una esquina'); }
-    else if (algo >= 3) { psa = Math.min(psa, 8); bgs = Math.min(bgs, 8.5); raz.push(`marcaste algo de blanco en ${algo} esquinas`); }
-    else if (algo) { psa = Math.min(psa, 9); bgs = Math.min(bgs, 9); raz.push(`marcaste algo de blanco en ${algo === 1 ? 'una esquina' : algo + ' esquinas'}`); }
+    if (claro >= 2) pon('esquinas', 7, 7.5, `marcaste blanco claro en ${claro} esquinas`);
+    else if (claro === 1) pon('esquinas', 8, 8, 'marcaste blanco claro en una esquina');
+    else if (algo >= 3) pon('esquinas', 8, 8.5, `marcaste algo de blanco en ${algo} esquinas`);
+    else if (algo) pon('esquinas', 9, 9, `marcaste algo de blanco en ${algo === 1 ? 'una esquina' : algo + ' esquinas'}`);
     // lo que vio la revisión automática de la superficie (comparada con la imagen oficial)
     const sa = c.supAuto;
     if (sa && sa.concluyente && sa.defectos.length && a.sup == null) {
       const vis = sa.defectos.filter(d => d.nivel === 'visible').length, sut = sa.defectos.length - vis;
       // v50 (comparativo con 12 cartas de verdad conocida): la revisión automática marcó detalles en 8 cartas
-      // de superficie LIMPIA y las bajaba a PSA 7–8, tanto como a las que sí tenían un rayón o una mancha.
-      // Como la foto sola no distingue unos de otros, lo que ve la app sin confirmar deja la nota en 9 como
-      // mucho (no en 10) y pide revisarlo con la linterna; si Diego marca el rayón o la mancha, ahí sí baja.
-      psa = Math.min(psa, 9); bgs = Math.min(bgs, 9);
-      raz.push(`la revisión automática vio ${[vis ? `${vis} ${vis === 1 ? 'detalle visible' : 'detalles visibles'}` : '', sut ? `${sut} ${sut === 1 ? 'detalle sutil' : 'detalles sutiles'}` : ''].filter(Boolean).join(' y ')} en la superficie`);
+      // de superficie LIMPIA. Como la foto sola no distingue un rayón real de letras chicas mal calzadas, lo
+      // que ve sin confirmar deja la superficie en 9 (no 10) y pide revisarlo con la linterna; si Diego marca
+      // el rayón o la mancha, ahí baja más.
+      pon('superficie', 9, 9, `la revisión automática vio ${[vis ? `${vis} ${vis === 1 ? 'posible detalle' : 'posibles detalles'}` : '', sut ? `${sut} ${sut === 1 ? 'detalle sutil' : 'detalles sutiles'}` : ''].filter(Boolean).join(' y ')}: confírmalo con la linterna`);
     }
     const s = a.sup;
-    if (s === 1) { psa = Math.min(psa, 9); bgs = Math.min(bgs, 9); raz.push('marcaste rozaduras leves en la superficie'); }
-    if (s === 2) { psa = Math.min(psa, 8); bgs = Math.min(bgs, 8); raz.push('marcaste arañazos visibles'); }
-    if (s === 3) { psa = Math.min(psa, 6); bgs = Math.min(bgs, 7); raz.push('marcaste arañazos claros'); }
-    return raz.length ? { psa, bgs, razones: raz } : null;
+    if (s === 1) pon('superficie', 9, 9, 'marcaste rozaduras leves en la superficie');
+    if (s === 2) pon('superficie', 8, 8, 'marcaste arañazos visibles');
+    if (s === 3) pon('superficie', 6, 7, 'marcaste arañazos claros');
+    if (!raz.length) return null;
+    const vs = Object.values(partes);
+    return { psa: Math.min(...vs.map(t => t.psa)), bgs: Math.min(...vs.map(t => t.bgs)), razones: raz, partes };
   }
+  // superficie confirmada limpia: la revisión automática la comparó entera sin ver nada, o Diego marcó "Impecable"
+  const supLimpiaDe = c => { const a = c.autoeval || {}; return a.sup === 0 || !!(a.sup == null && c.supAuto && c.supAuto.concluyente && !c.supAuto.defectos.length); };
   function cajaAutoeval(c) {
     const a = c.autoeval || {}, lados = ['front', 'back'].filter(s => baseMem[c.id + ':' + s]);
     if (!lados.length) return '';
@@ -2469,6 +2486,7 @@ if (typeof document !== 'undefined') {
     if (a.sup != null) L.push('Superficie (revisión propia): ' + SUP_OP[a.sup].toLowerCase());
     if (t) L.push(`Tope por la revisión propia: PSA ${t.psa} · Beckett ${t.bgs}`);
     if (np) L.push('', `Nota más probable: PSA ${np.psa} · Beckett ${np.bgsEtiqueta}`);
+    if (np && np.desglose) { L.push('Desglose (PSA pone la nota de la peor parte):'); np.desglose.forEach(d => L.push(`  ${d.parte}: PSA ${d.psa} · Beckett ${String(d.bgs).replace('.', ',')} — ${d.por}`)); }
     L.push('', 'Estimación desde fotos; criterios no oficiales.');
     return L.join('\n');
   }
@@ -2483,9 +2501,10 @@ if (typeof document !== 'undefined') {
       const S = limpiarDorso(c.sides);
       const ap = conTechoPSA(approxScore(S), S.back ? gradePSA(S) : null);
       const rec = recomendacion(gradePSA(S), gradeBGS(S), gradeCGC(S));
-      const npL = !c.sides.front.incoherente ? notaPrecisa(S) : null;
-      // el mismo tope que en el resultado (esquinas/superficie revisadas)
-      const tL = topeAuto(c), psaL = npL ? (tL ? Math.min(npL.psa, tL.psa) : npL.psa) : null, notaL = tL ? Math.min(ap.nota, tL.psa + 0.4) : ap.nota;
+      // v51: EXACTAMENTE la misma nota que en el resultado (mismas fotos combinadas, mismos topes por parte)
+      const revL = revisiones(c), SL = limpiarDorso(revL.combinado ? revL.sides : c.sides), tL = topeAuto(c);
+      const npL = !(c.sides.front.incoherente && !revL.combinado) ? notaPrecisa(SL, tL ? tL.partes : {}, supLimpiaDe(c)) : null;
+      const psaL = npL ? npL.psa : null, notaL = tL ? Math.min(ap.nota, tL.psa + 0.4) : ap.nota;
       right = npL ? `<div class="score" style="color:${toneColor(tone(psaL))}">PSA ${psaL}</div>` : `<div class="score" style="color:${toneColor(tone(notaL))}">${notaL.toFixed(1)}</div>`;
       sub = rec.titulo;
       // igual que en el resultado: frente a ±1 punto de 55/45 es "en el límite"
@@ -2495,6 +2514,7 @@ if (typeof document !== 'undefined') {
       const mk = ['front', 'back'].flatMap(kk => (c.sides[kk] && c.sides[kk].marks) || []).filter(x => !/Centrado|Aviso/.test(x.tipo || ''));
       const op = S.back && !c.sides.front.incoherente ? opinionSincera(S, mk.filter(x => x.sev === 'bad').length, mk.filter(x => x.sev !== 'bad').length) : null;
       if (c.sides.front.incoherente) sub = 'Centrado sin medir';
+      else if (op && npL && npL.psa < 10 && op.psa10) sub = `❌ ${npL.psa >= 9 ? 'No la mandaría buscando el 10' : 'No la mandaría'}`;
       else if (op) sub = `${op.decision === 'si' ? '✅' : '❌'} ${op.titulo} · ${op.puntaje}/10`;
     }
     const del = conBorrar ? `<button class="ghost star" data-col="${c.id}" aria-label="${c.col ? 'Quitar de mi colección' : 'Añadir a mi colección'}">${c.col ? '⭐' : '☆'}</button><button class="ghost" data-del="${c.id}" aria-label="Borrar">🗑</button>` : '';

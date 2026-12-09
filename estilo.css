@@ -447,3 +447,10 @@ button.danger:disabled { opacity: .45; }
 .supLista li { margin: 3px 0; }
 .supLista li.visible b { color: #c62828; }
 .supLista li.sutil b { color: #e65100; }
+
+/* v51: desglose de la nota (cada parte con su PSA, su subnota Beckett y el porqué) */
+table.desglose { margin: 8px 0 6px; font-size: 13.5px; }
+table.desglose th, table.desglose td { padding: 6px 6px; border-bottom: 1px solid rgba(0,0,0,.08); text-align: left; vertical-align: top; }
+table.desglose td:nth-child(2), table.desglose td:nth-child(3), table.desglose th:nth-child(2), table.desglose th:nth-child(3) { text-align: center; white-space: nowrap; }
+table.desglose tr.manda td { background: #fff1e6; }
+table.desglose tr.manda td:nth-child(2) { color: #c62828; font-weight: 700; }

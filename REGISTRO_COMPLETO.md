@@ -769,3 +769,17 @@ Pedido: comparar nuestro pre-gradeador con los otros (apps y webs con IA), con L
 - **Resultado en el set (PSA dentro del rango correcto)**: 8 de 11 con nota (antes 6 de 11) y la 85/15 con estimación 3,0 (verdad 3–4). Fallan: A limpia → 9 (detalle falso), G con rayón → 10 (la superficie no concluye), H con mancha → 9 (la ve, pero sin confirmar solo quita el 10).
 - **Regresiones**: precisión frente 214/312, dorso 60/78, 0 errores > 0,5; general 47/60, 0 mal mostrados; difícil 58/70, 0 errores > 1; luz 85 centrados mostrados, 0 errores > 0,5, 7 recortes malos, 8 con marcas inventadas (igual que v49); superficie 42 de 58 vistos, 0 inventados en limpias concluyentes. Pruebas Deno: todas bien.
 - Pendiente: la superficie automática sigue siendo lo más débil (no distingue un rayón real de letras chicas mal calzadas); la esquina con blanqueado leve (D) no se vio.
+
+## 45. v51 — La nota y las subnotas siempre cuadran (desglose por parte)
+
+**Problema (Diego):** la app decía «PSA 7» y abajo las subnotas salían todas en 9–10. La causa: lo que marcaba él en «Revísala tú» (esquinas, superficie) y lo que veía la revisión automática de la superficie se aplicaban como un tope APARTE, después de calcular la nota, sin tocar las subnotas. Además había frases vagas («la foto no puede confirmar un 10»).
+
+**Cambios:**
+- `topeAuto` ahora devuelve el tope **por parte** (`partes.esquinas`, `partes.superficie`) con su motivo.
+- `notaPrecisa(sides, topes, supLimpia)` mete esos topes **dentro de la subnota de esa parte** (PSA y Beckett). La nota final sale siempre de las mismas 4 partes que se muestran: PSA = la peor parte (y la regla de un solo defecto menor para el 9); Beckett = promedio con el tope de medio punto sobre la más baja.
+- Nuevo `desglose`: tabla Centrado / Esquinas / Bordes / Superficie con PSA, Beckett y el porqué de cada una; la parte que manda va marcada. También va en el informe copiado.
+- Superficie revisada limpia (automática concluyente sin defectos o marcada «Impecable») → subnota 10, en vez de 9,5 fijo.
+- La opinión «¿la mando buscando el 10?» ya no puede decir «sí» si la nota más probable no es 10.
+- La lista «Mis cartas» usa exactamente el mismo cálculo que el resultado.
+
+**Pruebas:** 12 cartas del set: mismas notas que v50 (8/11 en rango; L sin nota, como antes) y ahora cada una cuadra con su tabla. Deno: prueba, calif, opinion, aprox: todas pasan.

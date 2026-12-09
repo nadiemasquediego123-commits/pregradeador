@@ -3846,7 +3846,10 @@ function recomendacion(p, b, k) {
 // las mismas subnotas de la app) y el 9 admite UN solo defecto menor. Beckett: 4 subnotas en medios
 // puntos; la final es el promedio (redondeado hacia abajo a medio punto) y no puede pasar en más de
 // medio punto a la subnota más baja. La superficie limpia en la foto cuenta como "sin defecto visible".
-function notaPrecisa(sides) {
+// topes (opcional, v51): lo que vio la revisión (tuya o la automática) por parte: { esquinas|bordes|superficie:
+// { psa, bgs, por } }. Entra en la SUBNOTA de esa parte, así la nota final y las subnotas siempre cuadran.
+// supLimpia: la revisión automática comparó toda la superficie con la oficial y no vio nada → superficie 10.
+function notaPrecisa(sides, topes = {}, supLimpia = false) {
   const f = sides.front && sides.front.res, b = sides.back && sides.back.res;
   if (!f) return null;
   // estricto: el centrado con el margen de la foto en contra (ver MARGEN_F / MARGEN_B)
@@ -3855,7 +3858,8 @@ function notaPrecisa(sides) {
   const de = (t, x, resto) => (t.find(([c]) => x <= c) || [0, resto])[1];
   const subMin = k => Math.min(f.sub[k], b ? b.sub[k] : 10);
   const cPSA = Math.min(de(tablaF, cf, 2), cb === null ? 10 : de(tablaB, cb, 2));
-  const kPSA = subMin('esquinas'), ePSA = subMin('bordes'), sSub = subMin('superficie'), sPSA = sSub >= 9 ? 10 : sSub;
+  const tp = (k, campo) => topes[k] && topes[k][campo] != null ? topes[k][campo] : 10;
+  const kPSA = Math.min(subMin('esquinas'), tp('esquinas', 'psa')), ePSA = Math.min(subMin('bordes'), tp('bordes', 'psa')), sSub = subMin('superficie'), sPSA = Math.min(sSub >= 9 ? 10 : sSub, tp('superficie', 'psa'));
   let psa = Math.min(cPSA, kPSA, ePSA, sPSA);
   const menores = [kPSA, ePSA, sPSA].filter(v => v === 9).length + (cPSA === 9 ? 1 : 0);
   const razonesPSA = [];
@@ -3864,7 +3868,7 @@ function notaPrecisa(sides) {
   if (psa === 10 && !b) { psa = 9; razonesPSA.push('Sin el dorso medido no te puedo prometer un 10: como mucho 9 hasta que lo midamos.'); }
   if (psa === 10 && f.lr > 52.5 && f.tb > 52.5) { psa = 9; razonesPSA.push('Está corrida en las dos direcciones a la vez: PSA suele ser más duro, la dejo en 9.'); }
   const nombre = { c: 'el centrado', k: 'las esquinas', e: 'los bordes', s: 'la superficie' };
-  const limita = Object.entries({ c: cPSA, k: kPSA, e: ePSA, s: sPSA }).filter(([, v]) => v === Math.min(cPSA, kPSA, ePSA, sPSA) && v < 10).map(([k]) => nombre[k]);
+  const limita = Object.entries({ c: cPSA, k: kPSA, e: ePSA, s: sPSA }).filter(([, v]) => v === Math.min(cPSA, kPSA, ePSA, sPSA) && v < 10).map(([k]) => { const tk = { k: 'esquinas', e: 'bordes', s: 'superficie' }[k]; return nombre[k] + (tk && topes[tk] && topes[tk].por ? ` (${topes[tk].por})` : ''); });
   if (limita.length) razonesPSA.unshift(`Lo que la deja en ${Math.min(cPSA, kPSA, ePSA, sPSA)}: ${limita.join(' y ')}.`);
   // ¿en la raya? (la foto mide el centrado con ±1 punto)
   const corte = tablaF.find(([c]) => Math.abs(cf - c) <= 1), corteB = cb !== null ? tablaB.find(([c]) => Math.abs(cb - c) <= 1) : null;
@@ -3881,7 +3885,8 @@ function notaPrecisa(sides) {
   const bgsB = cb === null ? 9.5 : cb <= 55 ? 10 : cb <= 60 ? 9.5 : cb <= 70 ? 9 : cb <= 80 ? 8.5 : cb <= 90 ? 8 : 7;
   // descentrado en diagonal (los dos ejes): Beckett resta medio punto
   const diag = f.lr > 52.5 && f.tb > 52.5 && bgsF >= 9.5 ? 0.5 : 0;
-  const subs = { centrado: Math.min(bgsF - diag, bgsB), esquinas: medio(cont('esquinas')), bordes: medio(cont('bordes')), superficie: medio(cont('superficie')) };
+  const supBase = supLimpia && cont('superficie') >= 9 ? 10 : cont('superficie');
+  const subs = { centrado: Math.min(bgsF - diag, bgsB), esquinas: Math.min(medio(cont('esquinas')), tp('esquinas', 'bgs')), bordes: Math.min(medio(cont('bordes')), tp('bordes', 'bgs')), superficie: Math.min(medio(supBase), tp('superficie', 'bgs')) };
   const vals = Object.values(subs), baja = Math.min(...vals);
   const prom = vals.reduce((a, x) => a + x, 0) / 4;
   const bgs = Math.min(Math.floor(prom * 2) / 2, baja + 0.5);
@@ -3890,8 +3895,20 @@ function notaPrecisa(sides) {
   const razonesBGS = [`Subnotas: ${Object.entries(subs).map(([k, v]) => `${nomB[k]} ${String(v).replace('.', ',')}`).join(' · ')}.`];
   if (cb === null) razonesBGS.push('Sin el dorso medido, el centrado queda como mucho en 9,5.');
   if (diag) razonesBGS.push('Corrida en diagonal (los dos ejes): Beckett le resta medio punto al centrado.');
-  if (subs.superficie < 10) razonesBGS.push('La superficie: la foto no puede confirmar un 10 (rayones finos no se ven); con una superficie perfecta a simple vista podría subir.');
-  return { psa, psaAlt: alternativa !== psa ? alternativa : null, psaPartes: { centrado: cPSA, esquinas: kPSA, bordes: ePSA, superficie: sPSA }, razonesPSA,
+  if (subs.superficie === 9.5 && !topes.superficie) razonesBGS.push('La superficie queda en 9,5 porque con esta foto no la pude revisar entera contra la imagen oficial; si la revisas tú con la linterna y está impecable, márcalo y sube a 10.');
+  // DESGLOSE (v51): cada parte con lo que se vio, cuánto da en PSA y en Beckett, y por qué. La nota de PSA es la
+  // de la PEOR parte (así califica PSA); la de Beckett, el promedio de las 4 subnotas con la regla del medio punto.
+  // el porqué es lo que de verdad pone el número: la marca de la revisión si baja más que la foto; si no, la foto
+  const porDe = k => { const t = topes[k]; if (!t || !t.por) return null; const foto = k === 'superficie' ? (sSub >= 9 ? 10 : sSub) : subMin(k); return t.psa <= foto ? t.por : null; };
+  const txtSub = (k, v) => v >= 10 ? 'sin defectos que se vean' : v >= 9 ? 'un detalle menor' : v >= 8 ? 'desgaste leve' : v >= 7 ? 'desgaste visible' : 'desgaste claro';
+  const r1 = x => `${x.toFixed(1).replace('.', ',')}/${(100 - x).toFixed(1).replace('.', ',')}`;
+  const desglose = [
+    { parte: 'Centrado', psa: cPSA, bgs: subs.centrado, por: `frente ${r1(Math.max(f.lr, f.tb))}${b ? ` · dorso ${r1(Math.max(b.lr, b.tb))}` : ' · falta el dorso'} (PSA 10 pide hasta 55/45 de frente y 75/25 de dorso; Beckett 10, 50/50 de frente)` },
+    { parte: 'Esquinas', psa: kPSA, bgs: subs.esquinas, por: porDe('esquinas') || `medidas en la foto: ${txtSub('esquinas', Math.min(subMin('esquinas'), kPSA))}` },
+    { parte: 'Bordes', psa: ePSA, bgs: subs.bordes, por: porDe('bordes') || `medidos en la foto: ${txtSub('bordes', Math.min(subMin('bordes'), ePSA))}` },
+    { parte: 'Superficie', psa: sPSA, bgs: subs.superficie, por: (porDe('superficie') ? porDe('superficie') + (/automática/.test(porDe('superficie')) ? ' (si la ves impecable, márcalo abajo en «Revísala tú» y sube)' : '') : null) || (supLimpia ? 'revisada: limpia' : 'sin rayones ni manchas grandes a la vista; no la pude comparar entera con la oficial (márcala abajo en «Revísala tú» para confirmarla)') },
+  ];
+  return { psa, psaAlt: alternativa !== psa ? alternativa : null, psaPartes: { centrado: cPSA, esquinas: kPSA, bordes: ePSA, superficie: sPSA }, razonesPSA, desglose,
     bgs, bgsEtiqueta: etiqueta, bgsSubs: subs, razonesBGS, sinDorso: !b };
 }
 
