@@ -783,3 +783,51 @@ Pedido: comparar nuestro pre-gradeador con los otros (apps y webs con IA), con L
 - La lista «Mis cartas» usa exactamente el mismo cálculo que el resultado.
 
 **Pruebas:** 12 cartas del set: mismas notas que v50 (8/11 en rango; L sin nota, como antes) y ahora cada una cuadra con su tabla. Deno: prueba, calif, opinion, aprox: todas pasan.
+
+## 46. v52 — Mica y toploader, brillo indirecto, doradas, Mew RGB sin borde, brillo impreso contra desgaste, ícono del iPhone
+
+Pedido: que la mica o el toploader no se tomen como el canto; que el brillo indirecto no rompa el contorno; revisar las doradas; que funcionen el Mew RGB (30th, azul, rojo y verde, sin borde) y las cartas especiales; que el brillo no cuente como desgaste (ni para bien ni para mal); ícono de Pokéball en el iPhone; estudio de otras apps.
+
+**Contorno, paso final `cantoPorAnillos` / `cantoFinal` (core.js):**
+- Endereza la zona alrededor del recorte y busca, en 24 bandas por lado, todos los saltos de luz paralelos al canto: el canto de la carta, el de la mica, el del toploader y las rayas de brillo.
+- Con esos saltos arma hasta 8 líneas por lado y puntúa cada combinación de 4 que tenga forma de carta. Cuenta la fuerza del salto y si afuera hay mesa (o mesa bajo un velo de plástico).
+- Una línea con otra fuerte justo adentro (≤ 4 %) se trata como mica: queda "tapada" y pierde el premio de mesa.
+- Solo reemplaza el recorte si:
+  - gana por más de 0,8;
+  - la forma es de carta (error ≤ 3 %);
+  - no pierde esquinas redondas.
+- Así no se mete en el recuadro del dibujo de las doradas ni de las azul oscuro.
+- `autoFrame` ya no puede correr un recorte bueno hasta el filo de la mica: si el recorte nuevo puntúa peor como canto (`puntajeCanto`), vuelve al anterior sin número.
+- Cápsula: no se busca si el recorte ya tiene forma de carta (error ≤ 4 %). Antes las doradas y los Mew daban "cápsula" falsa.
+
+**Cartas sin borde (Mew RGB y arte hasta el canto):**
+- `sinBordeLiso` ve que el borde no es liso.
+- `bordeDistinto` comprueba que la franja medida como "borde" es del mismo color que el dibujo de adentro: en los Mew la diferencia es ≤ 75; en doradas y plateadas, 100–200.
+- Si es así, no hay número automático: se explica y se sugiere "✋ Frente a mano" (rectángulo de afuera en el canto, el de adentro en la línea fina del marco).
+- `marcoPorLinea` (buscar esa línea sola) quedó sin usar: erraba hasta 3 puntos.
+
+**Brillo impreso contra desgaste:**
+- En un borde con brillos impresos (glitter dorado o plateado) y sin la imagen oficial, el blanqueado de menos de 2,5 mm no cuenta en la nota; se avisa como "Puntos claros sin contar".
+- Medido con 60 desgastes pintados: el brillo impreso da manchas de 0,6–2,2 mm, y el desgaste que se ve de verdad da tramos de 3–9 mm.
+- El de 2,5 mm o más sí cuenta.
+
+**Ícono del iPhone:**
+- `apple-touch-icon` de 180×180 con URL absoluta y nombre nuevo (`iconos/apple-touch-icon-v2.png`), para que iOS no use la copia vieja de su caché.
+- También `apple-touch-icon.png` en la raíz.
+- Título "Gradeador".
+- Hay que borrar el ícono viejo de la pantalla de inicio y volver a agregarlo desde Safari.
+
+**Bancos (fotos simuladas con verdad conocida; las fotos reales quedan en `.local_test/`):**
+
+| Banco | v52 | Antes |
+|---|---|---|
+| Mica (`pruebas/banco_mica.js`, nuevo; 270 fotos: mica, penny sleeve, toploader y velos, con amarilla, doradas, plateada y Mew B/R/G) | 225 recortes bien, 69 centrados mostrados, 0 errores > 0,5 | 119 recortes bien, 1 centrado mal mostrado |
+| Total (60) | 50 con número, 0 mal mostrados | 47 con número |
+| Preciso (390) | 283 mostrados, 0 > 0,5 | 283 mostrados, 0 > 0,5 |
+| Difícil (70) | 59 recortes bien, 52 centrados, 2 > 0,5, 0 > 1 | 58 recortes bien |
+| Luz (120) | 0 centrados > 0,5; marcas inventadas 2 | 8 |
+| Blanqueado (290 defectos) | 75 % vistos, 1 inventada, 0 cartas limpias con marca | 71 % |
+| Superficie | 43/60 vistos, 0 inventados | 42/60 |
+| Bordes (540) | 233 con número (media 0,22, máx 1,18) | — |
+
+Pruebas Deno: todas pasan.

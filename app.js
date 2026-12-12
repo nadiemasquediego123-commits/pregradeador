@@ -469,10 +469,35 @@ if (typeof document !== 'undefined') {
     MARGEN_CANTO = deMica ? 2 : confirmada ? 5 : 12;
     // con las esquinas ya confirmadas, una franja de otro color pegada a un solo lado (la página de un libro,
     // el filo de algo) se quita antes de medir
+    // v52 — carta SIN BORDE liso (Mew RGB del 30 aniversario y otras con el dibujo hasta el canto): no hay
+    // borde que medir. Se probó medir la línea fina del marco (marcoPorLinea) y erraba hasta 3 puntos: no se
+    // usa. Solo vale una medida por lado entero segura o confirmada por el calco oficial; si no, sin número.
+    const sinBordeTex = s === 'front' && !!base && sinBordeLiso(base).sinBorde;
     if (confirmada && !deMica) { const q2 = quitarFranjaAjena(data, sw, sh, quad); if (q2 !== quad && esquinasRedondas(data, sw, sh, q2).redondas >= 3) { quad = q2; base = new Uint8ClampedArray(warpImage(data, sw, sh, quad)); } }
     try { r = autoFrame0(c, s, data, sw, sh, quad, base); } finally { MARGEN_CANTO = 12; }
     if (confirmada && !deMica && r && r.pts) { const q3 = quitarFranjaAjena(data, sw, sh, r.pts); if (q3 !== r.pts && esquinasRedondas(data, sw, sh, q3).redondas >= 3) { MARGEN_CANTO = 2; try { const r2 = autoFrame0(c, s, data, sw, sh, q3, new Uint8ClampedArray(warpImage(data, sw, sh, q3))); if (r2) r = r2; } finally { MARGEN_CANTO = 12; } } }
+    // v52: la medida fina pudo correr el recuadro hacia el filo de la mica o un brillo. Si el recuadro nuevo cae
+    // peor en el canto que el de entrada, se vuelve al de entrada y no se da número (el borde se midió desde
+    // un canto equivocado)
+    if (s === 'front' && r && r.pts && r.pts !== quad) {
+      const hq = (Math.hypot(quad[3][0] - quad[0][0], quad[3][1] - quad[0][1]) + Math.hypot(quad[2][0] - quad[1][0], quad[2][1] - quad[1][1])) / 2;
+      const mov = Math.max(...r.pts.map((p, i) => Math.hypot(p[0] - quad[i][0], p[1] - quad[i][1])));
+      if (mov > 0.005 * hq) {
+        const sIn = puntajeCanto(data, sw, sh, quad), sOut = puntajeCanto(data, sw, sh, r.pts);
+        if (sIn > sOut + 0.5) r = { ...r, pts: quad, seguro: false, dudosos: ['centrado'], incoherente: true, motivo: r.motivo || null };
+      }
+    }
     if (!r || r.incoherente) return r;
+    // sin borde liso y sin la línea del marco: solo vale si el calco de la imagen oficial lo confirmó
+    // y además lo que se midió como borde es del mismo color que el dibujo de adentro (no hay borde de verdad;
+    // en doradas y plateadas con brillos la franja del borde sí es distinta del dibujo y se mide normal)
+    let sinBorde = false;
+    if (sinBordeTex && r.frame) {
+      const b2 = r.pts && r.pts !== quad ? new Uint8ClampedArray(warpImage(data, sw, sh, r.pts)) : base;
+      const dv = Object.values(bordeDistinto(b2, r.frame).difs).sort((a, b) => a - b);
+      sinBorde = (dv[1] + dv[2]) / 2 < 80;
+    }
+    if (sinBorde && !r.confirmada && !(r.metodo === 'lado' && r.seguro)) return { ...r, seguro: false, dudosos: ['centrado'], incoherente: true, motivo: 'sinborde' };
     // el borde impreso suma entre ~2 mm (Sun & Moon) y ~9,5 mm (era EX) por eje, según el diseño: fuera de
     // eso es que se sumó otra cosa (otra carta pegada, el filo de un toploader) o se cortó
     if (s === 'front') {
@@ -740,7 +765,7 @@ if (typeof document !== 'undefined') {
     // el frente se mide con la imagen oficial: mientras se reconoce la carta no se muestra una
     // medición provisional (era la que se veía "corrida" si se avanzaba antes de tiempo)
     const ie = identEstado[c.id];
-    const general = c.sides.front && ['general', 'lado'].includes(c.sides.front.metodo) && c.sides.front.frameSeguro;
+    const general = c.sides.front && ['general', 'lado', 'linea'].includes(c.sides.front.metodo) && c.sides.front.frameSeguro;
     if (side === 'front' && !c.ident && !general && (!ie || ie.st === 'buscando')) {
       wctx.putImageData(img, 0, 0); interiorVisto = null;
       $('centTxt').innerHTML = 'Reconociendo tu carta para medir sus franjas con su imagen oficial… 🔎';
@@ -772,6 +797,7 @@ if (typeof document !== 'undefined') {
       ? `⚠️ <strong>El dorso salió muy chico en la foto</strong>, así que no te doy su centrado. Repite la foto <strong>más cerca</strong> (la carta ocupando unos dos tercios de la foto).`
       : `⚠️ <strong>No pude medir bien el centrado del dorso</strong>, así que no lo uso para la nota (no te doy un número que no sea el real). Repite la foto del dorso sin funda, derecha y sobre algo liso de un color distinto al azul (blanco, gris o madera clara).`;
     else if (ent && ent.incoherente && side === 'front' && ent.motivoSinMedir === 'chica') $('centTxt').innerHTML = `⚠️ <strong>La carta salió muy chica en la foto</strong>, así que no te doy el centrado: cada franja del borde mide tan pocos puntos de la foto que un error mínimo ya cambia el resultado. Repite la foto <strong>más cerca</strong>: que la carta ocupe unos dos tercios de la foto (con un poco de fondo alrededor).`;
+    else if (ent && ent.incoherente && side === 'front' && ent.motivoSinMedir === 'sinborde') $('centTxt').innerHTML = `⚠️ <strong>Esta carta no tiene borde liso</strong> (el dibujo llega hasta el canto, como los Mew RGB del 30 aniversario), así que no hay franja de borde que medir y en esta foto no pude confirmar el centrado de forma segura. No te doy un número que no sea el real. Si lo quieres exacto, usa <strong>✋ Frente a mano</strong> en el resultado: pon el rectángulo de afuera en el canto y el de adentro sobre la <strong>línea fina del marco</strong> (en el Mew azul, la roja).`;
     else if (ent && ent.incoherente && side === 'front') $('centTxt').innerHTML = `⚠️ <strong>No pude medir bien el centrado en esta foto</strong>, así que no te doy un número que no sea el real. Pasa cuando el canto de la carta casi no se distingue del fondo o el borde tiene brillos que se confunden. ${c.ident ? 'Revisa que la versión elegida sea la exacta, o repite' : 'Elige la carta exacta arriba, o repite'} la foto sin funda, sobre algo liso de un color distinto al borde de la carta (oscuro si el borde es claro).`;
     else if (ent) $('centTxt').innerHTML = `Centrado: izquierda-derecha <strong>${ratio(ent.res.lr)}</strong> · arriba-abajo <strong>${ratio(ent.res.tb)}</strong>`
       + (ent.aprox ? `<br><small>≈ aproximado (±${String(ent.aprox).replace('.', ',')} puntos): mis dos formas de medir dieron números un poco distintos y te doy el promedio. Si está justo en el límite de una nota, mídelo a mano.</small>` : '')
@@ -2172,7 +2198,7 @@ if (typeof document !== 'undefined') {
     // ----- veredicto claro: ¿la mando o no? -----
     const ie = identEstado[c.id];
     // con la medida general la nota no depende de saber la carta; con la oficial, sí
-    const general = ['general', 'lado', 'manual'].includes(c.sides.front.metodo) && c.sides.front.frameSeguro;
+    const general = ['general', 'lado', 'manual', 'linea'].includes(c.sides.front.metodo) && c.sides.front.frameSeguro;
     const reconociendo = !general && !c.ident && ie && ie.st === 'buscando';
     const sinCarta = !general && !c.ident && !reconociendo;
     const notaDe = g => g.techo === null ? 'menos de 9' : (g.etiqueta || String(g.techo));
@@ -2294,7 +2320,7 @@ if (typeof document !== 'undefined') {
             <div><div class="soft">Frente</div><div class="v">${r1(Math.max(f.lr, f.tb))}</div><div class="tiny">izq-der ${r1(f.lr)} · arriba-abajo ${r1(f.tb)} · margen ±${MARGEN.toFixed(1).replace('.', ',')}<br>PSA 10 pide 55/45 o mejor</div></div>
             <div><div class="soft">Dorso</div><div class="v">${d ? r1(Math.max(d.lr, d.tb)) : '—'}</div>${d ? `<div class="tiny">izq-der ${r1(d.lr)} · arriba-abajo ${r1(d.tb)}</div>` : ''}<div class="tiny">PSA 10 pide 75/25 o mejor</div></div>
           </div>
-          <p class="tiny" style="margin-top:8px">${c.sides.front.manual ? '✋ Ajustado a mano por ti: el centrado sale de las líneas que pusiste.' : general ? (c.sides.front.metodo === 'lado' ? '📏 Medido directo en tu foto, lado por lado entero: así los brillos del borde no me engañan.' : '📏 Medido directo en tu foto: cada canto y dónde termina cada franja, igual para cualquier carta.') + (c.sides.front.confirmada ? ' Lo confirmé con una segunda medida ✓' : '') : c.sides.front.metodo === 'oficial' ? '🖼️ El borde de esta carta engaña a la medida general (textura o dibujo hasta el filo): lo medí calcando su imagen oficial, filo por filo.' : '⚠️ Medida aproximada: elige la carta arriba para confirmarla con su imagen oficial.'}</p>
+          <p class="tiny" style="margin-top:8px">${c.sides.front.manual ? '✋ Ajustado a mano por ti: el centrado sale de las líneas que pusiste.' : general ? (c.sides.front.metodo === 'linea' ? '📏 Carta sin borde liso (dibujo hasta el canto): medí la distancia del canto a la línea fina del marco impreso, en los 4 lados.' : c.sides.front.metodo === 'lado' ? '📏 Medido directo en tu foto, lado por lado entero: así los brillos del borde no me engañan.' : '📏 Medido directo en tu foto: cada canto y dónde termina cada franja, igual para cualquier carta.') + (c.sides.front.confirmada ? ' Lo confirmé con una segunda medida ✓' : '') : c.sides.front.metodo === 'oficial' ? '🖼️ El borde de esta carta engaña a la medida general (textura o dibujo hasta el filo): lo medí calcando su imagen oficial, filo por filo.' : '⚠️ Medida aproximada: elige la carta arriba para confirmarla con su imagen oficial.'}</p>
         </div>
       </div>
 
