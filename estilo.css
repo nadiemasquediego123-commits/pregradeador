@@ -454,3 +454,16 @@ table.desglose th, table.desglose td { padding: 6px 6px; border-bottom: 1px soli
 table.desglose td:nth-child(2), table.desglose td:nth-child(3), table.desglose th:nth-child(2), table.desglose th:nth-child(3) { text-align: center; white-space: nowrap; }
 table.desglose tr.manda td { background: #fff1e6; }
 table.desglose tr.manda td:nth-child(2) { color: #c62828; font-weight: 700; }
+
+/* v54: recuadro guía de la cámara (forma de carta 63×88) */
+.guide { border: 2px solid rgba(255,255,255,.35); border-radius: 4.8% / 3.4%; box-shadow: 0 0 0 9999px rgba(10,8,20,.38); transition: border-color .2s, box-shadow .2s; }
+.guide .gq { position: absolute; width: 22%; height: 16%; border: 0 solid #fff; }
+.guide .gq.tl { left: -3px; top: -3px; border-left-width: 5px; border-top-width: 5px; border-top-left-radius: 14px; }
+.guide .gq.tr { right: -3px; top: -3px; border-right-width: 5px; border-top-width: 5px; border-top-right-radius: 14px; }
+.guide .gq.br { right: -3px; bottom: -3px; border-right-width: 5px; border-bottom-width: 5px; border-bottom-right-radius: 14px; }
+.guide .gq.bl { left: -3px; bottom: -3px; border-left-width: 5px; border-bottom-width: 5px; border-bottom-left-radius: 14px; }
+.guide.cerca .gq { border-color: #fbbf24; }
+.guide.bien { border-color: rgba(34,197,94,.8); }
+.guide.bien .gq { border-color: #22c55e; }
+.guia-txt { position: absolute; left: 50%; top: -38px; transform: translateX(-50%); white-space: nowrap; background: rgba(10,8,20,.72); color: #fff; font-size: 13px; font-weight: 700; padding: 5px 11px; border-radius: 99px; }
+.tomar-foto.secundaria { background: var(--card); color: var(--brand); border: 2px solid var(--brand); box-shadow: none; font-size: 15px; padding: 10px 14px; }

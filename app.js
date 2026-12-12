@@ -181,8 +181,16 @@ if (typeof document !== 'undefined') {
     if (ent && baseMem[c.id + ':' + s]) { showReview(); return; }
     frozen = false; pts = [];
     $('modoCaptura').hidden = false; $('modoRevision').hidden = true;
-    // sin cámara en vivo: la foto la saca la cámara del teléfono (ver #fileCam)
-    $('camBox').hidden = true; stopCam(); camMsg('');
+    // v54: visor con recuadro guía (Diego: "al tomar la foto, un recuadro para la foto ideal"). Solo sirve
+    // para encuadrar: la foto que se mide es la más nítida de una ráfaga a la resolución más alta que da
+    // la cámara, y pasa por el mismo camino que una foto subida (achicada a 2000 px). Si el teléfono no deja
+    // abrir la cámara aquí, queda la cámara del teléfono (#fileCam) como antes.
+    stopCam(); camMsg('');
+    const enVivo = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && !globalThis.__sinVisor;
+    $('camBox').hidden = !enVivo; $('capture').hidden = !enVivo; $('camGuiaAyuda').hidden = !enVivo;
+    $('tomarNativa').classList.toggle('secundaria', enVivo);
+    $('tomarTxt').textContent = enVivo ? 'Usar la cámara del teléfono' : (front ? 'Tomar la foto del frente' : 'Tomar la foto del dorso');
+    if (enVivo) { $('guiaFoto').open = false; startCam(); }   // con el visor, la guía es el recuadro
   }
 
   let camAR = [3, 4], bigQ = null, mesaColor = null;   // mesaColor: color de la mesa de la última foto
@@ -199,18 +207,35 @@ if (typeof document !== 'undefined') {
     const maxH = Math.max(300, window.innerHeight * 0.62);
     const w = Math.min(avail, maxH * vw / vh);
     box.style.width = w + 'px'; box.style.height = (w * vh / vw) + 'px';
-    const p = defaultCorners(vw, vh), g = $('guia').style;
+    const p = guiaCorners(vw, vh), g = $('guia').style;
     g.left = p[0][0] / vw * 100 + '%'; g.top = p[0][1] / vh * 100 + '%';
     g.width = (p[1][0] - p[0][0]) / vw * 100 + '%'; g.height = (p[2][1] - p[1][1]) / vh * 100 + '%';
   }
   window.addEventListener('resize', () => fitCam(camAR[0], camAR[1]));
+  // Recuadro de la foto ideal: la carta ocupa ~2/3 del alto de la foto, centrada, con fondo a los 4 lados
+  // (así se ve el canto entero y la carta queda de ~1300 px de alto en la foto que se mide).
+  function guiaCorners(vw, vh) {
+    let ch = vh * 0.68, cw = ch * 63 / 88;
+    if (cw > vw * 0.74) { cw = vw * 0.74; ch = cw * 88 / 63; }
+    const x0 = (vw - cw) / 2, y0 = (vh - ch) / 2;
+    return [[x0, y0], [x0 + cw, y0], [x0 + cw, y0 + ch], [x0, y0 + ch]];
+  }
+  // ¿La carta encontrada calza con el recuadro? tamaño (área) y centro, en fracción del recuadro
+  function calceGuia(q, sw, sh) {
+    if (!q || !q.valid || !q.pts) return null;
+    const g = guiaCorners(sw, sh), ga = (g[1][0] - g[0][0]) * (g[2][1] - g[1][1]);
+    const k = quadArea(q.pts) / ga;
+    const cx = q.pts.reduce((a, p) => a + p[0], 0) / 4, cy = q.pts.reduce((a, p) => a + p[1], 0) / 4;
+    const dx = (cx - sw / 2) / (g[1][0] - g[0][0]), dy = (cy - sh / 2) / (g[2][1] - g[1][1]);
+    return { k, dx, dy };
+  }
 
   async function startCam() {
     bigQ = null;
     $('camVacia').hidden = true;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } },
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 4032 }, height: { ideal: 3024 } },
         audio: false,
       });
       vid.srcObject = stream;
@@ -218,13 +243,17 @@ if (typeof document !== 'undefined') {
       vid.hidden = false;
       fitCam(vid.videoWidth || 3, vid.videoHeight || 4);
       $('capture').disabled = false;
-      camMsg('Buscando tu carta… 👀');
+      camMsg('Pon la carta dentro del recuadro 👇');
+      $('guia').hidden = false;
       stable = 0; liveQuad = null;
       clearInterval(liveTimer); liveTimer = setInterval(liveTick, 180);
     } catch (e) {
+      // sin permiso o sin cámara aquí: queda la cámara del teléfono como botón principal
       vid.hidden = true; $('guia').hidden = true;
-      $('camVacia').hidden = false; camMsg('');
-      $('capture').disabled = true;
+      $('camBox').hidden = true; $('capture').hidden = true; $('camGuiaAyuda').hidden = true;
+      $('tomarNativa').classList.remove('secundaria');
+      $('tomarTxt').textContent = side === 'front' ? 'Tomar la foto del frente' : 'Tomar la foto del dorso';
+      camMsg(''); $('capture').disabled = true;
     }
   }
 
@@ -259,7 +288,16 @@ if (typeof document !== 'undefined') {
     if (q && q.valid && bigQ && bigQ.age < 6 && quadArea(q.pts) < quadArea(bigQ.pts) * 0.94 && quadArea(q.pts) > quadArea(bigQ.pts) * 0.6 && q.pts.every(p => insideQuad(p, bigQ.pts))) {
       q = { ...q, pts: bigQ.pts }; bigQ.age++;
     } else if (q && q.valid) bigQ = { pts: q.pts, age: 0 };
-    const adv = framingAdvice(q);
+    let adv = framingAdvice(q);
+    const cg = calceGuia(q, sm.width, sm.height), gEl = $('guia');
+    if (cg && adv.msg !== 'Pon el celular paralelo a la carta (no de lado)') {
+      if (cg.k < 0.72) adv = { ok: false, msg: 'Acércate hasta llenar el recuadro' };
+      else if (cg.k > 1.3) adv = { ok: false, msg: 'Aléjate un poco: la carta se sale del recuadro' };
+      else if (Math.abs(cg.dx) > 0.14 || Math.abs(cg.dy) > 0.12) adv = { ok: false, msg: 'Centra la carta en el recuadro' };
+      else if (adv.ok) adv = { ok: true, msg: '¡Perfecto! No te muevas…' };
+    }
+    gEl.classList.toggle('bien', adv.ok); gEl.classList.toggle('cerca', !adv.ok && !!cg);
+    $('guiaTxt').textContent = adv.ok ? '¡Así está perfecto!' : cg ? adv.msg : (side === 'front' ? 'Pon el frente dentro del recuadro' : 'Pon el dorso dentro del recuadro');
     const moved = q && liveQuad ? quadMoved(q.pts, liveQuad, sm.width, sm.height) : 1;
     liveQuad = q ? q.pts : null;
     stable = adv.ok && moved < 0.02 ? stable + 1 : (adv.ok ? 1 : 0);
@@ -267,8 +305,8 @@ if (typeof document !== 'undefined') {
     ovMeta = { sw: sm.width, sh: sm.height, ok: adv.ok, valid: !!(q && q.valid) };
     ovTarget = q && q.pts && (q.valid || q.reason) ? q.pts.map(p => [p[0], p[1]]) : null;
     if (!ovRaf) ovRaf = requestAnimationFrame(pintarOverlay);
-    $('guia').hidden = !!(q && q.valid);
-    camMsg(adv.ok ? (stable >= 2 ? 'Quieto… escaneando' : adv.msg) : adv.msg);
+    camMsg('');   // el aviso va sobre el recuadro
+    if (adv.ok && stable >= 2) $('guiaTxt').textContent = '¡Perfecto! Quieto… 📸';
     $('capture').style.setProperty('--p', Math.min(100, stable / STABLE_NEED * 100) + '%');
     if (stable >= STABLE_NEED) captureFrame(true);
   }
@@ -295,14 +333,48 @@ if (typeof document !== 'undefined') {
     ovRaf = requestAnimationFrame(pintarOverlay);
   }
 
-  function captureFrame(auto) {
-    if (!stream) return;
-    fz.width = vid.videoWidth; fz.height = vid.videoHeight;
-    fctx.drawImage(vid, 0, 0, fz.width, fz.height);
-    const hint = liveQuad ? liveQuad.map(([x, y]) => [x * fz.width / sm.width, y * fz.height / sm.height]) : null;
+  let capturando = false;
+  async function captureFrame(auto) {
+    if (!stream || capturando) return;
+    capturando = true;
+    clearInterval(liveTimer); liveTimer = null;
+    camMsg('📸 ¡Foto! Quieto un momento…');
+    const vw = vid.videoWidth, vh = vid.videoHeight;
+    const hint0 = liveQuad ? liveQuad.map(([x, y]) => [x / sm.width, y / sm.height]) : null;
+    // ráfaga de 6 cuadros: se queda el más nítido (el temblor de la mano o el enfoque desenfocan alguno)
+    const caja = hint0 ? [Math.min(...hint0.map(p => p[0])), Math.min(...hint0.map(p => p[1])), Math.max(...hint0.map(p => p[0])), Math.max(...hint0.map(p => p[1]))] : [0.2, 0.2, 0.8, 0.8];
+    const t = document.createElement('canvas'), tc = t.getContext('2d', { willReadFrequently: true });
+    t.width = 480; t.height = Math.round(480 * (caja[3] - caja[1]) * vh / ((caja[2] - caja[0]) * vw)) || 480;
+    let mejor = null;
+    for (let i = 0; i < 6; i++) {
+      if (i) await new Promise(r => setTimeout(r, 90));
+      const c = document.createElement('canvas'); c.width = vw; c.height = vh;
+      c.getContext('2d').drawImage(vid, 0, 0, vw, vh);
+      tc.drawImage(c, caja[0] * vw, caja[1] * vh, (caja[2] - caja[0]) * vw, (caja[3] - caja[1]) * vh, 0, 0, t.width, t.height);
+      const n = nitidez(tc.getImageData(0, 0, t.width, t.height).data, t.width, t.height);
+      if (!mejor || n > mejor.n) mejor = { c, n };
+    }
     stopCam();
+    capturando = false;
     $('capture').style.setProperty('--p', '0%');
+    const k = Math.min(1, 2000 / Math.max(vw, vh));
+    fz.width = Math.round(vw * k); fz.height = Math.round(vh * k);
+    fctx.imageSmoothingEnabled = true; fctx.imageSmoothingQuality = 'high';
+    fctx.drawImage(mejor.c, 0, 0, fz.width, fz.height);
+    const hint = hint0 ? hint0.map(([x, y]) => [x * fz.width, y * fz.height]) : null;
+    camMsg('Buscando la carta en tu foto… 🔎');
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));
     autoDetect(hint, true);
+  }
+  // nitidez: energía del gradiente (Laplaciano) en gris
+  function nitidez(d, w, h) {
+    let s = 0;
+    for (let y = 1; y < h - 1; y += 2) for (let x = 1; x < w - 1; x += 2) {
+      const g = i => d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11, i = (y * w + x) * 4;
+      const l = 4 * g(i) - g(i - 4) - g(i + 4) - g(i - w * 4) - g(i + w * 4);
+      s += l * l;
+    }
+    return s;
   }
 
   // Encuentra la carta en la foto (afinando bordes), la endereza y, si todo salió bien, sigue solo.
@@ -2840,7 +2912,7 @@ if (typeof document !== 'undefined') {
   // memoria y no se dispara sola al volver), la foto elegida se suelta del campo enseguida (si no,
   // elegir la misma otra vez no avisa nada) y si no se puede abrir se dice y se vuelve a la cámara.
   let eligiendoFoto = false, cargandoFoto = false;
-  const reanudarCamara = () => { };   // ya no hay cámara en vivo que reanudar
+  const reanudarCamara = () => { if ((step === 2 || step === 3) && !$('camBox').hidden && $('modoRevision').hidden && !stream) startCam(); };
   $('file').closest('#modoCaptura').querySelector('label[for="file"]').addEventListener('click', () => {
     if (cargandoFoto) return;
     eligiendoFoto = true; stopCam(); camMsg('Elige la foto de la carta 🖼️');
@@ -2905,7 +2977,9 @@ if (typeof document !== 'undefined') {
 
   $('file').onchange = cargarFoto;
   $('fileCam').onchange = cargarFoto;
-  $('fileCam').addEventListener('cancel', () => camMsg(''));
+  $('fileCam').addEventListener('cancel', () => { eligiendoFoto = false; camMsg(''); reanudarCamara(); });
+  // la cámara del teléfono: el visor se apaga mientras (memoria del iPhone, y que no saque la foto solo)
+  $('tomarNativa').addEventListener('click', () => { if (cargandoFoto) return; eligiendoFoto = true; stopCam(); });
 
   // Arranque.
   writeSliders(FRAME0);

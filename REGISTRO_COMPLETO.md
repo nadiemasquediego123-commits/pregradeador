@@ -873,3 +873,25 @@ Pruebas Deno: todas pasan.
 | Blanqueado (290) | 232 vistos, 6 marcas inventadas, 2 limpias con marca | el código v52 da lo mismo hoy (la cifra anotada antes, 217/1/0, era de otra corrida) |
 
 Pruebas Deno: todas pasan.
+
+## 48. v54 — Cámara con recuadro guía
+
+**Pedido de Diego:** "al momento de tomar la foto, un recuadro para tomar la foto ideal de la carta".
+
+**Cambio:**
+- El paso Frente/Dorso abre un visor dentro de la app con un **recuadro en forma de carta (63×88)**. Ocupa el 68 % del alto, que es la foto ideal: la carta entera con fondo a los 4 lados. Afuera se oscurece y tiene esquinas marcadas.
+- Mientras se encuadra, el recuadro avisa sobre la marcha:
+  - "Acércate hasta llenar el recuadro" (la carta ocupa menos del 72 % del área).
+  - "Aléjate un poco: la carta se sale del recuadro" (más del 130 %).
+  - "Centra la carta en el recuadro".
+  - "Pon el celular paralelo a la carta".
+  - Esquinas amarillas mientras falta, verdes cuando está bien.
+- Con la carta en verde y quieta, saca la foto sola; también hay botón.
+- La foto no es un cuadro cualquiera del video:
+  - Se pide la resolución más alta de la cámara (ideal 4032×3024).
+  - Se toma una ráfaga de 6 cuadros y se queda **el más nítido** (energía del Laplaciano sobre la zona de la carta).
+  - Luego pasa por el mismo camino que una foto subida (achicada a 2000 px). Así se evita lo que pasó en v38, cuando se medía sobre cuadros borrosos.
+- Sigue el botón "Usar la cámara del teléfono" (la cámara nativa, sin guía) y "elegir de la galería". Si la app no puede abrir la cámara (sin permiso), vuelve sola al botón de la cámara del teléfono.
+- Bandera de prueba `globalThis.__sinVisor`.
+
+**Prueba:** cámara simulada en el navegador (`getUserMedia` con un lienzo que muestra una foto real). Carta grande: "Aléjate…" con esquinas amarillas. Al achicarla al recuadro: "¡Así está perfecto!", verde, foto automática, la carta encontrada y recortada bien. Sin errores en consola.

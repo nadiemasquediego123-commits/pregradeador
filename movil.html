@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;600;700;800;900&display=swap">
-<link rel="stylesheet" href="estilo.css?v=53">
+<link rel="stylesheet" href="estilo.css?v=54">
 <title>Pre-gradeador</title>
 </head>
 <body>
@@ -122,7 +122,7 @@
       <div class="cam live" id="camBox" hidden>
         <video id="vid" autoplay playsinline muted></video>
         <canvas id="ov"></canvas>
-        <div class="guide" id="guia"></div>
+        <div class="guide" id="guia"><i class="gq tl"></i><i class="gq tr"></i><i class="gq br"></i><i class="gq bl"></i><span class="guia-txt" id="guiaTxt">Pon la carta dentro del recuadro</span></div>
         <div class="empty" id="camVacia" hidden>No se pudo abrir la cámara.<br>Usa “Subir una foto”.</div>
       </div>
       <div class="cam-msg" id="camMsg"></div>
@@ -131,7 +131,9 @@
         <!-- La foto la saca la cámara del teléfono (calidad completa, enfoque y luz automáticos); la app
              encuentra la carta, la recorta y la mide sola. La cámara en vivo medía sobre cuadros de video
              borrosos y de baja resolución y el centrado cambiaba de una vez a otra. -->
-        <label class="tomar-foto" for="fileCam">
+        <button class="shutter" id="capture" aria-label="Tomar foto ahora" disabled hidden><span></span></button>
+        <p class="tiny" id="camGuiaAyuda" style="text-align:center;margin:0 0 10px" hidden>Encaja la carta en el recuadro: cuando se pone <b style="color:var(--ok)">verde</b> y la dejas quieta, saco la foto sola. También puedes tocar el botón.</p>
+        <label class="tomar-foto" for="fileCam" id="tomarNativa">
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>
           <span id="tomarTxt">Tomar la foto del frente</span>
         </label>
@@ -142,7 +144,6 @@
           O elegir una foto de la galería
         </label>
         <input type="file" id="file" accept="image/*">
-        <button class="shutter" id="capture" aria-label="Tomar foto ahora" disabled hidden><span></span></button>
       </div>
 
       <div id="modoRevision" hidden>
@@ -214,7 +215,7 @@
   <button id="tabCartas"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="12" height="16" rx="2"/><path d="M7 3h11a2 2 0 0 1 2 2v13"/></svg>Mis cartas</button>
 </nav>
 
-<script src="core.js?v=53"></script>
-<script src="app.js?v=53"></script>
+<script src="core.js?v=54"></script>
+<script src="app.js?v=54"></script>
 </body>
 </html>
