@@ -377,6 +377,15 @@ if (typeof document !== 'undefined') {
     return s;
   }
 
+  // v55: último control del recuadro: tiene que ser la CARTA (ni la mica ni el toploader ni solo el centro).
+  function cartaExacta(s, data, w, h, p, ref) {
+    if (globalThis.__sinBanda) return p;
+    if (s === 'back') { const r = dorsoPorBorde(data, w, h, p); if (r) return r.pts; }
+    else if (ref && ref.base) { const r = frentePorBorde(data, w, h, p, ref); if (r) return r.pts; }
+    else { const r = frenteSinRef(data, w, h, p); if (r) { r.pts.crecido = true; return r.pts; } }
+    return p;
+  }
+
   // Encuentra la carta en la foto (afinando bordes), la endereza y, si todo salió bien, sigue solo.
   function autoDetect(hint, fromScan) {
     fzSide = side; fzCard = curId;
@@ -396,6 +405,7 @@ if (typeof document !== 'undefined') {
       const m = matchReference(data, fz.width, fz.height, p, ref.sig, q ? q.bg : [30, 30, 30]);
       if (m && m.sim > 0.3) p = m.pts;
     }
+    if (p) p = cartaExacta(side, data, fz.width, fz.height, p, ref);
     const entera = p ? null : fullImageCorners(fz.width, fz.height);
     pts = p || entera || defaultCorners(fz.width, fz.height);
     frozen = true;
@@ -536,6 +546,7 @@ if (typeof document !== 'undefined') {
   const ALTO_MIN = 900;
   function autoFrame(c, s, data, sw, sh, quad, base) {
     let r;
+    const crecido = !!quad.crecido;
     const confirmada = esquinasRedondas(data, sw, sh, quad).redondas >= 3;
     const deMica = esDeMica(quad);
     MARGEN_CANTO = deMica ? 2 : confirmada ? 5 : 12;
@@ -559,6 +570,24 @@ if (typeof document !== 'undefined') {
         if (sIn > sOut + 0.5) r = { ...r, pts: quad, seguro: false, dudosos: ['centrado'], incoherente: true, motivo: r.motivo || null };
       }
     }
+    // v55: la medida fina no puede llevar el recuadro fuera de donde empieza el borde (al filo de la mica o
+    // del toploader): si el de entrada sí empieza en el borde y el nuevo no, se vuelve al de entrada sin número
+    if (r && r.pts && r.pts !== quad) {
+      const esB = s === 'back' ? AZUL_DORSO : (() => { const rf = refOf(c), cb = (rf && rf.base && colorBordeOficial(rf.base, rf.frame)) || colorBordeDentro(data, sw, sh, quad); if (!cb) return null; const f = esColorDe(cb); f.medida = (r, g, b) => -(Math.abs(r - cb[0]) + Math.abs(g - cb[1]) + Math.abs(b - cb[2])); return f; })();
+      const hq = (Math.hypot(quad[3][0] - quad[0][0], quad[3][1] - quad[0][1]) + Math.hypot(quad[2][0] - quad[1][0], quad[2][1] - quad[1][1])) / 2;
+      const mov = Math.max(...r.pts.map((p, i) => Math.hypot(p[0] - quad[i][0], p[1] - quad[i][1])));
+      if (esB && mov > 1.0 && !globalThis.__sinGuardia) {
+        const op = s === 'back' ? { medida: (r, g, b) => b - Math.max(r, g) } : { frac: 0.8, tolPx: 1.5, medida: esB.medida };
+        const ok0 = cantoPorBanda(data, sw, sh, quad, esB, op);
+        // para acusar mica el corrimiento tiene que ser mayor que lo borroso del canto: en fotos reales el filo
+        // del cartón ocupa 2–5 px y la medida fina lo pone un poco distinto sin que haya mica
+        const bN = ok0 && porBanda(data, sw, sh, r.pts, esB, s === 'back' ? { ...op, anchoK: globalThis.__anchoKG ?? 0.8 } : op), b0 = ok0 && porBanda(data, sw, sh, quad, esB, op);
+        if (ok0 && bN && !b0)
+          r = { ...r, pts: quad, seguro: false, dudosos: ['centrado'], incoherente: true, motivo: r.motivo || 'mica' };
+      }
+    }
+    // agrandado sin la imagen oficial (tomaba solo el centro): el recorte sí, el número espera a reconocerla
+    if (r && crecido && s === 'front' && !(refOf(c) && refOf(c).base)) r = { ...r, seguro: false, dudosos: ['centrado'], incoherente: true, motivo: r.motivo || 'sinref' };
     if (!r || r.incoherente) return r;
     // sin borde liso y sin la línea del marco: solo vale si el calco de la imagen oficial lo confirmó
     // y además lo que se midió como borde es del mismo color que el dibujo de adentro (no hay borde de verdad;
@@ -1439,6 +1468,7 @@ if (typeof document !== 'undefined') {
     foto.pts = (foto.pts0 || foto.pts).map(p => [p[0], p[1]]);
     const m = matchReference(foto.data, foto.w, foto.h, foto.pts, ref.sig, foto.mesa || [30, 30, 30]);
     if (m && m.sim > 0.3) foto.pts = m.pts;
+    foto.pts = cartaExacta('front', foto.data, foto.w, foto.h, foto.pts, ref);
     foto.pts = procesar(c, 'front', foto.data, foto.w, foto.h, foto.pts, foto.mesa);
     if (c.id === curId) {
       if (side === 'front' && fzCard === c.id && fzSide === 'front') { pts = foto.pts; if (!$('modoRevision').hidden) { showFrozen(); renderQuality(); } dibujarMarcoInterior(true); }
@@ -2248,6 +2278,7 @@ if (typeof document !== 'undefined') {
       ${partes.join('')}</div>`;
   }
   function renderResult() {
+    { const c0 = cur(); dorsoConFoto(!!(c0 && c0.sides && c0.sides.back)); }
     const c = cur(), out = $('resultado');
     if (!c || !c.sides.front) { out.innerHTML = '<div class="box"><p>Falta la foto del frente.</p></div>'; return; }
     const issues = [];
@@ -2367,7 +2398,7 @@ if (typeof document !== 'undefined') {
           ${np ? ring(np.psa, tone(np.psa), 'PSA ' + np.psa) : ring(ap.nota, tone(ap.nota))}
           <div><span class="chip ${tone(np ? np.psa : ap.nota)}">${np ? 'Nota más probable' : palabra(ap.nota)}</span>
             <div class="verdict" style="color:${toneColor(medidaMala ? 'bad' : sinCarta || reconociendo ? 'mid' : t)}">${medidaMala ? 'Centrado sin medir' : sinCarta ? 'Nota provisional' : reconociendo ? 'Calculando…' : esc(rec.titulo)}</div>
-            <p class="tiny">${np ? `Beckett ${esc(np.bgsEtiqueta)}${np.psaAlt != null ? ` · en la raya: podría salir PSA ${np.psaAlt}` : ''}${np.sinDorso ? ' · sin dorso es menos precisa' : ''}` : `Nota estimada ${ap.rango[0].toFixed(1)}–${ap.rango[1].toFixed(1)}${ap.sinDorso ? ' · sin dorso es menos precisa' : ''}`}</p></div>
+            <p class="tiny">${np ? `Beckett ${esc(np.bgsEtiqueta)}${np.psaAlt != null ? ` · en la raya: podría salir PSA ${np.psaAlt}` : ''}${np.sinDorso ? (c.sides.back ? ' · sin el centrado del dorso es menos precisa' : ' · sin dorso es menos precisa') : ''}` : `Nota estimada ${ap.rango[0].toFixed(1)}–${ap.rango[1].toFixed(1)}${ap.sinDorso ? ' · sin dorso es menos precisa' : ''}`}</p></div>
         </div>
       </div>
 
@@ -2854,6 +2885,7 @@ if (typeof document !== 'undefined') {
       const el = bestCardQuad(data, w, h, q, ref && ref.sig);
       let p = el.pts; if (!p) return null;
       if (ref) { const m = matchReference(data, w, h, p, ref.sig, q ? q.bg : [30, 30, 30]); if (m && m.sim > 0.3) p = m.pts; }
+      p = cartaExacta(s, data, w, h, p, ref);
       const base = new Uint8ClampedArray(warpImage(data, w, h, p));
       const auto = autoFrame(c, s, data, w, h, p, base);
       delete refMem.__banco;
@@ -2868,6 +2900,7 @@ if (typeof document !== 'undefined') {
         const el = bestCardQuad(data, w, h, q, ref && ref.sig);
         let p = el.pts; if (!p) return null;
         if (ref) { const m = matchReference(data, w, h, p, ref.sig, q ? q.bg : [30, 30, 30]); if (m && m.sim > 0.3) p = m.pts; }
+        p = cartaExacta(s, data, w, h, p, ref);
         const fin = procesar(c, s, data, w, h, p, q ? q.bg : null);
         return { pts: fin, how: el.how, lado: c.sides[s] };
       } finally { delete refMem.__luz; delete baseMem['__luz:' + s]; }

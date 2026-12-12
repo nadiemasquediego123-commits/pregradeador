@@ -122,6 +122,9 @@ function quadSignature(src, sw, sh, pts) {
 }
 // Huella del dorso estándar de las cartas (30×42 tonos normalizados ×30, sin la imagen): el dorso es
 // igual en todas, así que sirve de referencia para recortarlo aunque su borde azul se pierda en la mesa.
+// v55: ¿hay foto del dorso? (aunque su centrado no se haya podido medir) — solo cambia cómo se dice
+let DORSO_FOTO = false;
+function dorsoConFoto(v) { DORSO_FOTO = !!v; }
 const BACK_SIG = Float32Array.from('-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-33,-33,-32,-33,-31,-24,-29,-27,-22,-25,-21,-19,-19,-18,-20,-20,-19,-22,-22,-22,-23,-23,-22,-21,-21,-20,-20,-26,-32,-32,-37,-33,-31,-35,-7,-12,-20,-6,2,5,14,18,22,20,17,18,15,14,15,14,14,16,19,20,23,22,22,-7,-32,-32,-33,-33,-34,-30,3,-19,-13,5,-1,11,18,18,22,21,5,-11,20,23,28,29,29,27,25,24,25,32,37,5,-32,-32,-33,-39,-33,-27,-1,-16,-3,4,7,18,5,0,17,13,-8,9,29,29,13,8,14,18,26,33,34,38,37,3,-32,-32,-36,-45,-27,-4,7,7,-5,-1,-3,3,6,-7,-1,-14,-2,4,-12,-2,-7,13,6,3,-2,2,16,32,42,6,-32,-32,-39,-33,16,40,36,25,24,-6,-7,-2,28,35,4,20,-4,17,-15,40,20,22,8,-12,-2,32,-17,8,12,5,-32,-32,-38,-37,-8,20,38,-20,13,-9,10,1,36,21,-6,29,12,-1,-17,31,40,27,7,24,2,36,4,22,17,2,-32,-32,-38,-41,-31,-18,41,15,-11,21,4,12,25,22,19,-1,28,17,-6,21,10,0,28,1,16,12,31,5,29,-4,-32,-32,-38,-39,-28,-19,20,14,-27,34,36,12,27,-18,-11,12,-7,-6,-17,-9,-24,1,12,22,7,4,39,1,23,-4,-32,-32,-37,-42,-24,-2,-12,28,-21,-20,-8,-20,-13,19,23,-13,-16,20,16,6,-20,-14,-22,-23,-8,-4,23,-1,15,-4,-32,-32,-38,-43,-29,8,-28,1,-12,33,32,40,37,44,38,23,2,7,12,-1,-11,-17,-29,-26,-31,-25,-14,8,0,-12,-32,-32,-38,-40,-32,-1,-20,-5,4,32,47,49,53,47,35,29,25,20,-4,-23,-35,-34,-36,-35,-37,-39,-33,-28,-17,-21,-32,-32,-37,-37,-34,-9,-14,1,6,50,58,51,55,53,44,28,21,25,34,26,-4,-24,-21,-23,-30,-35,-36,-37,-37,-30,-32,-32,-36,-41,-30,-4,-21,6,33,62,52,58,42,-3,-27,-27,-24,-15,-7,7,33,19,-18,-25,-29,-28,-31,-35,-36,-32,-32,-32,-35,-39,-2,-19,-20,31,58,56,59,34,-16,-27,-30,-31,-28,-17,16,6,-4,31,22,-21,-26,-28,-30,-32,-34,-33,-32,-32,-35,-27,15,-8,-1,55,61,63,45,14,-23,-7,50,20,-28,-23,-4,2,-12,-5,43,17,-20,-21,-25,-34,-34,-32,-32,-32,-36,-8,29,20,11,58,58,61,11,-8,-40,-1,-34,18,-18,-25,-20,-16,-16,-16,9,52,6,-28,-32,-33,-32,-33,-32,-32,-35,-9,39,35,22,58,55,48,5,18,41,51,-13,-46,71,62,39,11,-14,-17,-17,46,24,-7,-36,-34,-32,-33,-32,-32,-36,-23,32,36,33,60,60,31,40,9,18,16,-30,-36,17,28,42,52,68,29,-18,35,50,7,-17,-43,-40,-35,-32,-32,-37,-42,20,20,38,59,67,46,55,30,-44,-54,-46,9,27,37,47,56,40,39,37,26,59,33,-5,-18,-44,-37,-32,-32,-38,-46,-9,-7,19,54,67,56,51,50,25,12,19,24,34,43,55,57,57,52,12,27,60,46,14,8,-40,-37,-32,-32,-37,-44,-35,-12,-1,43,64,52,47,60,36,22,25,29,37,53,75,69,58,49,19,34,59,46,37,24,-16,-37,-32,-32,-38,-44,-38,-30,-12,19,57,53,40,34,26,21,25,29,37,51,70,64,60,51,20,45,61,35,36,36,-6,-36,-32,-32,-37,-44,-36,-33,-37,3,40,57,35,28,20,19,23,26,35,46,55,60,59,46,19,54,59,26,28,24,-4,-35,-32,-32,-35,-41,-35,-33,-39,-36,5,50,47,25,17,15,19,24,34,44,52,56,51,24,42,58,58,12,8,4,-13,-37,-32,-32,-31,-40,-34,-33,-35,-34,-38,-7,37,39,14,7,13,19,29,38,43,43,24,35,54,48,55,-23,-19,2,-38,-35,-32,-32,-28,-36,-37,-34,-35,-32,-40,-42,-23,20,35,13,2,6,16,20,18,19,41,53,58,57,21,-37,-16,-25,-41,-34,-32,-32,-23,-33,-40,-35,-33,-34,-32,-41,-39,-31,-8,25,28,25,23,28,43,49,45,56,55,34,-6,-32,-11,-37,-37,-34,-32,-32,-16,-25,-36,-36,-35,-32,-33,-34,-36,-38,-37,-29,-23,-8,23,32,43,47,56,50,42,4,-2,-28,-1,-34,-36,-34,-32,-32,-8,4,5,-21,-32,-36,-33,-35,-35,-20,-29,-28,-13,1,19,34,50,47,40,43,21,-22,-14,-31,-2,-33,-36,-35,-32,-32,-3,19,-10,20,-2,-18,-30,-23,-31,-22,11,10,10,-16,-5,40,27,-2,-18,-8,-27,-22,34,-23,-7,-34,-35,-35,-32,-32,1,29,-1,40,6,2,13,3,6,-26,-8,-15,4,-8,9,-14,-15,32,2,40,28,-24,17,15,-25,-33,-37,-36,-32,-32,5,35,4,38,5,17,10,32,-5,0,21,-11,3,5,-2,27,15,25,17,1,26,-9,16,36,-19,-32,-39,-35,-32,-32,0,21,19,8,31,1,21,4,21,40,33,-15,17,12,27,-12,16,35,3,12,3,9,-12,39,7,-20,-39,-36,-32,-32,9,7,20,-14,36,-7,-1,0,30,23,40,-19,16,2,16,8,40,26,-6,-8,-8,25,7,40,40,16,-32,-36,-32,-32,8,51,30,16,8,-7,9,22,19,0,9,-10,4,6,-4,6,5,13,1,-8,13,-6,20,22,5,-19,-38,-35,-32,-32,8,48,51,47,44,41,41,36,10,16,24,24,7,1,12,21,-6,10,14,14,17,-5,-19,-8,-43,-41,-39,-35,-32,-32,6,41,39,42,40,38,37,38,32,33,40,44,-4,1,29,30,25,25,15,6,-3,-23,-14,-18,-41,-40,-36,-35,-32,-32,3,45,40,34,36,34,32,35,40,38,29,23,18,22,28,25,20,9,-8,-1,-20,-27,-4,-34,-39,-39,-33,-35,-32,-32,-26,-16,-14,-15,-14,-13,-15,-18,-20,-19,-17,-17,-19,-19,-19,-20,-23,-25,-27,-26,-30,-31,-25,-34,-34,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32,-32'.split(','), v => v / 30);
 
 function sigSim(a, b, flip) {
@@ -1681,7 +1684,7 @@ function verdict(sides) {
   const fp = Math.max(f.res.lr, f.res.tb);
   const bp = b ? Math.max(b.res.lr, b.res.tb) : null;
   const razones = [];
-  if (!b) razones.push('Falta el dorso: el centrado trasero es obligatorio para estimar PSA 10.');
+  if (!b) razones.push(DORSO_FOTO ? 'No pude medir el centrado del dorso en tu foto (la foto está, pero el centrado no salió claro): sin eso no puedo estimar PSA 10.' : 'Falta el dorso: el centrado trasero es obligatorio para estimar PSA 10.');
   if (fp > 60) razones.push(`Centrado frontal ${fp.toFixed(0)}/${(100 - fp).toFixed(0)}: pasa de 60/40.`);
   if (bp !== null && bp > 90) razones.push(`Centrado trasero ${bp.toFixed(0)}/${(100 - bp).toFixed(0)}: pasa de 90/10.`);
   let estado, color;
@@ -2794,6 +2797,243 @@ function rectasDelLado(d, sw, sh, pts, desde, hasta, giro = 0.02, maxR = 8, apoy
 // Dorso: entre el canto y el marco medido, ¿se ve el borde AZUL del reverso a los 4 lados? (mediana de
 // la franja central de cada lado; azul = el canal azul claramente por encima del rojo y del verde, aun con
 // luz cálida). Si el recuadro quedó en una funda o en la mesa, esa franja tiene otro color.
+// v55 · El canto de la carta por la BANDA DEL BORDE (Diego: "no quiero que agarres la mica").
+// Por cada lado, en 41 líneas perpendiculares, se recorre desde bien afuera (9 % del alto) hacia adentro y
+// se busca dónde EMPIEZA el borde impreso: el primer punto desde el que hay "color de borde" seguido
+// (≥ 0,6 % del alto) y por fuera no. Lo de afuera (mesa, mica, toploader, la mesa vista por el plástico) no
+// es del color del borde. Con los puntos de cada lado se ajusta una recta (la carta puede estar algo girada
+// dentro de la mica) y con las 4 rectas, la carta. Devuelve el recuadro grueso (después se afina al canto)
+// y cuánto se movió cada lado (en fracción del alto), o null si no hay acuerdo suficiente.
+//  esBorde(r, g, b) → ¿es color de borde? (dorso: azul)
+function cantoPorBanda(d, sw, sh, pts, esBorde, o = {}) {
+  const ext = o.ext ?? 0.09, inn = o.inn ?? 0.12, runF = o.run ?? 0.006;
+  const Hc = (Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]) + Math.hypot(pts[2][0] - pts[1][0], pts[2][1] - pts[1][1])) / 2;
+  if (!(Hc > 60)) return null;
+  const Hm = homography([[0, 0], [W, 0], [W, H], [0, H]], pts);
+  const map = (u, v) => { const den = Hm[6] * u + Hm[7] * v + 1; return [(Hm[0] * u + Hm[1] * v + Hm[2]) / den, (Hm[3] * u + Hm[4] * v + Hm[5]) / den]; };
+  const smp = (u, v) => {
+    const [x, y] = map(u, v);
+    if (!(x >= 0 && y >= 0 && x < sw - 1 && y < sh - 1)) return null;
+    const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, out = [0, 0, 0];
+    for (let q = 0; q < 3; q++) {
+      const i = (y0 * sw + x0) * 4 + q;
+      out[q] = (d[i] * (1 - fx) + d[i + 4] * fx) * (1 - fy) + (d[i + sw * 4] * (1 - fx) + d[i + sw * 4 + 4] * fx) * fy;
+    }
+    return out;
+  };
+  const step = Math.max(0.35, H / Hc);              // ≈ 1 px de la foto, en unidades de la carta
+  const nMin = -ext * H, nMax = inn * H, run = Math.max(3, Math.ceil(runF * H / step));
+  const lados = [
+    (n, t) => [n, t * H], (n, t) => [t * W, n], (n, t) => [W - n, t * H], (n, t) => [t * W, H - n],   // izq, arriba, der, abajo
+  ];
+  const res = [];
+  for (let s = 0; s < 4; s++) {
+    const pt = [], anchos = [];
+    for (let li = 0; li <= 40; li++) {
+      const t = 0.18 + 0.64 * li / 40, col = [];
+      for (let n = nMin; n <= nMax; n += step) { const c = smp(...lados[s](n, t)); col.push(c); }
+      const es = col.map(c => c ? (esBorde(c[0], c[1], c[2]) ? 1 : 0) : -1);
+      // el primer punto (desde afuera) con borde seguido por dentro y SIN borde justo por fuera
+      let hit = -1;
+      const minRun = o.frac ?? 1;
+      for (let k = 4; k + run < es.length; k++) {
+        if (es[k] !== 1) continue;
+        let si = 0; for (let j = 0; j < run; j++) if (es[k + j] === 1) si++;
+        if (si < run * minRun) continue;
+        let fuera = 0, nul = 0; for (let j = 1; j <= 4; j++) { if (es[k - j] === 1) fuera++; if (es[k - j] === -1) nul++; }
+        if (fuera <= 1 && nul === 0) { hit = k; }
+        break;   // el primer tramo de borde decide: si por fuera también es "borde", esta línea no sirve
+      }
+      if (hit < 0) continue;
+      // subpíxel: cruce a mitad de camino entre lo de afuera y el borde (en la medida que mejor los separa)
+      let pos = hit - 0.5;
+      if (o.medida) {
+        const m = col.map(c => c ? o.medida(c[0], c[1], c[2]) : NaN);
+        const md = a => { const v = a.filter(x => !isNaN(x)).sort((p, q) => p - q); return v.length ? v[v.length >> 1] : NaN; };
+        const fu = md(m.slice(Math.max(0, hit - 5), hit - 1)), de = md(m.slice(hit + 1, hit + run));
+        if (Math.abs(de - fu) > 6) {
+          const cruce = (f, k0 = hit - 6, k1 = hit + 5) => { const lv = fu + (de - fu) * f; for (let k = k0; k <= k1; k++) { const a = m[k], b = m[k + 1]; if ((a - lv) * (b - lv) <= 0 && a !== b) return k + (lv - a) / (b - a); } return NaN; };
+          const p50 = cruce(0.5, hit - 3, hit + 2); if (!isNaN(p50)) pos = p50;
+          // ancho de la transición (20 %→80 %), en pasos ≈ px de la foto: canto nítido ≈ 1, foto real borrosa 2–5
+          const w = Math.abs(cruce(0.8) - cruce(0.2)); if (!isNaN(w)) anchos.push(w * step / H * Hc);
+        }
+      }
+      pt.push([t, nMin + pos * step]);
+    }
+    if (pt.length < 41 * (o.minF ?? 0.45)) return null;
+    // recta n = a + b·t con los puntos que acuerdan (mediana ± 0,5 % del alto), dos pasadas
+    const ns = pt.map(p => p[1]).sort((a, b) => a - b), med = ns[ns.length >> 1];
+    let inl = pt.filter(p => Math.abs(p[1] - med) <= 0.005 * H);
+    if (inl.length < pt.length * 0.6) return null;
+    const fit = q => { const m = q.length, st = q.reduce((a, p) => a + p[0], 0) / m, sn = q.reduce((a, p) => a + p[1], 0) / m; let num = 0, den = 0; for (const p of q) { num += (p[0] - st) * (p[1] - sn); den += (p[0] - st) ** 2; } const b = den ? num / den : 0; return [sn - b * st, b]; };
+    let [a, b] = fit(inl);
+    inl = pt.filter(p => Math.abs(p[1] - (a + b * p[0])) <= 0.003 * H);
+    if (inl.length < pt.length * 0.55) return null;
+    [a, b] = fit(inl);
+    const ruido = Math.sqrt(inl.reduce((z, p) => z + (p[1] - (a + b * p[0])) ** 2, 0) / inl.length);
+    const ancho = anchos.length ? anchos.sort((p, q) => p - q)[anchos.length >> 1] : 1;
+    res.push({ a, b, n: a + b * 0.5, acuerdo: inl.length / 41, ruido, ancho });
+  }
+  if (o.lineas) return { res, Hc, map, lados };
+  // las 4 rectas en la foto y sus cruces
+  const linea = s => { const r = res[s], p0 = map(...lados[s](r.a + r.b * 0, 0)), p1 = map(...lados[s](r.a + r.b * 1, 1)); return [p0, p1]; };
+  const cruce = (A, B) => {
+    const [[x1, y1], [x2, y2]] = A, [[x3, y3], [x4, y4]] = B, den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+    if (Math.abs(den) < 1e-9) return null;
+    const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den; return [x1 + t * (x2 - x1), y1 + t * (y2 - y1)];
+  };
+  const L = [0, 1, 2, 3].map(linea);
+  const q = [cruce(L[0], L[1]), cruce(L[1], L[2]), cruce(L[2], L[3]), cruce(L[3], L[0])];
+  if (q.some(p => !p)) return null;
+  const forma = cardShape(q);
+  if (!forma.ok || forma.ratioErr > (o.maxRatio ?? 0.03)) return null;
+  return { pts: q, mov: res.map(r => r.n / H), acuerdo: Math.min(...res.map(r => r.acuerdo)) };
+}
+// el borde del dorso: azul (también con poca luz o luz cálida)
+const AZUL_DORSO = (r, g, b) => b >= 1.12 * Math.max(r, g) && b - Math.max(r, g) >= 8;
+// Dorso: si el recuadro no empieza donde empieza el azul (tomó la mica, el toploader o la mesa vista por el
+// plástico, o se metió en el dibujo), se lleva al canto de verdad. Solo cambia si algún lado se mueve
+// ≥ 0,5 % del alto; si no, deja el recuadro como estaba (ya es el canto).
+function dorsoPorBorde(d, sw, sh, pts) {
+  return porBanda(d, sw, sh, pts, AZUL_DORSO, { medida: (r, g, b) => b - Math.max(r, g), anchoK: globalThis.__anchoK ?? 0 });
+}
+// Con las rectas de la banda: cada lado que no empieza donde empieza el borde (más de 1,2 px de la foto,
+// descontando el corrimiento común de los 4 lados: el filo blanco del cartón deja el salto de color 1–2 px
+// adentro en todos) se lleva a su recta. Los demás lados quedan como estaban.
+function porBanda(d, sw, sh, pts, esB, op) {
+  const R = cantoPorBanda(d, sw, sh, pts, esB, { ...op, lineas: true });
+  if (!R || !R.res) return null;
+  const { res, Hc, map, lados } = R, px = res.map(r => r.n / H * Hc);
+  const bias = Math.max(-2.5, Math.min(2.5, px.reduce((a, v) => Math.abs(v) < Math.abs(a) ? v : a, px[0])));
+  // op.ruidoK: el lado solo cuenta como corrido si se aparta más que k veces el ruido de su propia recta
+  // (en fotos reales el JPG y el desenfoque mueven el canto 1–3 px sin que haya mica)
+  const cambia = px.map((v, s) => Math.abs(v - bias) > Math.max(op.tolPx ?? 1.2, op.ruidoK ? op.ruidoK * res[s].ruido / H * Hc : 0, op.tolRel ? op.tolRel * Hc : 0, op.anchoK ? op.anchoK * res[s].ancho : 0));
+  if (!cambia.some(Boolean)) return null;
+  // un lado que se ACHICA porque esa franja es el borde lavado por un brillo (raya de luz sobre el canto):
+  // la franja es el color del borde con un velo blanco parejo en R, G y B → es luz, el lado no se mueve
+  {
+    const col = (s, n0, n1) => { const v = [[], [], []]; for (let t = 0.25; t <= 0.75; t += 0.025) for (let n = n0; n <= n1; n += Math.max(0.5, (n1 - n0) / 6)) { const [x, y] = map(...lados[s](n, t)); const xi = Math.round(x), yi = Math.round(y); if (xi < 0 || yi < 0 || xi >= sw || yi >= sh) continue; const i = (yi * sw + xi) * 4; for (let q = 0; q < 3; q++) v[q].push(d[i + q]); } return v[0].length ? v.map(a => a.sort((p, q) => p - q)[a.length >> 1]) : null; };
+    // color del borde: justo por dentro de la recta nueva, en los lados que no cambian (o en todos)
+    const ref = [0, 1, 2, 3].filter(s => !cambia[s]); const usar = ref.length ? ref : [0, 1, 2, 3];
+    const cbs = usar.map(s => col(s, res[s].n + 0.004 * H, res[s].n + 0.01 * H)).filter(Boolean);
+    if (cbs.length) {
+      const cb = [0, 1, 2].map(q => cbs.map(c => c[q]).sort((a, b) => a - b)[cbs.length >> 1]);
+      for (let s = 0; s < 4; s++) {
+        if (!cambia[s] || res[s].n <= 0.002 * H) continue;          // solo al achicar
+        const fr = col(s, 0.15 * res[s].n, 0.85 * res[s].n); if (!fr) continue;
+        const f = [0, 1, 2].map(q => (fr[q] - cb[q]) / Math.max(10, 255 - cb[q]));
+        if (Math.min(...f) >= 0.12 && Math.max(...f) - Math.min(...f) <= 0.14) cambia[s] = false;
+      }
+      if (!cambia.some(Boolean)) return null;
+    }
+  }
+  const linea = s => {
+    const r = res[s], sh0 = bias / Hc * H;
+    const a = cambia[s] ? r.a - sh0 : 0, b = cambia[s] ? r.b : 0;
+    return [map(...lados[s](a, 0)), map(...lados[s](a + b, 1))];
+  };
+  const cruce = (A, B) => {
+    const [[x1, y1], [x2, y2]] = A, [[x3, y3], [x4, y4]] = B, den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+    if (Math.abs(den) < 1e-9) return null;
+    const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den; return [x1 + t * (x2 - x1), y1 + t * (y2 - y1)];
+  };
+  const L = [0, 1, 2, 3].map(linea);
+  const q = [cruce(L[0], L[1]), cruce(L[1], L[2]), cruce(L[2], L[3]), cruce(L[3], L[0])];
+  if (q.some(p => !p)) return null;
+  const forma = cardShape(q);
+  if (!forma.ok || forma.ratioErr > (op.maxRatio ?? 0.03)) return null;
+  return { pts: q, mov: px.map(v => v / Hc), movPx: px, bias, cambia };
+}
+
+// Frente ya reconocido: el color del borde sale de la imagen oficial (mitad del ancho del borde, centro de
+// cada lado). Si los 4 lados no son del mismo color (arte completo, sin borde), no hay banda: null.
+function colorBordeOficial(base, f) {
+  if (!base || !f || !['iL', 'iR', 'iT', 'iB'].every(k => f[k] > 0.8 && f[k] < 20)) return null;
+  const med = (x0, x1, y0, y1) => {
+    const v = [[], [], []];
+    for (let y = Math.round(y0); y < y1; y++) for (let x = Math.round(x0); x < x1; x++) { const k = (y * W + x) * 4; for (let q = 0; q < 3; q++) v[q].push(base[k + q]); }
+    return v[0].length ? v.map(a => a.sort((p, q) => p - q)[a.length >> 1]) : null;
+  };
+  const bl = W * f.iL / 100, br = W * f.iR / 100, bt = H * f.iT / 100, bb = H * f.iB / 100;
+  const cs = [med(bl * 0.3, bl * 0.7, H * 0.2, H * 0.8), med(W - br * 0.7, W - br * 0.3, H * 0.2, H * 0.8), med(W * 0.2, W * 0.8, bt * 0.3, bt * 0.7), med(W * 0.2, W * 0.8, H - bb * 0.7, H - bb * 0.3)];
+  if (cs.some(c => !c)) return null;
+  const cr = c => { const t = c[0] + c[1] + c[2] + 1; return [c[0] / t, c[1] / t]; }, lu = c => c[0] + c[1] + c[2] + 1;
+  for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+    const a = cr(cs[i]), b = cr(cs[j]);
+    if (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) > 0.08 || Math.max(lu(cs[i]), lu(cs[j])) / Math.min(lu(cs[i]), lu(cs[j])) > 1.6) return null;
+  }
+  return [0, 1, 2].map(q => cs.map(c => c[q]).sort((a, b) => a - b)[1.5 | 0] / 2 + cs.map(c => c[q]).sort((a, b) => a - b)[2] / 2);
+}
+// clasificador "¿es del color del borde?" para un color de borde dado (la luz de la foto cambia el brillo)
+function esColorDe(cb) {
+  // el tinte del borde (color menos su gris) aguanta el velo de la mica y la luz: el velo lo achica un poco,
+  // pero no lo gira. Bordes sin tinte (plateado, blanco, negro): por brillo.
+  const m0 = (cb[0] + cb[1] + cb[2]) / 3, u = [cb[0] - m0, cb[1] - m0, cb[2] - m0], nu = Math.hypot(...u);
+  if (nu < 10) return (r, g, b) => {
+    const m = (r + g + b) / 3, k = (m + 1) / (m0 + 1);
+    return k >= 0.62 && k <= 1.55 && Math.hypot(r - m, g - m, b - m) < 14;
+  };
+  return (r, g, b) => {
+    const m = (r + g + b) / 3, x = [r - m, g - m, b - m], nx = Math.hypot(...x);
+    if (nx < nu * 0.4 || nx > nu * 2.5) return false;
+    const k = (m + 1) / (m0 + 1);
+    if (k < 0.35 || k > 3.2) return false;
+    return (x[0] * u[0] + x[1] * u[1] + x[2] * u[2]) / (nx * nu) >= 0.88;
+  };
+}
+// Frente con la imagen oficial: igual que el dorso, el recuadro tiene que empezar donde empieza el borde
+function frentePorBorde(d, sw, sh, pts, ref) {
+  const cb = ref && colorBordeOficial(ref.base, ref.frame);
+  if (!cb) return null;
+  // medida para el subpíxel: distancia al color del borde (en negativo: crece hacia el borde)
+  const medida = (r, g, b) => -(Math.abs(r - cb[0]) + Math.abs(g - cb[1]) + Math.abs(b - cb[2]));
+  return porBanda(d, sw, sh, pts, esColorDe(cb), { frac: 0.8, medida });
+}
+
+// Frente SIN imagen oficial ("solo agarra el centro"): si alrededor del recuadro hay, en los 4 lados, una
+// franja del MISMO color (el borde impreso) y más afuera otra cosa (la mesa), el recuadro es el dibujo: la
+// carta es más grande. Solo agranda. No vale si esa franja es la mesa vista a través de un plástico (mismo
+// color con un velo parejo) ni si la mesa es del color de la franja.
+// color del borde visto en la foto, justo por dentro del recuadro (0,5–1,5 % del alto), si ≥ 3 lados coinciden
+function colorBordeDentro(d, sw, sh, pts) {
+  const Hm = homography([[0, 0], [W, 0], [W, H], [0, H]], pts);
+  const at = (u, v) => { const den = Hm[6] * u + Hm[7] * v + 1, x = Math.round((Hm[0] * u + Hm[1] * v + Hm[2]) / den), y = Math.round((Hm[3] * u + Hm[4] * v + Hm[5]) / den); if (x < 0 || y < 0 || x >= sw || y >= sh) return null; const i = (y * sw + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+  const lados = [(n, t) => [n, t * H], (n, t) => [t * W, n], (n, t) => [W - n, t * H], (n, t) => [t * W, H - n]];
+  const med = s => { const v = [[], [], []]; for (let t = 0.2; t <= 0.8; t += 0.02) for (let n = 0.005 * H; n <= 0.015 * H; n += 2) { const c = at(...lados[s](n, t)); if (!c) return null; for (let q = 0; q < 3; q++) v[q].push(c[q]); } return v.map(a => a.sort((p, q) => p - q)[a.length >> 1]); };
+  const cs = [0, 1, 2, 3].map(med);
+  if (cs.some(c => !c)) return null;
+  const mismo = (a, b) => esColorDe(a)(b[0], b[1], b[2]) && esColorDe(b)(a[0], a[1], a[2]);
+  let g = null; for (let i = 0; i < 4; i++) { const x = cs.filter(c => mismo(cs[i], c)); if (!g || x.length > g.length) g = x; }
+  if (g.length < 3) return null;
+  return [0, 1, 2].map(q => { const v = g.map(c => c[q]).sort((a, b) => a - b); return v[v.length >> 1]; });
+}
+function frenteSinRef(d, sw, sh, pts) {
+  const Hm = homography([[0, 0], [W, 0], [W, H], [0, H]], pts);
+  const at = (u, v) => { const den = Hm[6] * u + Hm[7] * v + 1, x = Math.round((Hm[0] * u + Hm[1] * v + Hm[2]) / den), y = Math.round((Hm[3] * u + Hm[4] * v + Hm[5]) / den); if (x < 0 || y < 0 || x >= sw || y >= sh) return null; const i = (y * sw + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+  const lados = [(n, t) => [n, t * H], (n, t) => [t * W, n], (n, t) => [W - n, t * H], (n, t) => [t * W, H - n]];
+  const med = (n0, n1, s) => { const v = [[], [], []]; for (let t = 0.2; t <= 0.8; t += 0.02) for (let n = n0; n <= n1; n += 2) { const c = at(...lados[s](n, t)); if (!c) return null; for (let q = 0; q < 3; q++) v[q].push(c[q]); } return v.map(a => a.sort((p, q) => p - q)[a.length >> 1]); };
+  const anillo = [0, 1, 2, 3].map(s => med(-0.016 * H, -0.006 * H, s));
+  const mesa = [0, 1, 2, 3].map(s => med(-0.1 * H, -0.09 * H, s));
+  if (anillo.some(c => !c) || mesa.some(c => !c)) return null;
+  const mismo = (a, b) => esColorDe(a)(b[0], b[1], b[2]) && esColorDe(b)(a[0], a[1], a[2]);
+  // la franja de los lados que coinciden (al menos 2; un lado puede estar ya en el canto: afuera, mesa)
+  let grupo = null;
+  for (let i = 0; i < 4; i++) { const g = anillo.filter(c => mismo(anillo[i], c)); if (!grupo || g.length > grupo.length) grupo = g; }
+  if (grupo.length < 2) return null;
+  const cb = [0, 1, 2].map(q => { const v = grupo.map(c => c[q]).sort((a, b) => a - b); return (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2; });
+  const es = esColorDe(cb);
+  // la mesa no puede ser del color de la franja, y la franja no puede ser la mesa con un velo blanco parejo
+  for (const t of mesa) {
+    if (es(t[0], t[1], t[2])) return null;
+    const v = [0, 1, 2].map(q => (cb[q] - t[q]) / Math.max(8, 255 - t[q]));
+    if (Math.min(...v) > -0.02 && Math.max(...v) - Math.min(...v) <= 0.07) return null;
+  }
+  const medida = (r, g, b) => -(Math.abs(r - cb[0]) + Math.abs(g - cb[1]) + Math.abs(b - cb[2]));
+  const r = porBanda(d, sw, sh, pts, es, { frac: 0.8, medida, ext: 0.11, inn: 0.03 });
+  if (!r || !r.cambia.some(Boolean) || !r.cambia.every((c, i) => !c || r.mov[i] < -0.008)) return null;
+  return r;
+}
+
 function bordeAzulDorso(d, sw, sh, pts, f) {
   const b = new Uint8ClampedArray(warpImage(d, sw, sh, pts));
   const med = (x0, x1, y0, y1) => {
@@ -4128,7 +4368,7 @@ function gradePSA(sides) {
     const extra = g === 9 ? [{ criterio: 'Defectos menores', valor: (esq < 10 && bor < 10) ? 'esquinas y bordes' : 'uno o ninguno', requisito: 'PSA 9: como mucho uno', ok: c.unDefecto }] : [];
     return [...extra,
       { criterio: 'Centrado frontal', valor: (fc - MARGEN_F).toFixed(1) + '% (+0,5 de margen)', requisito: `≤ ${PSA_REQ[g].frente}% (lado mayor)`, ok: c.frente },
-      { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : (bc - MARGEN_B).toFixed(1) + '% (+1 de margen)', requisito: `≤ ${PSA_REQ[g].trasero}%`, ok: c.trasero },
+      { criterio: 'Centrado trasero', valor: bc === null ? (DORSO_FOTO ? 'dorso sin medir' : 'falta dorso') : (bc - MARGEN_B).toFixed(1) + '% (+1 de margen)', requisito: `≤ ${PSA_REQ[g].trasero}%`, ok: c.trasero },
       { criterio: 'Esquinas', valor: esq + '/10', requisito: `≥ ${PSA_REQ[g].esquinas}`, ok: c.esquinas },
       { criterio: 'Bordes', valor: bor + '/10', requisito: `≥ ${PSA_REQ[g].bordes}`, ok: c.bordes },
       { criterio: 'Superficie', valor: sup + '/10', requisito: g === 10 ? '10 (solo lo confirmas tú a simple vista)' : `≥ ${PSA_REQ[g].superficie}`, ok: c.superficie },
@@ -4169,7 +4409,7 @@ function gradeBGS(sides) {
   const etiqueta = black ? '10 Black Label' : pristine ? '10 Pristine (o 9.5)' : nuevecinco ? '9.5' : confirmado ? '9' : null;
   const filas = [
     { criterio: 'Centrado frontal', valor: (fc - MARGEN_F).toFixed(1) + '% (+0,5 de margen)', requisito: `Black/Pristine ≤ ${BGS_REQ.black.frente}% · 9.5 ≤ ${BGS_REQ.nuevecinco.frente}% · 9 ≤ ${BGS_REQ.nueve.frente}%`, ok: fc <= BGS_REQ.nueve.frente },
-    { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : (bc - MARGEN_B).toFixed(1) + '% (+1 de margen)', requisito: `Black/Pristine ≤ ${BGS_REQ.black.trasero}% · 9.5 ≤ ${BGS_REQ.nuevecinco.trasero}% · 9 ≤ ${BGS_REQ.nueve.trasero}%`, ok: bc !== null && bc <= BGS_REQ.nueve.trasero },
+    { criterio: 'Centrado trasero', valor: bc === null ? (DORSO_FOTO ? 'dorso sin medir' : 'falta dorso') : (bc - MARGEN_B).toFixed(1) + '% (+1 de margen)', requisito: `Black/Pristine ≤ ${BGS_REQ.black.trasero}% · 9.5 ≤ ${BGS_REQ.nuevecinco.trasero}% · 9 ≤ ${BGS_REQ.nueve.trasero}%`, ok: bc !== null && bc <= BGS_REQ.nueve.trasero },
     { criterio: 'Esquinas (subgrado)', valor: subs[0] + '/10', requisito: 'Black: 10 · Pristine/9.5: 10 o 9.5 · 9: ≥ 9', ok: subs[0] >= 9 },
     { criterio: 'Bordes (subgrado)', valor: subs[1] + '/10', requisito: 'Black: 10 · Pristine/9.5: 10 o 9.5 · 9: ≥ 9', ok: subs[1] >= 9 },
     { criterio: 'Superficie (subgrado)', valor: subs[2] + '/10', requisito: 'Black: 10 (solo lo confirmas tú a simple vista) · 9: ≥ 9', ok: subs[2] >= 9 },
@@ -4198,7 +4438,7 @@ function gradeCGC(sides) {
   const etiqueta = cent('pristine') && perfecta ? '10 Pristine' : cent('gema') && perfecta ? '10 Gem Mint' : confirmado ? '9' : null;
   const filas = [
     { criterio: 'Centrado frontal', valor: (fc - MARGEN_F).toFixed(1) + '% (+0,5 de margen)', requisito: `Pristine ≤ ${CGC_REQ.pristine.frente}% · Gem Mint ≤ ${CGC_REQ.gema.frente}% · 9 ≤ ${CGC_REQ.nueve.frente}%`, ok: fc <= CGC_REQ.nueve.frente },
-    { criterio: 'Centrado trasero', valor: bc === null ? 'falta dorso' : (bc - MARGEN_B).toFixed(1) + '% (+1 de margen)', requisito: `Pristine ≤ ${CGC_REQ.pristine.trasero}% · Gem Mint ≤ ${CGC_REQ.gema.trasero}% · 9 ≤ ${CGC_REQ.nueve.trasero}%`, ok: bc !== null && bc <= CGC_REQ.nueve.trasero },
+    { criterio: 'Centrado trasero', valor: bc === null ? (DORSO_FOTO ? 'dorso sin medir' : 'falta dorso') : (bc - MARGEN_B).toFixed(1) + '% (+1 de margen)', requisito: `Pristine ≤ ${CGC_REQ.pristine.trasero}% · Gem Mint ≤ ${CGC_REQ.gema.trasero}% · 9 ≤ ${CGC_REQ.nueve.trasero}%`, ok: bc !== null && bc <= CGC_REQ.nueve.trasero },
     { criterio: 'Esquinas', valor: esq + '/10', requisito: '10: 10 · 9: ≥ 9', ok: esq >= 9 },
     { criterio: 'Bordes', valor: bor + '/10', requisito: '10: 10 · 9: ≥ 9', ok: bor >= 9 },
     { criterio: 'Superficie', valor: sup + '/10', requisito: '10: solo lo confirmas tú a simple vista · 9: ≥ 9', ok: sup >= 9 },
@@ -4217,8 +4457,10 @@ function gradeCGC(sides) {
 // estado: 'enviar' | 'dudosa' | 'no' | 'falta'
 function recomendacion(p, b, k) {
   if (!p || !b || !k) return { estado: 'falta', titulo: 'Falta el frente', pasos: ['Captura el frente de la carta.'] };
-  const sinDorso = p.filas.some(f => f.valor === 'falta dorso');
-  if (sinDorso) return { estado: 'falta', titulo: 'Falta el dorso', pasos: ['Captura el dorso: PSA, BGS y CGC miden también su centrado.'] };
+  const sinDorso = p.filas.some(f => f.valor === 'falta dorso' || f.valor === 'dorso sin medir');
+  if (sinDorso) return DORSO_FOTO
+    ? { estado: 'falta', titulo: 'Falta medir el centrado del dorso', pasos: ['Tu foto del dorso está, pero no pude medir su centrado con seguridad. Repítela sin mica, derecha y sobre algo liso.'] }
+    : { estado: 'falta', titulo: 'Falta el dorso', pasos: ['Captura el dorso: PSA, BGS y CGC miden también su centrado.'] };
   const sup = 'Antes de enviar, revisa la superficie con luz rasante y lupa: la foto no ve rayones finos ni líneas de impresión.';
   const bgsTxt = b.etiqueta ? `BGS: hasta ${b.etiqueta}.` : 'BGS: no llega a 9 (centrado o alguna subnota).';
   const cgcTxt = k.etiqueta ? `CGC: hasta ${k.etiqueta}.` : 'CGC: no llega a 9.';
@@ -4300,7 +4542,7 @@ function notaPrecisa(sides, topes = {}, supLimpia = false) {
   const txtSub = (k, v) => v >= 10 ? 'sin defectos que se vean' : v >= 9 ? 'un detalle menor' : v >= 8 ? 'desgaste leve' : v >= 7 ? 'desgaste visible' : 'desgaste claro';
   const r1 = x => `${x.toFixed(1).replace('.', ',')}/${(100 - x).toFixed(1).replace('.', ',')}`;
   const desglose = [
-    { parte: 'Centrado', psa: cPSA, bgs: subs.centrado, por: `frente ${r1(Math.max(f.lr, f.tb))}${b ? ` · dorso ${r1(Math.max(b.lr, b.tb))}` : ' · falta el dorso'} (PSA 10 pide hasta 55/45 de frente y 75/25 de dorso; Beckett 10, 50/50 de frente)` },
+    { parte: 'Centrado', psa: cPSA, bgs: subs.centrado, por: `frente ${r1(Math.max(f.lr, f.tb))}${b ? ` · dorso ${r1(Math.max(b.lr, b.tb))}` : (DORSO_FOTO ? ' · dorso sin medir' : ' · falta el dorso')} (PSA 10 pide hasta 55/45 de frente y 75/25 de dorso; Beckett 10, 50/50 de frente)` },
     { parte: 'Esquinas', psa: kPSA, bgs: subs.esquinas, por: porDe('esquinas') || `medidas en la foto: ${txtSub('esquinas', Math.min(subMin('esquinas'), kPSA))}` },
     { parte: 'Bordes', psa: ePSA, bgs: subs.bordes, por: porDe('bordes') || `medidos en la foto: ${txtSub('bordes', Math.min(subMin('bordes'), ePSA))}` },
     { parte: 'Superficie', psa: sPSA, bgs: subs.superficie, por: (porDe('superficie') ? porDe('superficie') + (/automática/.test(porDe('superficie')) ? ' (si la ves impecable, márcalo abajo en «Revísala tú» y sube)' : '') : null) || (supLimpia ? 'revisada: limpia' : 'sin rayones ni manchas grandes a la vista; no la pude comparar entera con la oficial (márcala abajo en «Revísala tú» para confirmarla)') },
@@ -4396,7 +4638,7 @@ function opinionSincera(sides, malos = 0, leves = 0, margen = 1) {
     : 'No: con lo que vi no llega al 10 de Beckett.';
   const psaTxt = psa10 ? 'Sí: centrado, esquinas y bordes cumplen el 10 con margen.' : `No: ${razones[0] ? razones[0].replace(/\.$/, '') : 'no cumple'}.`;
   let decision, titulo;
-  if (!b) { decision = 'falta'; titulo = 'Me falta el dorso para decidir'; }
+  if (!b) { decision = 'falta'; titulo = DORSO_FOTO ? 'Me falta el centrado del dorso para decidir' : 'Me falta el dorso para decidir'; }
   else if (psa10) { decision = 'si'; titulo = bgs10 ? 'Sí la mandaría (PSA, y es candidata a 10 en Beckett)' : 'Sí la mandaría, a PSA'; }
   else if (puntaje >= 5) { decision = 'no'; titulo = 'No la mandaría buscando el 10'; razones.push('Lo más probable es un 9: solo mándala si un 9 te sirve igual para lo que pagas.'); }
   else { decision = 'no'; titulo = 'No la mandaría'; }
@@ -4404,5 +4646,5 @@ function opinionSincera(sides, malos = 0, leves = 0, margen = 1) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { bordeColorFrente, bordeAzulDorso, gruposDesgaste, bordeDistinto, puntajeCanto, sinBordeLiso, marcoPorLinea, cantoPorAnillos, cantoFinal, desgasteBorde, fraccionDesgaste, notaPrecisa, explicarCentrado, opinionSincera, ladosFirmes, completarProporcion, artFit, artShift, artRegister, cantoPorDibujo, bordeOficial, parecidoZona, parecidoZona, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
+  module.exports = { dorsoConFoto, bordeColorFrente, bordeAzulDorso, cantoPorBanda, dorsoPorBorde, AZUL_DORSO, frentePorBorde, colorBordeOficial, esColorDe, porBanda, frenteSinRef, colorBordeDentro, gruposDesgaste, bordeDistinto, puntajeCanto, sinBordeLiso, marcoPorLinea, cantoPorAnillos, cantoFinal, desgasteBorde, fraccionDesgaste, notaPrecisa, explicarCentrado, opinionSincera, ladosFirmes, completarProporcion, artFit, artShift, artRegister, cantoPorDibujo, bordeOficial, parecidoZona, parecidoZona, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
 }

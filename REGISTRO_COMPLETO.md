@@ -830,7 +830,11 @@ Pedido: que la mica o el toploader no se tomen como el canto; que el brillo indi
 | Superficie | 43/60 vistos, 0 inventados | 42/60 |
 | Bordes (540) | 233 con número (media 0,22, máx 1,18) | — |
 
+| **Reales (319)** | encuentra 274; centrado en 33 (frente 8, dorso 25); ninguno de los mostrados cambió más de 0,5 | 39 (frente 8, dorso 31) |
+
 Pruebas Deno: todas pasan.
+
+**Compromiso consciente:** 6 dorsos reales que v54 medía ahora quedan "sin medir", ninguno con número malo. El recorte del dorso es exacto, sin tolerancia por borroso, porque con tolerancia el toploader corrido mostraba 1,3–1,55 de error. Mejor un número que falta que uno equivocado.
 
 ## 47. v53 — Banco de fotos reales (eBay) y centrado en fotos de verdad
 
@@ -895,3 +899,50 @@ Pruebas Deno: todas pasan.
 - Bandera de prueba `globalThis.__sinVisor`.
 
 **Prueba:** cámara simulada en el navegador (`getUserMedia` con un lienzo que muestra una foto real). Carta grande: "Aléjate…" con esquinas amarillas. Al achicarla al recuadro: "¡Así está perfecto!", verde, foto automática, la carta encontrada y recortada bien. Sin errores en consola.
+
+## 49. v55 — La carta y nunca la mica (frente y dorso), "solo el centro", y "falta el dorso" cuando sí hay foto
+
+**Pedido de Diego (12/12, con captura de un dorso en mica: 37/63 y "No pude medir bien el centrado del dorso"):** que nunca tome la mica, ni de frente ni de dorso; que no tome solo el centro de la carta; un banco de pruebas con cartas en mica; que no diga "falta el dorso" si hay foto del dorso; y que distinga el brillo externo de un defecto de la carta.
+
+**Banco nuevo `pruebas/banco_funda.js`** (198 fotos): 4 frentes (amarilla, dorada con brillos, plateada, azul oscura) medidos sin reconocer y ya reconocidos, más 3 dorsos (50/50, 56/47, 44/60), en 18 escenas:
+- control sin mica;
+- penny sleeve con la carta corrida a una esquina (como la foto de Diego);
+- filo del plástico casi invisible;
+- velo fuerte, luz baja y reflejo ancho;
+- sobre madera, gris, blanco y jeans;
+- con perspectiva y muy cerca;
+- toploader con la carta abajo, corrida o con luz baja;
+- mesa del mismo color que el borde, con y sin mica.
+
+El filo del plástico se dibuja a tramos (en una foto real brilla en unos lados y no en otros). La soldadura deja la carta a 1 mm o más del filo.
+
+**Cambios (core.js):**
+- `cantoPorBanda`: por cada lado, en 41 líneas, busca desde 9 % afuera hacia adentro dónde EMPIEZA el color del borde: un tramo seguido de borde y, por fuera, algo que no es borde. Ajusta una recta por lado (con subpíxel) y arma la carta con las 4 rectas.
+- `porBanda`: corrige solo los lados que se apartan más de 1,2 px de esa recta, descontando el corrimiento común de los 4 lados (el filo blanco del cartón). Si la franja que quedaría afuera es el borde lavado por un brillo (velo blanco parejo), ese lado no se mueve: es luz, no es mica.
+- **Dorso** (`dorsoPorBorde`): el borde del dorso es siempre azul (`AZUL_DORSO`).
+- **Frente reconocido** (`frentePorBorde`): el color del borde sale de la imagen oficial (`colorBordeOficial`). El clasificador `esColorDe` mira el tinte (color menos su gris), que aguanta el velo de la mica y la luz.
+- **Frente sin reconocer** (`frenteSinRef`, el caso "solo el centro"): si afuera del recuadro hay, en al menos 2 lados, una franja del mismo color, y más afuera otra cosa, la carta es más grande y se agranda. Esa franja no puede ser la mesa vista a través del plástico ni del color de la mesa. Con el recuadro agrandado así no se da número hasta reconocer la carta.
+
+**Cambios (app.js):**
+- `cartaExacta` se aplica en la foto, en el reproceso al reconocer (`rehacerFrente`) y en los caminos de prueba.
+- `autoFrame`: si la medida fina corre el recuadro más de 1 px hacia afuera de donde empieza el borde (el filo interior de un toploader, el de la mica), vuelve al recuadro de entrada sin número.
+- El guardia solo acusa mica si el lado se corre más que 0,8 veces lo borroso del canto (`ancho` 20 %→80 % de la transición, que mide `cantoPorBanda`). Con 1,2 px fijos, en las 319 fotos reales se perdían 15 dorsos con número: la herramienta de verdad (`verdad.py`) los da en el canto real con 0–2 px de diferencia. Allí el filo del cartón ocupa 2–5 px y la medida fina lo pone 1–3 px distinto sin que haya mica.
+- **"Falta el dorso"**: si hay foto del dorso pero su centrado no se pudo medir, ahora dice "dorso sin medir", "Falta medir el centrado del dorso" y "sin el centrado del dorso es menos precisa" (`dorsoConFoto` en core.js).
+
+**Resultados:**
+
+| Banco | v55 | v54/v53 |
+|---|---|---|
+| Funda (198, nuevo) | 179 recortes bien, 6 mica, 13 solo centro; 123 con centrado, err>1 mostrado **0** | 168 bien, 14 mica, 16 centro; **6** mostrados con err>1 |
+| — dorsos de ese banco | 51/54 (fallan: mesa azul como el borde, jeans) | 49/54 |
+| Total (60) | 50 con número, 0 mal | igual |
+| Preciso (390) | 293 mostrados (frente 224, **dorso 69**), 0 > 0,5 | 288 (dorso 64) |
+| Mica (270) | **231** recortes bien, 68 centrados, 0 > 0,5 | 225, 69 |
+| Difícil (70) | **62** recortes bien, 52 centrados, 2 > 0,5 (dorso sobre otra carta, 0,7), 0 > 1 | 59, 52, 2 > 0,5 |
+| Luz (120) | 85 centrados, 0 > 0,5, 2 fotos con marcas inventadas (franja que cruza, 0,2 mm) | igual |
+| Blanqueado (290) | 232 vistos, 6 inventadas, 2 limpias con marca | igual |
+| Bordes (540) | 232 con número (media 0,22, máx 1,18) | 233 |
+
+Pruebas Deno: todas pasan.
+
+**Lo que sigue difícil:** borde azul oscuro sobre mesa negra sin reconocer la carta, y mesa del mismo color que el borde. En esos casos no se muestra número.
