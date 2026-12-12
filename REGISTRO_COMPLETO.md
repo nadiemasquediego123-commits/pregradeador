@@ -831,3 +831,45 @@ Pedido: que la mica o el toploader no se tomen como el canto; que el brillo indi
 | Bordes (540) | 233 con número (media 0,22, máx 1,18) | — |
 
 Pruebas Deno: todas pasan.
+
+## 47. v53 — Banco de fotos reales (eBay) y centrado en fotos de verdad
+
+**Banco real (solo en esta computadora, `.local_test/reales/`, no se sube):**
+- 411 fotos reales de anuncios de eBay de cartas sin gradear; se eligieron 319 útiles: Mew RGB 30th 70, doradas 53, SIR 43, Mew ex 30th 38, vintage 31, full art 26, alt art 17, descentradas 17, plateadas 12 y dorsos viejos 12. Hay 109 dorsos y 57 fotos en mica o toploader.
+- TikTok: las páginas de etiquetas abren sin cuenta, pero la búsqueda pide iniciar sesión. Los fotogramas no se pueden guardar sin saltarse la protección del sitio (no se hizo); las capturas de pantalla (~800 px) no alcanzan para medir. Sirven solo como ejemplos de brillo y fundas.
+- Arnés: `pruebas/banco_real.js` (`__runR`, `__diagR`, `__colorR`), con el receptor local `.local_test/receptor.js` (puerto 8767) y las hojas de revisión `.local_test/reales/enderezar.py` (carta enderezada con acercamientos a la mitad de cada lado).
+
+**Qué mostró el banco:**
+- La app encontraba la carta en 274/319, pero daba centrado solo en 11/319.
+- Las medidas que callaba se revisaron a ojo:
+  - **Dorsos:** el control del recuadro (`ladosFirmes`) tapaba 60 dorsos con la medida por lado entero segura. De ellos, 56 estaban bien medidos; en los otros 4 el contorno estaba en una funda o en la mesa.
+  - **Frentes:** lo que callaba solía estar mal medido (franjas de texto, brillos, arte completo). La medida por lado entero se equivoca en frentes reales aun cuando se declara segura (37, 29), así que callar estaba bien.
+
+**Cambios:**
+- **Dorso:** `bordeAzulDorso` comprueba que entre el canto y el marco medido, a los 4 lados, se vea azul (el canal azul ≥ 1,25 × el rojo y el verde, y al menos 12 por encima). Esa prueba reemplaza a `ladosFirmes` y a "canto dudoso". Separa justo los casos de funda o mesa (192, 296, 349). Motivos más claros: tamaño, discrepan, canto, recuadro.
+- **Frente:** `bordeColorFrente` es una segunda prueba independiente que se mira línea por línea, en 60 líneas por lado. Se usa solo si nada más quedó seguro. Debe cumplirse todo esto:
+  - el borde tiene que ser parejo y del mismo color a los 4 lados (abajo se admite el copyright impreso dentro del borde);
+  - el salto al dibujo tiene que caer a ±0,6 px del marco medido;
+  - afuera del canto tiene que verse otra cosa;
+  - el centrado rehecho con los dos saltos medidos (canto y marco) tiene que dar lo mismo (±0,5 puntos).
+
+  En fotos reales, el salto del canto cae 1–2 px hacia adentro, parejo a los 4 lados (el filo del cartón). Un primer intento sin la condición del canto mostró mal una carta pegada a otra en el banco difícil (error 1,46); con el canto por par, volvió a 0.
+- Bandera de prueba `globalThis.__sinColor`.
+
+**Resultado en el banco real:** centrado mostrado en 39/319 (antes 11). Las 39 se revisaron a ojo o en la foto original y todas son correctas: 31 dorsos, 6 frentes por la medida general, 1 por lado entero y 1 por color (la otra que daba el color, 381, queda fuera por la condición del canto: 2,85 px).
+
+**Lo que falta (frentes reales):** la mayoría de los frentes reales siguen sin número. La medida de frente en fotos de verdad (brillos, texto en el borde, arte completo, luz despareja) es el siguiente trabajo, y este banco sirve para medirlo.
+
+**Bancos simulados (sin cambios donde importa):**
+
+| Banco | v53 | v52 |
+|---|---|---|
+| Total (60) | 50 con número, 0 mal mostrados | igual |
+| Preciso (390) | 288 mostrados (frente 224, dorso 64), 0 > 0,5 | 283, 0 > 0,5 |
+| Mica (270) | 225 recortes bien, 69 centrados, 0 > 0,5 | igual |
+| Difícil (70) | 59 recortes bien, 52 centrados, 2 > 0,5, 0 > 1 | igual |
+| Luz (120) | 85 centrados, 0 > 0,5, 2 marcas inventadas | igual |
+| Bordes (540) | 233 con número (media 0,22, máx 1,18) | igual |
+| Blanqueado (290) | 232 vistos, 6 marcas inventadas, 2 limpias con marca | el código v52 da lo mismo hoy (la cifra anotada antes, 217/1/0, era de otra corrida) |
+
+Pruebas Deno: todas pasan.

@@ -66,3 +66,65 @@
     return `fotos ${n} · encontró ${enc} · muestra centrado ${mu} · con marcas ${res.filter(x => x.marcas).length}`;
   };
 })();
+
+// Diagnóstico: por qué la app no muestra el centrado (frente). Repite las medidas internas de autoFrame0.
+(() => {
+  const cargar = src => new Promise((ok, mal) => { const im = new Image(); im.onload = () => ok(im); im.onerror = mal; im.src = src; });
+  window.__diagR = async (ids) => {
+    const lista = await (await fetch('/.local_test/reales/banco_real.json?' + Date.now())).json();
+    const res = await (await fetch('/.local_test/reales/revision/resultados.json?' + Date.now())).json();
+    const out = [];
+    for (const e of lista) {
+      const r = res.find(x => x.i === e.i);
+      if (!r || !r.pts || (ids && !ids.includes(e.i))) continue;
+      const im = await cargar('/.local_test/reales/' + e.f);
+      const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+      const x = c.getContext('2d'); x.drawImage(im, 0, 0); const data = x.getImageData(0, 0, c.width, c.height).data, sw = c.width, sh = c.height;
+      const quad = r.pts, base = new Uint8ClampedArray(warpImage(data, sw, sh, quad));
+      const f2 = f => f ? [f.iL, f.iR, f.iT, f.iB].map(v => +v.toFixed(2)) : null;
+      const o = { i: e.i, lado: e.lado };
+      if (e.lado === 'front') {
+        const g0 = detectFrame(base);
+        const ms = [[g0, 2], [FRAME_FALLBACK, 3.5]].map(([g, t]) => g ? measureCentering(data, sw, sh, quad, g, t, 0, true) : null);
+        o.m = ms.map(m => m && { fr: f2(m.frame), seguro: m.seguro, coh: m.coherente, dud: m.dudosos });
+        const le = medirLadoEntero(data, sw, sh, quad);
+        o.le = le && { fr: f2(le.frame), seguro: le.seguro, dif: +le.dif.toFixed(2) };
+        o.firmes = ladosFirmes(data, sw, sh, quad).ok;
+      } else {
+        const le = medirLadoEntero(data, sw, sh, quad, true);
+        o.le = le && { fr: f2(le.frame), seguro: le.seguro, dif: +le.dif.toFixed(2) };
+        o.firmes = ladosFirmes(data, sw, sh, quad).ok;
+      }
+      out.push(o);
+    }
+    await fetch('http://localhost:8767/guardar?carpeta=revision&nombre=diag.json', { method: 'POST', body: JSON.stringify(out) });
+    return out.length;
+  };
+})();
+
+// Prueba del color del borde (frente) sobre las medidas candidatas de cada foto real.
+window.__colorR = async () => {
+  const lista = await (await fetch('/.local_test/reales/banco_real.json')).json();
+  const res = await (await fetch('/.local_test/reales/revision/resultados.json?' + Date.now())).json();
+  const out = [];
+  for (const r of res) {
+    if (r.lado !== 'front' || !r.pts) continue;
+    const e = lista.find(x => x.i === r.i);
+    const im = await new Promise((ok, mal) => { const m = new Image(); m.onload = () => ok(m); m.onerror = mal; m.src = '/.local_test/reales/' + e.f; });
+    const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const x = c.getContext('2d'); x.drawImage(im, 0, 0);
+    const data = x.getImageData(0, 0, c.width, c.height).data, sw = c.width, sh = c.height, quad = r.pts;
+    const base = new Uint8ClampedArray(warpImage(data, sw, sh, quad));
+    const g0 = detectFrame(base), cands = [];
+    for (const [g, t] of [[g0, 2], [FRAME_FALLBACK, 3.5]]) { if (!g) continue; const m = measureCentering(data, sw, sh, quad, g, t, 0, true); if (m && Object.values(m.frame).every(v => v > 0.8 && v < 20)) cands.push(['m', m.frame, m.pts || quad]); }
+    const le = medirLadoEntero(data, sw, sh, cands[0] ? cands[0][2] : quad); if (le) cands.push(['le', le.frame, cands[0] ? cands[0][2] : quad]);
+    const acc = [], why = [];
+    for (const [n, f, p] of cands) {
+      const bc = bordeColorFrente(data, sw, sh, p, f);
+      if (bc.ok) acc.push([n, [f.iL, f.iR, f.iT, f.iB].map(v => +v.toFixed(2)), p]);
+      else { const o = bc.lados && bc.lados[bc.lado]; why.push(n + ':' + bc.lado + (bc.por || '') + (o ? JSON.stringify({ w: o.w, m: o.m, iqr: o.iqr, parejas: +o.parejas.toFixed(2), saltos: +o.saltos.toFixed(2), fuera: +o.fuera.toFixed(2) }) : '')); }
+    }
+    out.push({ i: r.i, acc, why });
+  }
+  await fetch('http://localhost:8767/guardar?carpeta=revision&nombre=bc.json', { method: 'POST', body: JSON.stringify(out) });
+  return out.filter(o => o.acc.length).length + ' de ' + out.length;
+};

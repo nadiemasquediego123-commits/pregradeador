@@ -527,14 +527,20 @@ if (typeof document !== 'undefined') {
     const fina = le ? measureCentering(data, sw, sh, pts, le.frame, 0.8) : null;
     const dif = le && fina ? difCentrado(le.frame, fina.frame) : 99;
     const firme = ladosFirmes(data, sw, sh, pts).ok;
-    const seguro = !!(le && le.seguro && le.coherente && cuadraDorso(le.frame) && dif <= 0.8 && !cantoDudoso && firme);
+    // v53 (banco de 319 fotos reales de eBay): el control del recuadro (ladosFirmes) tapaba 60 dorsos bien
+    // medidos (56 de 60 revisados a ojo: marco justo en el fin del borde azul). En fotos reales los cantos
+    // no siempre dan una recta nítida (sombras, mesa con textura, luz cálida). Otra prueba igual de firme
+    // contra fundas y mesa: entre el canto y el marco medido, a los 4 lados, tiene que verse AZUL (el borde
+    // del reverso). Si el recuadro cayó en el filo de una funda o en la mesa, esa franja es plástico/mesa.
+    const azul = le ? bordeAzulDorso(data, sw, sh, pts, le.frame) : false;
+    const seguro = !!(le && le.seguro && le.coherente && cuadraDorso(le.frame) && dif <= 0.8 && ((!cantoDudoso && firme) || azul));
     const base0 = le || todas[0];
     if (!base0) return null;
     // el dibujo del reverso tiene un filo más claro por dentro: el salto se ve ~0,4 px (≈0,04 mm) más adentro
     // de donde empieza el dibujo a la izquierda, derecha y arriba (abajo no). Medido al subpíxel en el reverso.
     const CORR = { iL: 0.40 / W * 100, iR: 0.38 / W * 100, iT: 0.34 / H * 100, iB: 0.01 / H * 100 };
     const frameC = {}; for (const k in base0.frame) frameC[k] = +(base0.frame[k] - CORR[k]).toFixed(3);
-    const motivo = seguro ? null : !le ? 'sinlado' : cantoDudoso ? 'canto' : !firme ? 'recuadro' : !cuadraDorso(le.frame) ? 'tamaño' : dif > 0.8 ? 'discrepan' : 'dudoso';
+    const motivo = seguro ? null : !le ? 'sinlado' : !cuadraDorso(le.frame) ? 'tamaño' : dif > 0.8 ? 'discrepan' : cantoDudoso ? 'canto' : !firme ? 'recuadro' : !cuadraDorso(le.frame) ? 'tamaño' : dif > 0.8 ? 'discrepan' : 'dudoso';
     if (window.__dbgDorso) console.log('dorso', JSON.stringify({ le: le && le.frame, leSeg: le && le.seguro, coh: le && le.coherente, fina: fina && fina.frame, dif, firme, cantoDudoso, motivo }));
     return { frame: frameC, fino: true, seguro, dudosos: seguro ? [] : ['centrado'], pts, metodo: 'lado', estable: seguro, incoherente: !seguro, motivo, confirmada: seguro };
   }
@@ -550,6 +556,16 @@ if (typeof document !== 'undefined') {
     // Se mide desde dos puntos de partida distintos: si las dos medidas no coinciden, el borde de esta
     // carta engaña al método general (bordes con textura, holo, arte completo) y no se usa.
     let gen = null, lado = null, cantoDudoso = false, genArranques = false;
+    const candColor = [];
+    // v53 (banco de fotos reales): segunda prueba independiente con el color del borde. Línea por línea,
+    // el borde tiene que ser de un color parejo hasta el marco medido (±0,6 px), el mismo a los 4 lados, y
+    // por fuera del canto otra cosa. En 170 frentes reales aceptó 5, todas bien medidas (revisadas a ojo).
+    const porColor = () => {
+      if (globalThis.__sinColor) return null;
+      for (const c of candColor) if (bordeColorFrente(data, sw, sh, c.pts, c.frame).ok)
+        return { frame: c.frame, fino: true, seguro: true, dudosos: [], pts: c.pts, metodo: 'color', estable: true, incoherente: false, confirmada: true };
+      return null;
+    };
     if (s === 'front') {
       const g0 = detectFrame(base), ms = [], todas = [];
       for (const [guess, tol] of [[g0, 2], [FRAME_FALLBACK, 3.5]]) {
@@ -575,6 +591,10 @@ if (typeof document !== 'undefined') {
       // hasta 8 puntos. Se mide sobre el canto ya corregido.
       const ptsL = ms.length && ms[0].pts ? ms[0].pts : quad;
       const le = cantoDudoso ? null : medirLadoEntero(data, sw, sh, ptsL);
+      // v53: candidatos para la prueba del color del borde (fotos reales), por si nada más queda seguro
+      // (sin la regla izq+der = arr+abj: las cartas viejas no la cumplen y la prueba ya mira cada lado al px)
+      for (const m of todas) if (Object.values(m.frame).every(v => v > 0.8 && v < 20)) candColor.push({ frame: m.frame, pts: m.pts || quad });
+      if (le) candColor.push({ frame: le.frame, pts: ptsL });
       // y se confirma midiendo línea a línea justo ahí: con un borde muy fino y brillos (85/15 dorado) el
       // lado entero se corrió 2 puntos y la medida línea a línea no lo acompañaba (en las buenas: ≤0,2)
       const fnL = le && le.seguro ? measureCentering(data, sw, sh, ptsL, le.frame, 0.8, 0, true) : null;
@@ -595,6 +615,7 @@ if (typeof document !== 'undefined') {
         const firme = q => ladosFirmes(data, sw, sh, q).ok;
         if (gen && gen.estable) { if (firme(gen.pts || quad)) return gen; gen = { ...gen, estable: false, seguro: false, dudosos: ['centrado'], incoherente: true }; }
         if (lado) { if (firme(lado.pts)) return lado; lado = null; }
+        const pc = porColor(); if (pc) return pc;
       }
     }
     const promedioCon = (frame, pts, cuadra) => {
@@ -693,6 +714,7 @@ if (typeof document !== 'undefined') {
       }
     }
     if (lado) return lado;
+    if (gen && !gen.seguro) { const pc = porColor(); if (pc) return pc; }
     if (gen) return gen;                                   // general sin confirmar: queda como dudosa
     const tries = [];
     const g = detectFrame(base);

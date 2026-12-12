@@ -2791,6 +2791,108 @@ function rectasDelLado(d, sw, sh, pts, desde, hasta, giro = 0.02, maxR = 8, apoy
   return { lados, hgt };
 }
 
+// Dorso: entre el canto y el marco medido, ¿se ve el borde AZUL del reverso a los 4 lados? (mediana de
+// la franja central de cada lado; azul = el canal azul claramente por encima del rojo y del verde, aun con
+// luz cálida). Si el recuadro quedó en una funda o en la mesa, esa franja tiene otro color.
+function bordeAzulDorso(d, sw, sh, pts, f) {
+  const b = new Uint8ClampedArray(warpImage(d, sw, sh, pts));
+  const med = (x0, x1, y0, y1) => {
+    const v = [[], [], []];
+    for (let y = Math.round(y0); y < y1; y += 2) for (let x = Math.round(x0); x < x1; x += 2) { const k = (y * W + x) * 4; for (let q = 0; q < 3; q++) v[q].push(b[k + q]); }
+    return v[0].length ? v.map(a => a.sort((p, q) => p - q)[a.length >> 1]) : null;
+  };
+  const cs = [med(W * f.iL / 100 * 0.25, W * f.iL / 100 * 0.75, H * 0.2, H * 0.8), med(W * (1 - f.iR / 100 * 0.75), W * (1 - f.iR / 100 * 0.25), H * 0.2, H * 0.8),
+    med(W * 0.2, W * 0.8, H * f.iT / 100 * 0.25, H * f.iT / 100 * 0.75), med(W * 0.2, W * 0.8, H * (1 - f.iB / 100 * 0.75), H * (1 - f.iB / 100 * 0.25))];
+  return cs.every(c => c && c[2] >= 1.25 * Math.max(c[0], c[1]) && c[2] - Math.max(c[0], c[1]) >= 12);
+}
+
+// v53 · Frente: segunda prueba, independiente de la medida, hecha con el COLOR del borde (fotos reales).
+// Por cada lado, en ~60 líneas perpendiculares al canto: el borde liso tiene que ser de UN color parejo
+// desde el canto hasta el marco medido, y justo ahí (al medio del salto, como mucho a 1 px) tiene que
+// empezar otro color. Por fuera del canto tiene que verse otra cosa (mesa, funda), así el recuadro está
+// en el canto. Si el marco cayó en una línea de texto, en un brillo o en el dibujo de un arte completo,
+// la franja no es pareja o el salto no está donde dice la medida, y no vale.
+function bordeColorFrente(d, sw, sh, pts, f, tolPx = 0.6) {
+  const b = warpImage(d, sw, sh, pts);
+  const px = (x, y) => { x = Math.max(0, Math.min(W - 1, Math.round(x))); y = Math.max(0, Math.min(H - 1, Math.round(y))); const k = (y * W + x) * 4; return [b[k], b[k + 1], b[k + 2]]; };
+  const dist = (a, c) => Math.abs(a[0] - c[0]) + Math.abs(a[1] - c[1]) + Math.abs(a[2] - c[2]);
+  const lados = { iL: [W, (n, t) => px(n, t * H)], iR: [W, (n, t) => px(W - 1 - n, t * H)], iT: [H, (n, t) => px(t * W, n)], iB: [H, (n, t) => px(t * W, H - 1 - n)] };
+  const out = {};
+  for (const [k, [largo, at]] of Object.entries(lados)) {
+    const w = f[k] / 100 * largo;
+    if (!(w >= 6)) return { ok: false, lado: k, por: 'fino' };
+    const ts = []; for (let j = 0; j < 60; j++) ts.push(0.22 + 0.56 * j / 59);
+    // color del borde: mediana del tercio central de la franja, en todas las líneas
+    const v3 = [[], [], []];
+    for (const t of ts) for (let n = Math.round(w * 0.35); n <= w * 0.65; n++) { const c = at(n, t); for (let q = 0; q < 3; q++) v3[q].push(c[q]); }
+    const col = v3.map(a => a.sort((p, q) => p - q)[a.length >> 1]);
+    let parejas = 0, conSalto = 0, fuera = 0; const pos = [], cantos = [];
+    for (const t of ts) {
+      // color del borde EN ESTA LÍNEA (la luz de una foto real cambia a lo largo del lado)
+      const l3 = [[], [], []];
+      for (let n = Math.round(w * 0.35); n <= w * 0.65; n++) { const c = at(n, t); for (let q = 0; q < 3; q++) l3[q].push(c[q]); }
+      const cl = l3.map(a => a.sort((p, q) => p - q)[a.length >> 1]);
+      // pareja: casi toda la franja (≥ 85 %) del color del borde (un brillo o una motita no la anula)
+      let malos = 0, tot = 0;
+      for (let n = Math.round(w * 0.2); n <= w * 0.8; n++) { tot++; if (dist(at(n, t), cl) > 50) malos++; }
+      // (abajo va impreso el copyright DENTRO del borde: ahí se admite más texto, pero junto al marco no)
+      let cerca = 0; for (let n = Math.round(w * 0.75); n <= w - 1.5; n++) if (dist(at(n, t), cl) > 50) cerca++;
+      const pareja = malos <= tot * (k === 'iB' ? 0.4 : 0.15) && cerca <= 1 && dist(cl, col) <= 150;
+      if (pareja) parejas++;
+      // canto: afuera (mesa, funda) se ve otra cosa, y el salto afuera→borde cae justo en el recuadro
+      const af = [0, 0, 0]; for (let n = -7; n <= -4; n++) { const c = at(n, t); for (let q = 0; q < 3; q++) af[q] += c[q] / 4; }
+      const ca = dist(af, cl);
+      if (ca >= 45) {
+        fuera++;
+        let pv = dist(at(-7, t), cl);
+        for (let n = -6; n <= 4; n++) {
+          const dn = dist(at(n, t), cl);
+          if (dn <= ca / 2) { cantos.push(n - 1 + (pv - ca / 2) / Math.max(1, pv - dn) + 0.5); break; }
+          pv = dn;
+        }
+      }
+      const adentro = [0, 0, 0]; for (let n = Math.round(w + 2); n <= w + 5; n++) { const c = at(n, t); for (let q = 0; q < 3; q++) adentro[q] += c[q] / 4; }
+      const salto = dist(adentro, cl);
+      if (!pareja || salto < 60) continue;
+      conSalto++;
+      // el salto se busca hacia atrás desde adentro: el último punto con color de borde antes del marco
+      // (así el texto impreso más afuera dentro del borde no confunde)
+      let prev = dist(at(Math.round(w + 5), t), cl);
+      for (let n = Math.round(w + 4); n >= w * 0.3; n--) {
+        const dn = dist(at(n, t), cl);
+        if (dn < salto / 2) { pos.push(n + (salto / 2 - dn) / Math.max(1, prev - dn) + 0.5); break; }
+        prev = dn;
+      }
+    }
+    pos.sort((p, q) => p - q);
+    const m = pos.length ? pos[pos.length >> 1] : NaN, iqr = pos.length >= 8 ? pos[Math.floor(pos.length * 0.75)] - pos[Math.floor(pos.length * 0.25)] : 99;
+    cantos.sort((p, q) => p - q);
+    const k0 = cantos.length ? cantos[cantos.length >> 1] : NaN;
+    out[k] = { w: +w.toFixed(1), m: +m.toFixed(1), iqr: +iqr.toFixed(1), parejas: parejas / ts.length, saltos: conSalto / ts.length, fuera: fuera / ts.length, canto: +k0.toFixed(2), col };
+    const o = out[k];
+    // el ancho real de la franja es (marco − canto): los dos saltos tienen que caer donde dice la medida
+    // (en fotos reales el salto del canto cae 1–2 px adentro por el filo del cartón, parejo a los 4 lados)
+    if (o.parejas < 0.75 || o.saltos < 0.6 || o.fuera < 0.6 || o.iqr > 2 || !(Math.abs(m - w) <= tolPx) || !(Math.abs(k0) <= 2.5)) return { ok: false, lado: k, lados: out };
+  }
+  // el centrado rehecho con los dos saltos medidos aquí (canto y marco) tiene que dar lo mismo (±0,5 puntos):
+  // si un canto del recuadro quedó corrido (otra carta pegada, sombra), los anchos de un par no cuadran
+  for (const [a, c] of [['iL', 'iR'], ['iT', 'iB']]) {
+    const pa = out[a].m - out[a].canto, pc = out[c].m - out[c].canto;
+    if (!(Math.abs(pa / (pa + pc) - f[a] / (f[a] + f[c])) * 100 <= 0.5)) return { ok: false, lado: a, por: 'canto', lados: out };
+  }
+  // el borde impreso es el MISMO a los 4 lados: mismo matiz y brillo parecido (si un lado del recuadro
+  // se comió el borde entero, su "borde" es otra cosa: la franja del texto, el dibujo)
+  const matiz = c => { const t = c[0] + c[1] + c[2] + 1; return [c[0] / t, c[1] / t, c[2] / t]; };
+  const ks = Object.keys(out);
+  for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+    const a = out[ks[i]].col, c = out[ks[j]].col, ma = matiz(a), mc = matiz(c);
+    const dm = Math.abs(ma[0] - mc[0]) + Math.abs(ma[1] - mc[1]) + Math.abs(ma[2] - mc[2]);
+    const la = a[0] + a[1] + a[2] + 10, lc = c[0] + c[1] + c[2] + 10;
+    if (dm > 0.15 || Math.max(la / lc, lc / la) > 1.8) return { ok: false, lado: ks[j], por: 'distinto', lados: out };
+  }
+  return { ok: true, lados: out };
+}
+
 // Control final del recuadro: cada lado tiene que caer JUSTO sobre una recta larga y nítida de la
 // foto (el canto de la carta) y, por dentro de los 4 lados, tiene que verse el MISMO borde de la carta
 // (si un lado quedó en el filo de una funda, por dentro de ese lado se ve la mesa, no el borde).
@@ -4302,5 +4404,5 @@ function opinionSincera(sides, malos = 0, leves = 0, margen = 1) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { gruposDesgaste, bordeDistinto, puntajeCanto, sinBordeLiso, marcoPorLinea, cantoPorAnillos, cantoFinal, desgasteBorde, fraccionDesgaste, notaPrecisa, explicarCentrado, opinionSincera, ladosFirmes, completarProporcion, artFit, artShift, artRegister, cantoPorDibujo, bordeOficial, parecidoZona, parecidoZona, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
+  module.exports = { bordeColorFrente, bordeAzulDorso, gruposDesgaste, bordeDistinto, puntajeCanto, sinBordeLiso, marcoPorLinea, cantoPorAnillos, cantoFinal, desgasteBorde, fraccionDesgaste, notaPrecisa, explicarCentrado, opinionSincera, ladosFirmes, completarProporcion, artFit, artShift, artRegister, cantoPorDibujo, bordeOficial, parecidoZona, parecidoZona, BACK_SIG, edgeContrast, detectByLines, bestCardQuad, fitToReference, warpRegion, parseCardText, measureCentering, quadSignature, sigSim, matchReference, expandQuad, expandToOuter, wearFlags, outlineDist, cornerWhitening, edgeWhitening, solve, homography, warpImage, qualityCheck, centeringPct, centeringScore, bandScore, surfaceScore, summarize, analyze, defects, verdict, gradePSA, gradeBGS, gradeCGC, recomendacion, detectFrame, FRAME_FALLBACK, approxScore, buildCardQuery, mapCard, detectCardBox, defaultCorners, uniqueNames, sortNames, sortPrintings, CARD_RATIO, fullImageCorners, plausibleCardBox, parseSearch, sameNumber, rawVariants, normGrade, detectCardQuad, refineQuad, cardShape, orderQuad, framingAdvice, quadMoved, quadArea, defectMap, edgeSegments, gradedTable, historySeries, pctChange, lastDays, gradeKey, W, H };
 }
